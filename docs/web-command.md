@@ -107,7 +107,7 @@ This is the one lifecycle of the command. Write it as an XState 5 machine: one t
 
 - `url=<the URL as given>` is the second field of every fetch header line (ok, blocked, missing, failed).
 - `--max-chars` default 12,000. `--full` prints the whole page.
-- `--grep PATTERN` (a JavaScript regular expression, case-insensitive) prints only matching lines with 2 lines of context, cut at `--max-chars` like the page, and the header gains `matches=<k>`. Zero matches is exit 0 with `matches=0` and the page's size in the header, so "no match" and "no page" look different.
+- `--grep PATTERN` (a JavaScript regular expression, case-insensitive) prints only matching lines with 2 lines of context, and the header gains `matches=<k>`. Output past `--max-chars` is cut with a line that gives the match count and says to narrow the pattern. Zero matches is exit 0 with `matches=0` and the page's size in the header, so "no match" and "no page" look different.
 - A cache hit prints `via=cache(<provider that first read it>)`.
 - Status `blocked`, `missing` or `failed`: the header line alone, with `tried=` listing every route and its outcome. For `blocked` add one line: `Every route was tried. Record this source as blocked, with the tried list.`
 - The whole page is always written to `<cache dir>/<sha1 of the URL>.md`, with the header line as its first line. Cache dir: `$WEB_CACHE_DIR`, else `$TMPDIR/web-cache`, else `/tmp/web-cache`. A page that was not ok is not cached. The file is written to a temp file in the same folder and renamed over the target, so a reader never sees half a page. When the cache cannot be written the page is still printed, and the header has no `file=`.

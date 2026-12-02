@@ -205,7 +205,9 @@ describe("output", () => {
     const f = fakeDeps({ on: () => text(lines.join("\n"), 200, "text/plain") });
     const r = await run(f, ["https://example.com/many.txt", "--grep", "needle", "--max-chars", "300"]);
     expect(r.header).toMatch(/chars=300\/\d{4,} truncated=yes matches=200/);
-    expect(r.out[0]).toContain("[cut at 300 of ");
+    // A research run read "cut at N of <page size>" as "the page is cut" and gave up on the filing.
+    expect(r.out[0]).toContain("[showing the first 300 characters of 200 matches. Narrow the pattern, or read the file above.]");
+    expect(r.out[0]).not.toContain("[cut at");
     const full = await run(f, ["https://example.com/many.txt", "--grep", "needle", "--full"]);
     expect(full.header).toMatch(/truncated=no matches=200/);
   });

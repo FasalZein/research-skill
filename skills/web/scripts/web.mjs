@@ -4736,7 +4736,9 @@ function renderText(r) {
   if (r.status === "ok") {
     if (r.text.length > 0)
       lines.push(r.text);
-    if (r.truncated) {
+    if (r.truncated && r.matches !== null) {
+      lines.push(`[showing the first ${r.chars} characters of ${r.matches} matches. Narrow the pattern${r.file === null ? "" : ", or read the file above"}.]`);
+    } else if (r.truncated) {
       lines.push(r.file === null ? `[cut at ${r.chars} of ${r.total} characters. The cache could not be written; use --full or --grep.]` : `[cut at ${r.chars} of ${r.total} characters. The whole page is in the file above; read it there or use --grep.]`);
     }
   }
