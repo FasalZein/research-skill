@@ -30,7 +30,7 @@ done
 
 `web providers` lists which providers are configured and the search and fetch order that results. The user chooses none of this.
 
-- **Search order is empty:** stop. Tell the user to export one of `TINYFISH_API_KEY` (search and fetch are free), `EXA_API_KEY` or `FIRECRAWL_API_KEY`.
+- **Search order is `none`:** stop. Tell the user to export one of `TINYFISH_API_KEY` (search and fetch are free), `EXA_API_KEY` or `FIRECRAWL_API_KEY`.
 - **Anything else:** go on with what is configured. The `extra:` lines are optional tools; pass on only the ones that printed.
 
 ## 2. Scope (no tools)

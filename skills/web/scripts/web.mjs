@@ -5005,7 +5005,7 @@ function cmdProviders(deps, io, args) {
     { name: "firecrawl", ...keyLine("firecrawl"), serves: "search, fetch (also stealth proxy after a block)" },
     { name: "plain", configured: true, why: "always", serves: "fetch" },
     { name: "browser", configured: cfg.browser, why: cfg.browser ? "agent-browser on PATH" : "agent-browser not on PATH", serves: "fetch" },
-    { name: "bird", configured: cfg.bird, why: cfg.bird ? "bird on PATH" : "bird not on PATH", serves: "fetch of x.com/twitter.com/t.co status links (--backend fxtwitter)" }
+    { name: "bird", configured: cfg.bird, why: cfg.bird ? "bird on PATH" : "bird not on PATH", serves: "fetch of x.com/twitter.com status links (--backend fxtwitter)" }
   ];
   const sOrder = searchOrder(deps);
   const fOrder = ["cache", ...planRoutes(new URL("https://x.com/a/status/1.md"), cfg).map((r) => r === "plain" ? "plain(text-like URL)" : r === "bird" ? "bird(X status link)" : r === "firecrawl-stealth" ? "firecrawl-stealth(after a block)" : r)];
