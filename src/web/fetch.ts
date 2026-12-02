@@ -220,7 +220,40 @@ export function triedText(tried: TriedEntry[]): string {
   return tried.length === 0 ? "-" : tried.map((t) => `${t.route}:${t.outcome === "ok" ? "ok" : t.detail}`).join(",");
 }
 
-/** Lines matching re, each with 2 lines of context; groups split by "--". */
+/**
+ * Context on each side of a match that crosses line breaks, in characters. It stands in for the
+ * 2 lines of context of a line match: in 194 cached pages (2026-12-03) the median non-empty line
+ * is 51 characters (median over pages), so 2 lines are about 100 characters; the hard-wrapped SEC
+ * S-1/A, the case this is for, has a median non-empty line of 104. Blank lines vanish when
+ * whitespace is collapsed, so they are not counted.
+ */
+export const WRAPPED_CONTEXT = 100;
+
+export const WRAPPED_NOTE = "[no line matched; these matches cross line breaks (whitespace joined to one space)]";
+
+/** The fallback when no line matches: re against the page with every whitespace run made one space. */
+export function grepWrapped(text: string, re: RegExp): { out: string; matches: number } {
+  const flat = text.replace(/\s+/g, " ");
+  const g = new RegExp(re.source, re.flags.includes("g") ? re.flags : `${re.flags}g`);
+  const spans: Array<[number, number]> = [];
+  let matches = 0;
+  for (let m = g.exec(flat); m !== null; m = g.exec(flat)) {
+    if (m[0].length === 0) {
+      g.lastIndex++; // an empty match would loop; it also says nothing a line grep would not
+      continue;
+    }
+    matches++;
+    const s = Math.max(0, m.index - WRAPPED_CONTEXT);
+    const e = Math.min(flat.length, m.index + m[0].length + WRAPPED_CONTEXT);
+    const last = spans[spans.length - 1];
+    if (last && s <= last[1]) last[1] = Math.max(last[1], e); // overlapping context: one group, as with lines
+    else spans.push([s, e]);
+  }
+  if (matches === 0) return { out: "", matches: 0 };
+  return { out: [WRAPPED_NOTE, spans.map(([s, e]) => flat.slice(s, e).trim()).join("\n--\n")].join("\n"), matches };
+}
+
+/** Lines matching re, each with 2 lines of context; groups split by "--". No line match: grepWrapped. */
 export function grepLines(text: string, re: RegExp): { out: string; matches: number } {
   const lines = text.split("\n");
   const hit: number[] = [];
@@ -228,7 +261,7 @@ export function grepLines(text: string, re: RegExp): { out: string; matches: num
     re.lastIndex = 0;
     if (re.test(l)) hit.push(i);
   });
-  if (hit.length === 0) return { out: "", matches: 0 };
+  if (hit.length === 0) return grepWrapped(text, re);
   const keep = new Set<number>();
   for (const i of hit) for (let k = Math.max(0, i - 2); k <= Math.min(lines.length - 1, i + 2); k++) keep.add(k);
   const idx = [...keep].sort((a, b) => a - b);

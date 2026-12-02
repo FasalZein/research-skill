@@ -69,6 +69,19 @@ test("fetch: a 403 on the first route, the page from the second; then a cache hi
   expect(c.out).toContain("line 148 of the local page");
 });
 
+// web check through the bundle: unticked Brief check lines and the closing text, exit 1; all ticked, exit 0.
+test("check: open items and the closing text, exit 1; a closed report, exit 0", async () => {
+  const fx = join(import.meta.dir, "fixtures", "reports");
+  const a = await web("check", join(fx, "gate-brief-two-open.md"));
+  expect(a.code).toBe(1);
+  expect(a.out.split("\n").slice(0, 3)).toEqual([`# web check file=${join(fx, "gate-brief-two-open.md")} open=2 brief=13/15 rows=10`, "- line 25: - [ ] lock-ups", "- line 28: - [ ] risk factors that stand out"]);
+  // The closing text the owner wrote for the Brief check amendment, word for word.
+  expect(a.out.split("\n")[3]).toBe('Each line above is work this run can still do. Take each by a route not used yet for it: the primary page, the saved copy (web fetch <url> --grep "<words>"), a second search, or a browser read (web fetch <url> --wait 6000). When a route answers the item, put the finding in the report and tick its Brief check line. When the second route fails too, add a row under Gap pass that names both routes and what each returned, and tick the line as a gap. Then run web check again: the report is done when it prints open=0.');
+  const b = await web("check", join(fx, "gate-brief-ticked.md"));
+  expect(b.code).toBe(0);
+  expect(b.out).toBe(`# web check file=${join(fx, "gate-brief-ticked.md")} open=0 brief=15/15 rows=10\n`);
+});
+
 test("an unknown option exits 2 and prints the accepted list", async () => {
   const r = await web("fetch", "http://127.0.0.1/", "--max");
   expect(r.code).toBe(2);
