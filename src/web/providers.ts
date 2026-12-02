@@ -110,6 +110,7 @@ export interface SearchRequest {
   n: number;
   domains: string[];
   since: string | null;
+  until: string | null;
 }
 
 export type SearchCall =
@@ -150,6 +151,7 @@ export async function searchWith(deps: Deps, provider: SearchProvider, q: Search
     };
     if (q.domains.length > 0) payload.includeDomains = q.domains;
     if (q.since) payload.startPublishedDate = `${q.since}T00:00:00.000Z`;
+    if (q.until) payload.endPublishedDate = `${q.until}T23:59:59.999Z`;
     const r = await withKey(deps, "exa", (key) =>
       httpCall(deps, "https://api.exa.ai/search", {
         method: "POST",
@@ -255,8 +257,9 @@ export async function fetchExa(deps: Deps, url: string): Promise<RouteAnswer> {
   return { kind: "error", detail: "provider-error" };
 }
 
-export async function fetchFirecrawl(deps: Deps, url: string, stealth: boolean): Promise<RouteAnswer> {
+export async function fetchFirecrawl(deps: Deps, url: string, stealth: boolean, wait: number | null): Promise<RouteAnswer> {
   const payload: Record<string, unknown> = { url, formats: ["markdown"], onlyMainContent: true };
+  if (wait !== null) payload.waitFor = wait;
   if (stealth) payload.proxy = "stealth";
   const r = await withKey(deps, "firecrawl", (key) =>
     httpCall(deps, "https://api.firecrawl.dev/v2/scrape", {
@@ -316,10 +319,13 @@ export const BROWSER_TITLE_TIMEOUT_MS = 10_000;
 let browserQueue: Promise<unknown> = Promise.resolve();
 
 /** agent-browser with one session per process; calls are serialised so parallel URLs do not share a tab. */
-export function fetchBrowser(deps: Deps, url: string): Promise<RouteAnswer> {
+export function fetchBrowser(deps: Deps, url: string, wait: number | null): Promise<RouteAnswer> {
   const run = async (): Promise<RouteAnswer> => {
     const session = `web-${deps.pid}`;
     const t = deps.fetchTimeoutMs;
+    const start = deps.now();
+    // The wait counts inside the route's time: later steps get what is left of it.
+    const left = () => Math.max(1, t - (deps.now() - start));
     // The browser reports no HTTP status: probe it by plain HTTP first, so a 404 or 410 ends as missing.
     const probe = await httpCall(deps, url, { headers: { Accept: "text/html, */*;q=0.5", "User-Agent": UA }, redirect: "follow" }, t);
     if (probe.kind === "response" && (probe.status === 404 || probe.status === 410)) {
@@ -330,9 +336,15 @@ export function fetchBrowser(deps: Deps, url: string): Promise<RouteAnswer> {
       const open = await deps.exec("agent-browser", ["--session", session, "open", url], t, deps.signal);
       if (open.timedOut) return { kind: "timeout" };
       if (open.code !== 0) return { kind: "error", detail: "browser-open" };
-      const title = await deps.exec("agent-browser", ["--session", session, "get", "title"], BROWSER_TITLE_TIMEOUT_MS, deps.signal);
+      if (wait !== null) {
+        if (wait >= left()) return { kind: "timeout" };
+        const w = await deps.exec("agent-browser", ["--session", session, "wait", String(wait)], left(), deps.signal);
+        if (w.timedOut) return { kind: "timeout" };
+        if (w.code !== 0) return { kind: "error", detail: "browser-wait" };
+      }
+      const title = await deps.exec("agent-browser", ["--session", session, "get", "title"], Math.min(BROWSER_TITLE_TIMEOUT_MS, left()), deps.signal);
       if (title.timedOut) return { kind: "timeout" };
-      const body = await deps.exec("agent-browser", ["--session", session, "get", "text", "body"], t, deps.signal);
+      const body = await deps.exec("agent-browser", ["--session", session, "get", "text", "body"], left(), deps.signal);
       if (body.timedOut) return { kind: "timeout" };
       if (body.code !== 0) return { kind: "error", detail: "browser-text" };
       return { kind: "page", status: 200, text: body.stdout.trim(), title: title.code === 0 ? title.stdout.trim() : "" };

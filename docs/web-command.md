@@ -18,8 +18,8 @@ The published research skill also stops when any one of three provider keys is m
 One command with three subcommands. It hides which provider answers. It ships as a second skill in the repository, `skills/web/`, with a launcher `skills/web/scripts/web` and one bundled file `skills/web/scripts/web.mjs` that runs on Node 22 or later and on Bun, with nothing to install. The source is TypeScript under `src/`; the bundle is committed.
 
 ```
-web search "<query>" [-n N] [--domain D]... [--since YYYY-MM-DD] [--provider NAME] [--json]
-web fetch <url>... [--max-chars N] [--grep PATTERN] [--full] [--no-cache] [--json]
+web search "<query>" [-n N] [--domain D]... [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--provider NAME] [--json]
+web fetch <url>... [--max-chars N] [--grep PATTERN] [--full] [--no-cache] [--wait MS] [--json]
 web providers [--json]
 ```
 
@@ -51,6 +51,7 @@ Never call `monid`. Never run bird without `--backend fxtwitter`: its default us
 - Order: exa, then tinyfish, then firecrawl, each only when configured. `--provider` forces one and turns the fallback off. Evidence for the order: in a replay of 15 real queries Exa found more first-party sources on 8, equal on 7 (unpublished author notes: research/search-replay-2026-12-02/README.md).
 - A provider that answers 429, 402, 401 (after the second key), 5xx or nothing within 30 s is skipped, with one line on stdout: `WARN provider=exa http=429 trying=tinyfish`.
 - Default `-n 5`, at most 20.
+- `--since` and `--until` (YYYY-MM-DD, both days included) go to Exa as `startPublishedDate` and `endPublishedDate`. TinyFish and Firecrawl ignore them, and the last line says `since=ignored` or `until=ignored`. `--until` earlier than `--since` is a usage error.
 - Output, one block per result, and nothing else from the page:
 
 ```
@@ -82,6 +83,19 @@ Each URL is handled alone; several URLs run in parallel, at most 5 at a time, an
 
 A route that is not configured is left out of the list.
 
+### Route order with --wait MS
+
+`--wait MS` (a whole number from 1 to 30000) says the page needs that long to render, so only routes that can wait may answer:
+
+1. **Cache**, under the rule below.
+2. **firecrawl** scrape with `waitFor: MS`.
+3. **firecrawl** scrape with `waitFor: MS` and the stealth proxy, only when an earlier route was **blocked**.
+4. **browser**: open, `agent-browser wait MS`, then read the text.
+
+bird, plain, tinyfish, exa and plain-html are left out. When neither firecrawl nor browser is configured, the status is `failed` with `reason=wait-needs-firecrawl-or-browser` and no route is tried. The wait counts inside the route's 60 s; the 150 s per URL stay.
+
+Cache with --wait: a saved page answers a `--wait MS` call only when it was read with a wait of at least MS. A page read with a wait answers a call without `--wait`. A page read with `--wait` replaces a saved copy that had a shorter wait or none.
+
 ### How a route's answer is judged
 
 | Outcome | When | Next |
@@ -105,6 +119,7 @@ This is the one lifecycle of the command. Write it as an XState 5 machine: one t
 [cut at 12000 of 48211 characters. The whole page is in the file above; read it there or use --grep.]
 ```
 
+- With `--wait MS` the header gains `wait=MS` after `via=` (after `url=` when the status is not ok), and so does the cache file's first line. A cache hit shows the wait the page was read with.
 - `url=<the URL as given>` is the second field of every fetch header line (ok, blocked, missing, failed).
 - `--max-chars` default 12,000. `--full` prints the whole page.
 - `--grep PATTERN` (a JavaScript regular expression, case-insensitive) prints only matching lines with 2 lines of context, and the header gains `matches=<k>`. Output past `--max-chars` is cut with a line that gives the match count and says to narrow the pattern. Zero matches is exit 0 with `matches=0` and the page's size in the header, so "no match" and "no page" look different.
@@ -126,7 +141,7 @@ One JSON document on stdout with the same facts as the text form (for search: pr
 
 ## Out of scope
 
-Crawl, map, structured extract, Exa similar and answer, date-range search on providers that lack it (`--since` goes to Exa as `startPublishedDate`; the other providers ignore it and the last line says `since=ignored`), key health stored between calls, PDF text extraction (send a `.pdf` URL to firecrawl first, then tinyfish; when neither is configured the status is `failed` with `reason=pdf-needs-firecrawl-or-tinyfish`).
+Crawl, map, structured extract, Exa similar and answer, key health stored between calls, PDF text extraction (send a `.pdf` URL to firecrawl first, then tinyfish; when neither is configured the status is `failed` with `reason=pdf-needs-firecrawl-or-tinyfish`).
 
 ## Known limits
 

@@ -7,8 +7,9 @@ description: Search the web and read pages through one command that picks the pr
 
 Use `scripts/web` for every search and page read. It falls back across providers by itself, caches pages for 60 minutes and never prints more than you ask for.
 
-- Search: `scripts/web search "xstate v5 setup" -n 5 --since 2026-01-01`
+- Search: `scripts/web search "xstate v5 setup" -n 5 --since 2026-01-01 --until 2026-06-30`
 - Fetch (several URLs run in parallel): `scripts/web fetch https://stately.ai/docs/setup --grep "createMachine"`
+- Slow or script-heavy page (a regulator register): `scripts/web fetch "https://register.fca.org.uk/s/firm?id=001b000000MfF1EAAV" --wait 6000` (only Firecrawl and the browser can wait; the header shows `wait=6000`)
 - What is configured: `scripts/web providers`
 
 Read the header line before the text:
