@@ -1,0 +1,80 @@
+// Fake Deps: http answers from recorded fixtures or inline handlers; no real provider is called.
+import { mkdtempSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { Deps, ExecResult } from "../src/web/types.ts";
+
+export interface Call {
+  url: string;
+  method: string;
+  body: unknown;
+  headers: Record<string, string>;
+}
+
+export type Handler = (call: Call) => Response | Promise<Response> | "timeout" | "network";
+
+export function fixture(name: string): Response {
+  const f = JSON.parse(readFileSync(join(import.meta.dir, "fixtures", `${name}.json`), "utf8")) as { status: number; contentType: string; body: unknown };
+  return new Response(typeof f.body === "string" ? f.body : JSON.stringify(f.body), { status: f.status, headers: { "content-type": f.contentType } });
+}
+
+export function fixtureText(name: string): string {
+  return readFileSync(join(import.meta.dir, "fixtures", name), "utf8");
+}
+
+export function text(body: string, status = 200, contentType = "text/html"): Response {
+  return new Response(body, { status, headers: { "content-type": contentType } });
+}
+
+export const LONG_HTML = `<html><head><title>Long page</title></head><body><nav>menu</nav><p>${"Real content sentence. ".repeat(60)}</p><a href="https://example.org/x">a link</a></body></html>`;
+
+export interface FakeOpts {
+  env?: Record<string, string>;
+  on?: Handler;
+  programs?: string[];
+  exec?: (program: string, args: string[]) => ExecResult | "timeout";
+}
+
+export function fakeDeps(o: FakeOpts = {}) {
+  const calls: Call[] = [];
+  const execs: Array<{ program: string; args: string[] }> = [];
+  const cache = mkdtempSync(join(tmpdir(), "web-test-cache-"));
+  const deps: Deps = {
+    env: { WEB_CACHE_DIR: cache, ...(o.env ?? {}) },
+    http: (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input);
+      const headers = Object.fromEntries(new Headers(init?.headers).entries());
+      const body = typeof init?.body === "string" ? (() => { try { return JSON.parse(init.body as string); } catch { return init.body; } })() : undefined;
+      const call = { url, method: init?.method ?? "GET", body, headers };
+      calls.push(call);
+      const r = o.on ? await o.on(call) : "network";
+      if (r === "timeout") throw new DOMException("timed out", "TimeoutError");
+      if (r === "network") throw new TypeError("fetch failed");
+      return r;
+    }) as typeof fetch,
+    which: (p) => (o.programs ?? []).includes(p),
+    exec: async (program, args) => {
+      execs.push({ program, args });
+      const r = o.exec ? o.exec(program, args) : { code: 1, stdout: "", stderr: "no exec", timedOut: false };
+      return r === "timeout" ? { code: null, stdout: "", stderr: "", timedOut: true } : r;
+    },
+    random: () => 0,
+    now: () => Date.now(),
+    pid: 4242,
+    searchTimeoutMs: 1000,
+    fetchTimeoutMs: 1000,
+  };
+  return { deps, calls, execs, cache };
+}
+
+export function io() {
+  const out: string[] = [];
+  const err: string[] = [];
+  return { io: { out: (s: string) => out.push(s), err: (s: string) => err.push(s) }, out, err, all: () => out.join("\n") };
+}
+
+export const KEYS = { EXA_API_KEY: "exa-secret-1", TINYFISH_API_KEY: "tf-secret-1", FIRECRAWL_API_KEY: "fc-secret-1" };
+
+export function host(url: string): string {
+  return new URL(url).host;
+}

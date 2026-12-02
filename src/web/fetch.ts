@@ -1,0 +1,275 @@
+// web fetch: route planning, the route runner, cache and output.
+import { createHash } from "node:crypto";
+import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { createActor } from "xstate";
+import { fetchMachine } from "./fetch-machine.ts";
+import { judge, MIN_PAGE_CHARS } from "./judge.ts";
+import {
+  type Config,
+  fetchBird,
+  fetchBrowser,
+  fetchExa,
+  fetchFirecrawl,
+  fetchPlainHtml,
+  fetchPlainText,
+  fetchTinyfish,
+} from "./providers.ts";
+import type { Deps, FinalStatus, RouteAnswer, RouteName, TriedEntry } from "./types.ts";
+
+const TEXT_EXT = /\.(md|txt|json|xml|csv|yaml|yml)$/i;
+
+export function isTextLike(url: URL): boolean {
+  return url.hostname === "raw.githubusercontent.com" || TEXT_EXT.test(url.pathname);
+}
+
+export function isPdf(url: URL): boolean {
+  return /\.pdf$/i.test(url.pathname);
+}
+
+export function isXStatus(url: URL): boolean {
+  const host = url.hostname.replace(/^(www\.|mobile\.)/, "");
+  if (host === "t.co") return url.pathname.length > 1;
+  if (host !== "x.com" && host !== "twitter.com") return false;
+  return /^\/[^/]+\/status(es)?\/\d+/.test(url.pathname);
+}
+
+/** Configured routes for one URL in route order (spec steps 2-9; PDF per "Out of scope"). */
+export function planRoutes(url: URL, cfg: Config): RouteName[] {
+  if (isPdf(url)) {
+    const r: RouteName[] = [];
+    if (cfg.firecrawl) r.push("firecrawl");
+    if (cfg.tinyfish) r.push("tinyfish");
+    return r;
+  }
+  const r: RouteName[] = [];
+  if (cfg.bird && isXStatus(url)) r.push("bird");
+  if (isTextLike(url)) r.push("plain");
+  if (cfg.tinyfish) r.push("tinyfish");
+  if (cfg.exa) r.push("exa");
+  if (cfg.firecrawl) r.push("firecrawl", "firecrawl-stealth");
+  if (cfg.browser) r.push("browser");
+  r.push("plain-html");
+  return r;
+}
+
+function runRoute(deps: Deps, route: RouteName, url: string): Promise<RouteAnswer> {
+  switch (route) {
+    case "bird": return fetchBird(deps, url);
+    case "plain": return fetchPlainText(deps, url);
+    case "tinyfish": return fetchTinyfish(deps, url);
+    case "exa": return fetchExa(deps, url);
+    case "firecrawl": return fetchFirecrawl(deps, url, false);
+    case "firecrawl-stealth": return fetchFirecrawl(deps, url, true);
+    case "browser": return fetchBrowser(deps, url);
+    case "plain-html": return fetchPlainHtml(deps, url);
+  }
+}
+
+/** bird answers a single post, and step 3 a text file: both may be short. */
+function minCharsFor(route: RouteName): number {
+  return route === "plain" || route === "bird" ? 1 : MIN_PAGE_CHARS;
+}
+
+export interface Page {
+  text: string;
+  title: string;
+}
+
+export interface RouteRun {
+  status: FinalStatus;
+  via: RouteName | null;
+  tried: TriedEntry[];
+  page: Page | null;
+}
+
+/** The route runner: sends outcomes to the machine and runs what it says. */
+export async function runRoutes(deps: Deps, url: string, routes: RouteName[]): Promise<RouteRun> {
+  const actor = createActor(fetchMachine, { input: { routes } });
+  actor.start();
+  let page: Page | null = null;
+  for (;;) {
+    const snap = actor.getSnapshot();
+    if (snap.status === "done") break;
+    if (snap.status === "error") throw snap.error;
+    const route = snap.context.current;
+    if (route === null) throw new Error(`runRoutes: machine in state ${String(snap.value)} without a route`);
+    const answer = await runRoute(deps, route, url);
+    const j = judge(answer, minCharsFor(route));
+    if (j.outcome === "ok" && answer.kind === "page") page = { text: answer.text, title: answer.title };
+    actor.send({ type: "OUTCOME", outcome: j.outcome, detail: j.detail, timedOut: j.timedOut });
+  }
+  const out = actor.getSnapshot().output!;
+  actor.stop();
+  // tried= lists the routes before the one that answered (spec: "via=tinyfish tried=plain:403").
+  const tried = out.tried.filter((t) => t.outcome !== "ok");
+  return { status: out.status, via: out.via, tried, page: out.status === "ok" ? page : null };
+}
+
+// ---------- cache ----------
+
+export function cacheDir(env: Record<string, string | undefined>): string {
+  if (env.WEB_CACHE_DIR) return env.WEB_CACHE_DIR;
+  if (env.TMPDIR) return join(env.TMPDIR, "web-cache");
+  return "/tmp/web-cache";
+}
+
+export function cachePath(env: Record<string, string | undefined>, url: string): string {
+  return join(cacheDir(env), `${createHash("sha1").update(url).digest("hex")}.md`);
+}
+
+export const CACHE_TTL_MS = 60 * 60 * 1000;
+
+interface CacheHit {
+  via: string;
+  title: string;
+  text: string;
+}
+
+function readCache(deps: Deps, file: string): CacheHit | null {
+  let st;
+  try {
+    st = statSync(file);
+  } catch {
+    return null;
+  }
+  if (deps.now() - st.mtimeMs >= CACHE_TTL_MS) return null;
+  const raw = readFileSync(file, "utf8");
+  const nl = raw.indexOf("\n");
+  const header = nl === -1 ? raw : raw.slice(0, nl);
+  const via = /\bvia=(\S+)/.exec(header)?.[1];
+  if (!via) return null;
+  const title = /\btitle="([^"]*)"/.exec(header)?.[1] ?? "";
+  return { via: via.replace(/^cache\((.*)\)$/, "$1"), title, text: nl === -1 ? "" : raw.slice(nl + 1) };
+}
+
+// ---------- one URL ----------
+
+export interface FetchOptions {
+  maxChars: number;
+  full: boolean;
+  grep: RegExp | null;
+  noCache: boolean;
+}
+
+export interface FetchResult {
+  url: string;
+  status: FinalStatus;
+  via: string | null;
+  tried: TriedEntry[];
+  chars: number;
+  total: number;
+  truncated: boolean;
+  title: string;
+  file: string | null;
+  matches: number | null;
+  text: string;
+  reason: string | null;
+}
+
+function cleanTitle(t: string): string {
+  return t.replace(/\s+/g, " ").replace(/"/g, "'").trim().slice(0, 200);
+}
+
+export function triedText(tried: TriedEntry[]): string {
+  return tried.length === 0 ? "-" : tried.map((t) => `${t.route}:${t.outcome === "ok" ? "ok" : t.detail}`).join(",");
+}
+
+/** Lines matching re, each with 2 lines of context; groups split by "--". */
+export function grepLines(text: string, re: RegExp): { out: string; matches: number } {
+  const lines = text.split("\n");
+  const hit: number[] = [];
+  lines.forEach((l, i) => {
+    re.lastIndex = 0;
+    if (re.test(l)) hit.push(i);
+  });
+  if (hit.length === 0) return { out: "", matches: 0 };
+  const keep = new Set<number>();
+  for (const i of hit) for (let k = Math.max(0, i - 2); k <= Math.min(lines.length - 1, i + 2); k++) keep.add(k);
+  const idx = [...keep].sort((a, b) => a - b);
+  const parts: string[] = [];
+  let prev = -2;
+  for (const i of idx) {
+    if (prev !== -2 && i !== prev + 1) parts.push("--");
+    parts.push(lines[i]!);
+    prev = i;
+  }
+  return { out: parts.join("\n"), matches: hit.length };
+}
+
+function shape(url: string, status: FinalStatus, via: string, tried: TriedEntry[], page: Page, file: string, o: FetchOptions): FetchResult {
+  const total = page.text.length;
+  if (o.grep) {
+    const g = grepLines(page.text, o.grep);
+    return { url, status, via, tried, chars: g.out.length, total, truncated: false, title: cleanTitle(page.title), file, matches: g.matches, text: g.out, reason: null };
+  }
+  const cut = !o.full && total > o.maxChars;
+  const text = cut ? page.text.slice(0, o.maxChars) : page.text;
+  return { url, status, via, tried, chars: text.length, total, truncated: cut, title: cleanTitle(page.title), file, matches: null, text, reason: null };
+}
+
+export async function fetchOne(deps: Deps, cfg: Config, rawUrl: string, o: FetchOptions): Promise<FetchResult> {
+  const url = new URL(rawUrl);
+  const file = cachePath(deps.env, rawUrl);
+  if (!o.noCache) {
+    const hit = readCache(deps, file);
+    if (hit) return shape(rawUrl, "ok", `cache(${hit.via})`, [], { text: hit.text, title: hit.title }, file, o);
+  }
+  const routes = planRoutes(url, cfg);
+  const run = await runRoutes(deps, rawUrl, routes);
+  if (run.status !== "ok" || run.page === null || run.via === null) {
+    const reason = isPdf(url) && routes.length === 0 ? "pdf-needs-firecrawl-or-tinyfish" : null;
+    return { url: rawUrl, status: run.status, via: null, tried: run.tried, chars: 0, total: 0, truncated: false, title: "", file: null, matches: null, text: "", reason };
+  }
+  const total = run.page.text.length;
+  const header = `# web fetch status=ok via=${run.via} tried=${triedText(run.tried)} chars=${total}/${total} truncated=no title="${cleanTitle(run.page.title)}" file=${file}`;
+  mkdirSync(cacheDir(deps.env), { recursive: true });
+  writeFileSync(file, `${header}\n${run.page.text}`);
+  return shape(rawUrl, "ok", run.via, run.tried, run.page, file, o);
+}
+
+export function headerLine(r: FetchResult): string {
+  if (r.status !== "ok") {
+    return `# web fetch status=${r.status} tried=${triedText(r.tried)}${r.reason ? ` reason=${r.reason}` : ""}`;
+  }
+  const matches = r.matches === null ? "" : ` matches=${r.matches}`;
+  return `# web fetch status=ok via=${r.via} tried=${triedText(r.tried)} chars=${r.chars}/${r.total} truncated=${r.truncated ? "yes" : "no"}${matches} title="${r.title}" file=${r.file}`;
+}
+
+export function renderText(r: FetchResult): string {
+  const lines = [headerLine(r)];
+  if (r.status === "blocked") lines.push("Every route was tried. Record this source as blocked, with the tried list.");
+  if (r.status === "ok") {
+    if (r.text.length > 0) lines.push(r.text);
+    if (r.truncated) lines.push(`[cut at ${r.chars} of ${r.total} characters. The whole page is in the file above; read it there or use --grep.]`);
+  }
+  return lines.join("\n");
+}
+
+/** Runs the URLs at most 5 at a time and prints each in the order given as soon as its turn comes. */
+export async function fetchAll(
+  deps: Deps,
+  cfg: Config,
+  urls: string[],
+  o: FetchOptions,
+  onResult: (r: FetchResult, index: number) => void,
+): Promise<FetchResult[]> {
+  const results: Array<FetchResult | undefined> = new Array(urls.length);
+  let next = 0;
+  let printed = 0;
+  const flush = () => {
+    while (printed < urls.length && results[printed] !== undefined) {
+      onResult(results[printed]!, printed);
+      printed++;
+    }
+  };
+  const worker = async () => {
+    while (next < urls.length) {
+      const i = next++;
+      results[i] = await fetchOne(deps, cfg, urls[i]!, o);
+      flush();
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(5, urls.length) }, worker));
+  return results as FetchResult[];
+}

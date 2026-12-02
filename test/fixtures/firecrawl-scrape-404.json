@@ -1,0 +1,43 @@
+{
+  "status": 200,
+  "contentType": "application/json; charset=utf-8",
+  "body": {
+    "success": true,
+    "data": {
+      "markdown": "404\n\n# You’ve reached an impossible state.\n\nThis page may have moved or never existed.\n\n[Browse documentation](https://stately.ai/docs) [Back to Stately](https://stately.ai/)",
+      "metadata": {
+        "ogSiteName": "Stately",
+        "description": "Design, simulate, and build application logic with Stately, XState, state machines, statecharts, and actors.",
+        "og:site_name": "Stately",
+        "og:type": "website",
+        "twitter:card": "summary_large_image",
+        "twitter:description": "Design, simulate, and build application logic with Stately, XState, state machines, statecharts, and actors.",
+        "og:title": "Stately | State machines, statecharts, and XState",
+        "twitter:title": "Stately | State machines, statecharts, and XState",
+        "ogImage": "https://stately.ai/assets/landing/room-readings.png",
+        "twitter:image": "https://stately.ai/assets/landing/room-readings.png",
+        "language": "en",
+        "og:image:alt": "A state machine in the Stately editor",
+        "og:description": "Design, simulate, and build application logic with Stately, XState, state machines, statecharts, and actors.",
+        "ogTitle": "Stately | State machines, statecharts, and XState",
+        "ogDescription": "Design, simulate, and build application logic with Stately, XState, state machines, statecharts, and actors.",
+        "title": "Stately | State machines, statecharts, and XState",
+        "og:image": "https://stately.ai/assets/landing/room-readings.png",
+        "next-size-adjust": "",
+        "robots": "noindex",
+        "viewport": "width=device-width, initial-scale=1",
+        "favicon": "https://stately.ai/icon.svg?icon.106.vnl~oe34i.svg",
+        "sourceURL": "https://stately.ai/docs/this-page-does-not-exist-xyz",
+        "url": "https://stately.ai/docs/this-page-does-not-exist-xyz",
+        "statusCode": 404,
+        "error": "Not Found",
+        "contentType": "text/html; charset=utf-8",
+        "timezone": "America/New_York",
+        "proxyUsed": "basic",
+        "cacheState": "miss",
+        "indexId": "00000000-0000-4000-8000-000000000002",
+        "concurrencyLimited": false
+      }
+    }
+  }
+}

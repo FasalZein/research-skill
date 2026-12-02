@@ -1,0 +1,43 @@
+{
+  "status": 200,
+  "contentType": "application/json; charset=utf-8",
+  "body": {
+    "success": true,
+    "data": {
+      "markdown": "State Machines (v5)\n\n# Setup\n\nCopy MarkdownOpen\n\nIn XState version 5, you can now use the `setup({ ... })` function to setup types and sources for your machines. This has many benefits:\n\n- Reduced boilerplate for strongly typing and providing named sources\n- More robust machine logic, as named sources are guaranteed to exist\n- Better type inference for actions, actors, guards, delays, context, events, etc.\n- Strongly-typed snapshot and done events for actors\n- Strongly-typed state values\n- Reusability of source logic\n\nExample usage:\n\nCopy Text\n\n```\nimport { setup, assign } from 'xstate';\n\nconst machine = setup({\n  types: {\n    context: {} as { count: number },\n    events: {} as { type: 'inc' } | { type: 'dec' },\n  },\n  actions: {\n    increment: assign({\n      count: ({ context }) => context.count + 1,\n    }),\n    decrement: assign({\n      count: ({ context }) => context.count - 1,\n    }),\n  },\n}).createMachine({\n  context: { count: 0 },\n  on: {\n    inc: { actions: 'increment' },\n    dec: { actions: 'decrement' },\n  },\n});\n```\n\nEnsure you are using the latest version of TypeScript (version 5.0 or higher). See the docs on [TypeScript usage with XState](https://stately.ai/docs/xstate/v5/typescript) for more information.\n\n## [Setting up types](https://stately.ai/docs/xstate/v5/setup\\#setting-up-types) Copy Anchor Link\n\nMachine types should be setup in the `types` property of `setup({ types })`. This is where you can setup the types for your machine, including:\n\n- Types for `context`\n- Types for `events`, including event payloads\n- Types for `input`\n- Types for `actions`, including action `params`\n- Types for `guards`, including guard `params`\n- Types for `actors`\n\n## [Extending setup](https://stately.ai/docs/xstate/v5/setup\\#extending-setup) Copy Anchor Link\n\n_Since XState version 5.24.0_\n\nUse `setup.extend(...)` to create a new setup from an existing setup. Extensions\ncan add `actions`, `guards`, and `delays`; all base and extended\nimplementations are available to machines created from the extended setup.\n\nCopy Text\n\n```\nimport { and, not, setup } from 'xstate';\n\nconst baseSetup = setup({\n  guards: {\n    isAuthenticated: () => true,\n    hasPermission: () => false,\n  },\n});\n\nconst appSetup = baseSetup.extend({\n  guards: {\n    isUnauthenticated: not('isAuthenticated'),\n    canAccess: and(['isAuthenticated', 'hasPermission']),\n  },\n  actions: {\n    trackAccess: () => {\n      console.log('Access checked');\n    },\n  },\n  delays: {\n    shortDelay: 250,\n  },\n});\n\nconst machine = appSetup.createMachine({\n  initial: 'checking',\n  states: {\n    checking: {\n      after: {\n        shortDelay: {\n          guard: 'canAccess',\n          actions: 'trackAccess',\n          target: 'allowed',\n        },\n      },\n    },\n    allowed: {},\n  },\n});\n```\n\nYou can chain `setup.extend(...)` calls when different modules need to add their\nown implementations:\n\nCopy Text\n\n```\nconst browserSetup = baseSetup.extend({\n  actions: {\n    readFromStorage: () => {\n      // ...\n    },\n  },\n});\n\nconst authenticatedBrowserSetup = browserSetup.extend({\n  guards: {\n    canReadStorage: and(['isAuthenticated', 'hasPermission']),\n  },\n});\n```\n\n## [Migrating from `createMachine`](https://stately.ai/docs/xstate/v5/setup\\#migrating-from-createmachine) Copy Anchor Link\n\nMigrating from bare `createMachine({ ... })` to `setup({ ... }).createMachine({ ... })` to create a machine is simple.\n\n1. Import `setup` instead of `createMachine` from `'xstate'`\n2. Move `types` from `createMachine(...)` to `setup(...)`\n3. Move action, actor, guard, etc. sources from the 2nd argument of `createMachine(config, sources)` to `setup({ ... })`\n\nCopy Text\n\n```\nimport {\n// createMachine\n  setup\n} from 'xstate';\n\nconst machine =\n  setup({\n    types: { ... },\n    actions: { ... },\n    guards: { ... }\n  })\n  .createMachine({\n    // types: { ... }\n  }, /* { actions, guards, ... } */);\n```\n\n[State machines\\\\\n\\\\\nPrevious Page](https://stately.ai/docs/xstate/v5/machines) [States\\\\\n\\\\\nNext Page](https://stately.ai/docs/xstate/v5/states)\n\n### On this page\n\n[Setting up types](https://stately.ai/docs/xstate/v5/setup#setting-up-types) [Extending setup](https://stately.ai/docs/xstate/v5/setup#extending-setup) [Migrating from `createMachine`](https://stately.ai/docs/xstate/v5/setup#migrating-from-createmachine)\n\nAsk AI",
+      "metadata": {
+        "next-size-adjust": "",
+        "og:url": "https://stately.ai/docs/xstate/v5/setup",
+        "ogUrl": "https://stately.ai/docs/xstate/v5/setup",
+        "ogImage": "https://stately.ai/docs/og/xstate/v5/setup/image.png",
+        "og:title": "Setup",
+        "description": "Design, simulate, and build application logic with Stately, XState, state machines, statecharts, and actors.",
+        "og:image": "https://stately.ai/docs/og/xstate/v5/setup/image.png",
+        "og:image:alt": "Setup",
+        "og:type": "website",
+        "twitter:title": "Setup",
+        "ogDescription": "Design, simulate, and build application logic with Stately, XState, state machines, statecharts, and actors.",
+        "twitter:description": "Design, simulate, and build application logic with Stately, XState, state machines, statecharts, and actors.",
+        "twitter:image": "https://stately.ai/docs/og/xstate/v5/setup/image.png",
+        "title": "Setup | Stately",
+        "ogTitle": "Setup",
+        "viewport": "width=device-width, initial-scale=1",
+        "og:description": "Design, simulate, and build application logic with Stately, XState, state machines, statecharts, and actors.",
+        "og:site_name": "Stately",
+        "twitter:card": "summary_large_image",
+        "language": "en",
+        "ogSiteName": "Stately",
+        "favicon": "https://stately.ai/icon.svg?icon.106.vnl~oe34i.svg",
+        "sourceURL": "https://stately.ai/docs/setup",
+        "url": "https://stately.ai/docs/xstate/v5/setup",
+        "statusCode": 200,
+        "contentType": "text/html; charset=utf-8",
+        "timezone": "America/New_York",
+        "proxyUsed": "basic",
+        "cacheState": "miss",
+        "indexId": "00000000-0000-4000-8000-000000000001",
+        "concurrencyLimited": false
+      }
+    }
+  }
+}

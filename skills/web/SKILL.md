@@ -1,0 +1,22 @@
+---
+name: web
+description: Search the web and read pages through one command that picks the provider (Exa, TinyFish, Firecrawl, plain HTTP, browser, bird). Use for any web search or page fetch during research.
+---
+
+# web
+
+Use `scripts/web` for every search and page read. It falls back across providers by itself, caches pages for 60 minutes and never prints more than you ask for.
+
+- Search: `scripts/web search "xstate v5 setup" -n 5 --since 2026-01-01`
+- Fetch (several URLs run in parallel): `scripts/web fetch https://stately.ai/docs/setup --grep "createMachine"`
+- What is configured: `scripts/web providers`
+
+Read the header line before the text:
+
+`# web fetch status=ok via=tinyfish tried=plain:403 chars=12000/48211 truncated=yes title="..." file=/tmp/web-cache/<sha1>.md`
+
+- `status`: ok, blocked, missing (the page does not exist) or failed. Exit 1 when any URL is not ok.
+- `via` answered; `tried` lists the earlier routes and why each gave up. `via=cache(x)` is a page read in the last hour.
+- `chars=shown/total`: when `truncated=yes`, read the rest in `file` or use `--grep` (`matches=0` means the page exists and has no match).
+- `status=blocked`: every route was tried; record the source as blocked with the tried list.
+- Search ends with `# web search provider=exa results=5/5 tried=-`; `WARN` lines show a provider fallback.
