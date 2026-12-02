@@ -74,6 +74,7 @@ TOOLS (invoke via the Bash tool with these literal paths):
   [web-path] search "<query>" -n 5 [--domain <site>] [--since YYYY-MM-DD]
   [web-path] fetch "<url1>" "<url2>" ...
   [web-path] fetch "<url>" --grep "<pattern>"
+  [web-path] check "[research-dir]/[angle-slug].md"
 [one line per extra tool that preflight printed, for example:]
   bash [exa-path] similar "<url>" <num>
   bash [exa-path] search "<query>" 5 "research paper" --max-chars 400
@@ -88,12 +89,16 @@ HOW web ANSWERS:
 - status=blocked: every route was tried, a browser too. Record the source as blocked with its tried= list.
 - status=missing: the page is gone. Search for where it moved.
 
-CHAIN (adapt order to your angle):
+The director acts on your file and cannot open the pages behind it. What the file leaves unread costs a second subagent, so the cheapest moment to read a page is now.
+
+CHAIN (adapt the order of steps 1 to 4 to your angle):
+0. Before the first search, write [research-dir]/[angle-slug].md with one section, "### Brief check": one unticked line ("- [ ] ...") for each thing your angle must answer. check counts the unticked lines; you are done when it prints open=0.
 1. Search wide first: 1-2 searches of 2 to 5 words, then narrow from what they return. For "latest/current" questions add --since.
 2. Triage: from titles, dates and snippets pick the 3-5 URLs that show direct evidence for your angle. Open the primary source (the owner's own docs, pricing page, filing, repository or announcement) in place of a page that reports on it.
 3. Fetch the triaged URLs in one call.
 4. With the extra tools, when printed: a site map or batch-scrape for many pages of one docs site, extract for structured data, alphaxiv for an arXiv paper, exa similar on your best source.
-5. Gap pass: list every claim with no fetched source and every page you could not read. Take each once more by a different route (the primary page, the raw file, a second search). It becomes a gap only when the second route also fails.
+5. Write the findings into the file. Tick a Brief check line ("- [x] ...") when the file answers it from a page you fetched.
+6. Run check on the file. It prints every line that is still open. Take each by a route not used yet for it (the primary page, the saved copy with --grep, a second search). When that answers it, add the finding and tick the line. When the second route fails too, add a Gap pass row that names both routes and what each returned, and tick the line as a gap. Run check again until it prints open=0.
 
 OUTPUT: Write to [research-dir]/[angle-slug].md:
 ## Findings: [angle]
@@ -102,7 +107,8 @@ OUTPUT: Write to [research-dir]/[angle-slug].md:
 ### Contradictions: [conflicts or None]
 ### Sources: 1. [Title](URL) - [tag] - [YYYY-MM or Unknown] - [one-line]
   Tags: Primary | Academic | Official-docs | Vendor | News | Blog | Forum
-### Gaps: [missing evidence, with the two routes tried, or None]
+### Gap pass: | Open item | First route | Second route | Outcome | (one row per gap, or None)
+### Brief check: - [x] [item]: [the claim that answers it, or gap]
 
 QUALITY RULES:
 - Cite only URLs you fetched. A search snippet is a pointer, never evidence.
