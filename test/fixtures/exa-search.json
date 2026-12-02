@@ -1,0 +1,40 @@
+{
+ "status": 200,
+ "contentType": "application/json; charset=utf-8",
+ "body": {
+  "resolvedSearchType": "",
+  "results": [
+   {
+    "id": "https://stately.ai/docs/xstate/v5/setup",
+    "title": "Setup (/docs/xstate/v5/setup)",
+    "url": "https://stately.ai/docs/xstate/v5/setup",
+    "highlights": [
+     "})` function to setup types and sources for your machines.\n\n...\n\n##\n\n...\n\nMachine types should be setup in the `types` property of `setup({ types })`. This is where you can setup the types for your machine, including:\n\n- Types for `context`\n- Types for `events`, including event payloads\n- Types for `input`\n- Types for `actions`, including action `params`\n- Types for `guards`, including guard `params`"
+    ]
+   },
+   {
+    "id": "https://stately.ai/docs/xstate/v5/typescript",
+    "title": "TypeScript (/docs/xstate/v5/typescript)",
+    "url": "https://stately.ai/docs/xstate/v5/typescript",
+    "highlights": [
+     "## Specifying types [#specifying-types]\n\nThe recommended way to strongly type your machine is to use the `setup(...)` function:\n\n...\n\ncontext: {} as { feedback:\n\n...\n\nlogTelemetry: () => {\n      // TODO: implement\n\n...\n\n},\n}).createMachine({\n  // ...\n});"
+    ]
+   },
+   {
+    "id": "https://stately.ai/docs/xstate/v5/actions",
+    "title": "Actions (/docs/xstate/v5/actions)",
+    "url": "https://stately.ai/docs/xstate/v5/actions",
+    "highlights": [
+     "To strongly setup action types, use the `setup({ ... })` function and place the action ... }` object.\n\n...\n\nYou should also strongly type the parameters of the action function, which are passed as the second argument to the action function."
+    ]
+   }
+  ],
+  "searchTime": 915.9,
+  "costDollars": {
+   "total": 0.007,
+   "search": {
+    "neural": 0.007
+   }
+  }
+ }
+}

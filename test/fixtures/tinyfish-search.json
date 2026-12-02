@@ -1,0 +1,82 @@
+{
+  "status": 200,
+  "contentType": "application/json",
+  "body": {
+    "query": "XState v5 setup function documentation",
+    "results": [
+      {
+        "position": 1,
+        "site_name": "stately.ai",
+        "snippet": "In XState version 5, you can now use the `setup({ ... })` function to setup types and sources for your machines. This has many benefits:\n- Reduced boilerplate for strongly typing and providing named",
+        "title": "Setup",
+        "url": "https://stately.ai/docs/xstate/v5/setup"
+      },
+      {
+        "position": 2,
+        "site_name": "stately.ai",
+        "snippet": "action types, use the `setup({ ... })` function and place the action implementations in the `actions: { ... }` object. The key is the action type and the value is the action function implementation.",
+        "title": "stately.ai/docs/xstate/v5/actions.mdx",
+        "url": "https://stately.ai/docs/xstate/v5/actions.mdx"
+      },
+      {
+        "position": 3,
+        "site_name": "stately.ai",
+        "snippet": "The setup() function provides type-bound action helpers that are fully typed to the setup's context, events, actors, guards, delays, and emitted types.",
+        "title": "State machines - Stately.ai",
+        "url": "https://stately.ai/docs/xstate/v5/machines"
+      },
+      {
+        "position": 4,
+        "site_name": "stately.ai",
+        "snippet": "The recommended way to strongly type your machine is to use the `setup(...)` function:\n```\nimport { setup } from 'xstate';\nconst feedbackMachine = setup({\ntypes: {\ncontext: {} as { feedback:",
+        "title": "TypeScript",
+        "url": "https://stately.ai/docs/xstate/v5/typescript"
+      },
+      {
+        "position": 5,
+        "site_name": "stately.ai",
+        "snippet": "In [XState](xstate), a state machine (referred to as a â€œmachineâ€) is created using the `createMachine(config)` function:\n```ts\nimport { createMachine } from 'xstate';\nconst feedbackMachine =",
+        "title": "stately.ai/docs/xstate/v5/machines.mdx",
+        "url": "https://stately.ai/docs/xstate/v5/machines.mdx"
+      },
+      {
+        "position": 6,
+        "site_name": "stately.ai",
+        "snippet": "XState v5 documentation for JavaScript and TypeScript. Install XState and build state machines and actors with practical examples.",
+        "title": "XState | Stately",
+        "url": "https://stately.ai/docs/xstate/v5"
+      },
+      {
+        "position": 7,
+        "site_name": "stately.ai",
+        "snippet": "You can strongly type the finite states of your machine using the `setup(...)` function, which provides excellent TypeScript inference and autocompletion:\n```\nimport { setup, createActor } from",
+        "title": "Finite states",
+        "url": "https://stately.ai/docs/xstate/v5/finite-states"
+      },
+      {
+        "position": 8,
+        "site_name": "mintlify.com",
+        "snippet": "guards, actors, and delays. The `setup()` function is the recommended way to create state machines in XState v5, as it provides excellent TypeScript type inference and allows you to define reusable",
+        "title": "setup",
+        "url": "https://mintlify.com/statelyai/xstate/api/setup"
+      },
+      {
+        "date": "Feb 14, 2024",
+        "position": 9,
+        "site_name": "www.sandromaglione.com",
+        "snippet": "Learn how to implement a state machine using actors in XState v5, how to organize the code for context, input, events, and actions, and how to ...",
+        "title": "State machines and Actors in XState v5",
+        "url": "https://www.sandromaglione.com/articles/state-machines-and-actors-in-xstate-v5"
+      },
+      {
+        "position": 10,
+        "site_name": "stately.ai",
+        "snippet": "input?)`: Returns a tuple of `[initialState, initialActions]` that represents the initial state and any entry actions for a state machine.\n- `transition(machine, state, event)`: Returns a",
+        "title": "Pure transition functions",
+        "url": "https://stately.ai/docs/xstate/v5/pure-transitions"
+      }
+    ],
+    "total_results": 10,
+    "page": 0
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "status": 200,
+  "contentType": "application/json; charset=utf-8",
+  "body": {
+    "results": [],
+    "statuses": [
+      {
+        "id": "https://stately.ai/docs/this-page-does-not-exist-xyz",
+        "status": "error",
+        "error": {
+          "httpStatusCode": 404,
+          "tag": "CRAWL_NOT_FOUND"
+        }
+      }
+    ],
+    "costDollars": {
+      "total": 0
+    },
+    "searchTime": 749.1863719997928
+  }
+}

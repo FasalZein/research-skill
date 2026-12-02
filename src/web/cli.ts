@@ -1,0 +1,227 @@
+// Argument parsing and the three subcommands.
+import { fetchAll, type FetchOptions, renderText } from "./fetch.ts";
+import { detect, keysOf, makeRedactor } from "./providers.ts";
+import { lastLine, NO_PROVIDER_MESSAGE, renderSearch, runSearch, searchOrder, shapeHit } from "./search.ts";
+import { type Deps, SEARCH_PROVIDERS, type SearchProvider } from "./types.ts";
+import { planRoutes } from "./fetch.ts";
+
+export interface Io {
+  out(s: string): void;
+  err(s: string): void;
+}
+
+class UsageError extends Error {}
+
+const USAGE = `usage:
+  web search "<query>" [-n N] [--domain D]... [--since YYYY-MM-DD] [--provider exa|tinyfish|firecrawl] [--json]
+  web fetch <url>... [--max-chars N] [--grep PATTERN] [--full] [--no-cache] [--json]
+  web providers [--json]`;
+
+const ACCEPTED: Record<string, string[]> = {
+  search: ["-n", "--domain", "--since", "--provider", "--json"],
+  fetch: ["--max-chars", "--grep", "--full", "--no-cache", "--json"],
+  providers: ["--json"],
+};
+const TAKES_VALUE = new Set(["-n", "--domain", "--since", "--provider", "--max-chars", "--grep"]);
+
+interface Parsed {
+  positional: string[];
+  opts: Map<string, string[]>;
+}
+
+function parse(sub: string, args: string[]): Parsed {
+  const accepted = ACCEPTED[sub]!;
+  const positional: string[] = [];
+  const opts = new Map<string, string[]>();
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]!;
+    if (a === "--") {
+      positional.push(...args.slice(i + 1));
+      break;
+    }
+    if (a.startsWith("-") && a.length > 1) {
+      let name = a;
+      let value: string | undefined;
+      const eq = a.indexOf("=");
+      if (a.startsWith("--") && eq !== -1) {
+        name = a.slice(0, eq);
+        value = a.slice(eq + 1);
+      }
+      if (!accepted.includes(name)) throw new UsageError(`web ${sub}: unknown option ${name}. Accepted: ${accepted.join(" ")}`);
+      if (TAKES_VALUE.has(name)) {
+        if (value === undefined) {
+          value = args[++i];
+          if (value === undefined) throw new UsageError(`web ${sub}: option ${name} needs a value`);
+        }
+      } else if (value !== undefined) {
+        throw new UsageError(`web ${sub}: option ${name} takes no value`);
+      } else value = "";
+      opts.set(name, [...(opts.get(name) ?? []), value]);
+      continue;
+    }
+    positional.push(a);
+  }
+  return { positional, opts };
+}
+
+function one(p: Parsed, sub: string, name: string): string | undefined {
+  const v = p.opts.get(name);
+  if (!v) return undefined;
+  if (v.length > 1) throw new UsageError(`web ${sub}: option ${name} given more than once`);
+  return v[0];
+}
+
+function intIn(sub: string, name: string, v: string, min: number, max: number): number {
+  if (!/^\d+$/.test(v) || Number(v) < min || Number(v) > max) {
+    throw new UsageError(`web ${sub}: ${name} must be a whole number from ${min} to ${max}, got "${v}"`);
+  }
+  return Number(v);
+}
+
+async function cmdSearch(deps: Deps, io: Io, args: string[]): Promise<number> {
+  const p = parse("search", args);
+  if (p.positional.length !== 1 || p.positional[0]!.trim() === "") throw new UsageError("web search: give exactly one query in quotes");
+  const nRaw = one(p, "search", "-n");
+  const n = nRaw === undefined ? 5 : intIn("search", "-n", nRaw, 1, 20);
+  const since = one(p, "search", "--since") ?? null;
+  if (since !== null && (!/^\d{4}-\d{2}-\d{2}$/.test(since) || Number.isNaN(Date.parse(since)))) {
+    throw new UsageError(`web search: --since must be YYYY-MM-DD, got "${since}"`);
+  }
+  const providerRaw = one(p, "search", "--provider");
+  let forced: SearchProvider | null = null;
+  if (providerRaw !== undefined) {
+    if (!(SEARCH_PROVIDERS as readonly string[]).includes(providerRaw)) {
+      throw new UsageError(`web search: --provider must be one of ${SEARCH_PROVIDERS.join(", ")}, got "${providerRaw}"`);
+    }
+    forced = providerRaw as SearchProvider;
+  }
+  const domains = p.opts.get("--domain") ?? [];
+  for (const d of domains) if (!/^[a-z0-9.-]+\.[a-z]{2,}$/i.test(d)) throw new UsageError(`web search: --domain must be a host name, got "${d}"`);
+  const json = p.opts.has("--json");
+
+  if (forced !== null && keysOf(deps, forced).length === 0) {
+    io.err(`web search: --provider ${forced} is not configured (${forced.toUpperCase()}_API_KEY not set)`);
+    return 1;
+  }
+  if (forced === null && searchOrder(deps).length === 0) {
+    io.err(NO_PROVIDER_MESSAGE);
+    return 1;
+  }
+  const r = await runSearch(deps, { query: p.positional[0]!, n, domains, since }, forced, (w) => {
+    if (!json) io.out(w);
+  });
+  if (json) {
+    io.out(JSON.stringify({
+      provider: r.provider,
+      tried: r.tried,
+      requested: r.requested,
+      since: since === null ? null : r.sinceIgnored ? "ignored" : since,
+      warnings: r.warnings,
+      results: r.results.map(shapeHit),
+    }));
+  } else {
+    io.out(renderSearch(r));
+  }
+  return r.provider === null ? 1 : 0;
+}
+
+async function cmdFetch(deps: Deps, io: Io, args: string[]): Promise<number> {
+  const p = parse("fetch", args);
+  if (p.positional.length === 0) throw new UsageError("web fetch: give at least one URL");
+  for (const u of p.positional) {
+    let ok = false;
+    try {
+      const x = new URL(u);
+      ok = x.protocol === "http:" || x.protocol === "https:";
+    } catch {
+      ok = false;
+    }
+    if (!ok) throw new UsageError(`web fetch: not an http(s) URL: "${u}"`);
+  }
+  const maxRaw = one(p, "fetch", "--max-chars");
+  const grepRaw = one(p, "fetch", "--grep");
+  let grep: RegExp | null = null;
+  if (grepRaw !== undefined) {
+    try {
+      grep = new RegExp(grepRaw, "i");
+    } catch {
+      throw new UsageError(`web fetch: --grep is not a valid regular expression: "${grepRaw}"`);
+    }
+  }
+  const o: FetchOptions = {
+    maxChars: maxRaw === undefined ? 12000 : intIn("fetch", "--max-chars", maxRaw, 1, 100_000_000),
+    full: p.opts.has("--full"),
+    grep,
+    noCache: p.opts.has("--no-cache"),
+  };
+  const json = p.opts.has("--json");
+  const cfg = detect(deps);
+  const results = await fetchAll(deps, cfg, p.positional, o, (r) => {
+    if (!json) io.out(renderText(r));
+  });
+  if (json) {
+    io.out(JSON.stringify({
+      results: results.map((r) => ({
+        url: r.url, status: r.status, via: r.via, tried: r.tried, chars: r.chars, total: r.total,
+        truncated: r.truncated, title: r.title, file: r.file, matches: r.matches, text: r.text, reason: r.reason,
+      })),
+    }));
+  }
+  return results.every((r) => r.status === "ok") ? 0 : 1;
+}
+
+function cmdProviders(deps: Deps, io: Io, args: string[]): number {
+  const p = parse("providers", args);
+  if (p.positional.length > 0) throw new UsageError(`web providers: takes no arguments, got "${p.positional[0]}"`);
+  const cfg = detect(deps);
+  const keyLine = (prov: SearchProvider) => {
+    const n = keysOf(deps, prov).length;
+    const v = `${prov.toUpperCase()}_API_KEY`;
+    return n > 0 ? { configured: true, why: `${n} key${n === 1 ? "" : "s"} in ${v}` } : { configured: false, why: `${v} not set` };
+  };
+  const rows = [
+    { name: "exa", ...keyLine("exa"), serves: "search, fetch" },
+    { name: "tinyfish", ...keyLine("tinyfish"), serves: "search (free), fetch" },
+    { name: "firecrawl", ...keyLine("firecrawl"), serves: "search, fetch (also stealth proxy after a block)" },
+    { name: "plain", configured: true, why: "always", serves: "fetch" },
+    { name: "browser", configured: cfg.browser, why: cfg.browser ? "agent-browser on PATH" : "agent-browser not on PATH", serves: "fetch" },
+    { name: "bird", configured: cfg.bird, why: cfg.bird ? "bird on PATH" : "bird not on PATH", serves: "fetch of x.com/twitter.com status links (--backend fxtwitter)" },
+  ];
+  const sOrder = searchOrder(deps);
+  const fOrder = ["cache", ...planRoutes(new URL("https://x.com/a/status/1.md"), cfg).map((r) =>
+    r === "plain" ? "plain(text-like URL)" : r === "bird" ? "bird(X status link)" : r === "firecrawl-stealth" ? "firecrawl-stealth(after a block)" : r)];
+  if (p.opts.has("--json")) {
+    io.out(JSON.stringify({ providers: rows, searchOrder: sOrder, fetchOrder: fOrder }));
+    return 0;
+  }
+  for (const r of rows) {
+    io.out(`${r.name.padEnd(10)} ${(r.configured ? "configured" : "not configured").padEnd(15)} ${r.why.padEnd(28)} ${r.serves}`);
+  }
+  io.out(`search order: ${sOrder.length > 0 ? sOrder.join(" > ") : "none (no search key set)"}`);
+  io.out(`fetch order: ${fOrder.join(" > ")}`);
+  return 0;
+}
+
+export async function main(deps: Deps, argv: string[], rawIo: Io): Promise<number> {
+  const redact = makeRedactor(deps);
+  const io: Io = { out: (s) => rawIo.out(redact(s)), err: (s) => rawIo.err(redact(s)) };
+  const [sub, ...rest] = argv;
+  try {
+    switch (sub) {
+      case "search": return await cmdSearch(deps, io, rest);
+      case "fetch": return await cmdFetch(deps, io, rest);
+      case "providers": return cmdProviders(deps, io, rest);
+      default:
+        throw new UsageError(sub === undefined ? "web: give a subcommand. Accepted: search fetch providers" : `web: unknown subcommand "${sub}". Accepted: search fetch providers`);
+    }
+  } catch (e) {
+    if (e instanceof UsageError) {
+      io.err(e.message);
+      io.err(USAGE);
+      return 2;
+    }
+    // One redacted line, never a stack trace (which would bypass the redactor).
+    io.err(`web: internal error: ${e instanceof Error ? e.message : String(e)}`.split("\n")[0]!);
+    return 1;
+  }
+}

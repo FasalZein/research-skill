@@ -1,6 +1,6 @@
 # Deep Research Skill
 
-Deep research on any topic — fully autonomous. Combines [Exa](https://exa.ai) semantic search, [TinyFish](https://tinyfish.ai) web search/fetch, [Firecrawl](https://firecrawl.dev) Markdown scraping/crawling/extraction, and [AlphaXiv](https://alphaxiv.org) paper analysis into structured cited reports.
+Deep research on any topic, fully autonomous. One command, `web`, searches and reads the web through whichever of [Exa](https://exa.ai), [TinyFish](https://tinyfish.ai) or [Firecrawl](https://firecrawl.dev) you have a key for, and [AlphaXiv](https://alphaxiv.org) adds paper analysis. The result is a structured, cited report.
 
 Uses **subagent delegation** to keep the main context clean: subagents do search/fetch/scrape work and return compact findings, while the main model scopes, verifies, and synthesizes.
 
@@ -8,15 +8,13 @@ Built on top of the excellent Exa, TinyFish, and Firecrawl superlight skills by 
 
 ## Key Features
 
-- **Agent-agnostic** — Works across 55+ agents: Claude Code, Pi Agent, Codex, OpenCode, Cursor, Warp, Windsurf, and more
-- **Token-efficient triage** — Subagents read Exa highlights first, then fetch only the most relevant sources (saves ~50-70% of fetch calls)
-- **Multi-key rotation** — All dependency skills support comma-separated API keys with automatic rotation and retry
-- **Full content, no truncation** — TinyFish and Firecrawl return complete page content
-- **Batch processing** — Firecrawl batch-scrape for parallel URL processing, TinyFish batches up to 10 URLs per request
-- **PDF support** — Firecrawl handles PDFs natively (TinyFish cannot)
-- **Similar-page trails** — Every subagent runs `exa similar` on its best source to discover related content
-- **Date-filtered search** — Exa supports `--start-date` for recency-focused research
-- **Structured extraction** — Firecrawl `extract` returns structured JSON from any page
+- **Any one key is enough**: `web` uses whichever of Exa, TinyFish or Firecrawl is configured, and TinyFish search and fetch are free. You do not choose a pipeline.
+- **Fallback on blocked pages**: a page that answers 403 or comes back empty is tried through the next route, up to a real browser, before it is reported as blocked.
+- **Every search result visible**: results come back as title, URL, date and a short snippet, so five results cost about 2 KB of context.
+- **No repeat fetches**: each page is saved to a file and reused for an hour; `--grep` reads the saved copy.
+- **Agent-agnostic**: works across Claude Code, Pi Agent, Codex, OpenCode, Cursor and other agents that load skills.
+- **Gap pass**: a subagent takes each open item by a second route before it may call it a gap.
+- **Optional extras**: similar-page trails (Exa), site maps, batch scrape and structured extraction (Firecrawl), arXiv overviews (AlphaXiv), public X posts without login (bird).
 
 ## Supported Harnesses
 
@@ -29,40 +27,38 @@ Built on top of the excellent Exa, TinyFish, and Firecrawl superlight skills by 
 
 ## Install
 
-Install this skill and its search/fetch/scrape dependencies:
-
 ```bash
-npx skills add edxeth/superlight-exa-skill
-npx skills add edxeth/superlight-tinyfish-skill
-npx skills add edxeth/superlight-firecrawl-skill
 npx skills add FasalZein/deep-research-skill
 ```
 
-After restarting your session, the `/research` command is available.
+This installs two skills: `research` (the protocol) and `web` (one search and fetch command that picks the provider). After restarting your session, the `/research` command is available.
+
+`web` needs Node 22 or later, or Bun. Nothing else to install.
 
 ### Manual Install
 
 ```bash
-git clone https://github.com/FasalZein/deep-research-skill.git ~/.claude/skills/research
-git clone https://github.com/edxeth/superlight-exa-skill.git ~/.claude/skills/exa
-git clone https://github.com/edxeth/superlight-tinyfish-skill.git ~/.claude/skills/tinyfish
-git clone https://github.com/edxeth/superlight-firecrawl-skill.git ~/.claude/skills/firecrawl
+git clone https://github.com/FasalZein/deep-research-skill.git
+ln -s "$PWD/deep-research-skill/skills/research" ~/.claude/skills/research
+ln -s "$PWD/deep-research-skill/skills/web" ~/.claude/skills/web
 ```
 
 ## Environment Variables
 
-You need API keys for Exa, TinyFish, and Firecrawl. AlphaXiv requires no key.
+Set **any one** of these. `web` uses whichever it finds and falls back across them by itself.
 
 ```bash
-export EXA_API_KEY="your-key"              # https://dashboard.exa.ai/api-keys
-export TINYFISH_API_KEY="your-key"         # https://agent.tinyfish.ai/api-keys
-export FIRECRAWL_API_KEY="fc-your-key"     # https://firecrawl.dev
+export TINYFISH_API_KEY="your-key"         # https://agent.tinyfish.ai/api-keys  (search and fetch are free)
+export EXA_API_KEY="your-key"              # https://dashboard.exa.ai/api-keys   (tried first for search when set)
+export FIRECRAWL_API_KEY="fc-your-key"     # https://firecrawl.dev               (also reads pages that block other routes)
 
-# All support comma-separated keys for rotation where the underlying skill supports it:
+# Each accepts several keys separated by commas; one is picked per call:
 export EXA_API_KEY="key1,key2,key3"
-export TINYFISH_API_KEY="key1,key2,key3"
-export FIRECRAWL_API_KEY="fc-key1,fc-key2"
 ```
+
+Run `skills/web/scripts/web providers` to see what is configured and the order that results. With no key at all, page fetch still works through plain HTTP and, when installed, [agent-browser](https://github.com/vercel-labs/agent-browser); search needs one key. AlphaXiv requires no key.
+
+Optional: [bird](https://github.com/edxeth/bird) on PATH lets `web fetch` read public X posts without a login.
 
 ### Research Artifacts
 
@@ -100,7 +96,7 @@ The main model is the research director. It scopes/refines the question, resolve
 ```text
 Main Model (director)
 ├─ Scope/refine the question and source classes
-├─ Preflight: resolve Exa/TinyFish/Firecrawl/AlphaXiv paths + API keys
+├─ Preflight: ask `web providers` what is configured
 ├─ Subagents: search, fetch, scrape, crawl, deep-read sources
 ├─ Synthesis: merge findings, dedupe sources, weight authority/recency
 └─ Verify: contradictions, gaps, and final cited report
@@ -110,14 +106,17 @@ Why subagents? Deep research creates lots of raw search and page content. Delega
 
 ### Tool Chain
 
-| Stage | Tool | Best For |
-|------|------|----------|
-| Search/discovery | Exa | Semantic search, date-filtered discovery, similar-page trails, code/paper search, AI answers |
-| Fetch content | TinyFish | Full page content (5-7x more than alternatives), JS-rendered pages, batch ≤10 URLs, author/date metadata |
-| Map/crawl/extract | Firecrawl | Site URL discovery, batch-scrape (parallel), recursive crawl, structured JSON extraction, PDFs |
-| Papers | AlphaXiv + Exa | arXiv paper overviews and academic search |
+Every search and page read goes through one command, `web`:
 
-Default flow: **Exa search → Triage highlights → TinyFish fetch top URLs → Firecrawl map/batch-scrape when needed → Exa similar trail → synthesize**.
+| Call | What it does |
+|------|--------------|
+| `web search` | Exa, then TinyFish, then Firecrawl, whichever is configured. Prints title, URL, date and a short snippet for every result. |
+| `web fetch` | Tries routes in order until one returns the page: cache, bird (X posts), plain HTTP for text files, TinyFish, Exa, Firecrawl, Firecrawl's stealth proxy after a block, a browser, plain HTTP. Saves the whole page to a file and prints the first 12,000 characters. |
+| `web providers` | Shows what is configured. |
+
+Each result starts with a line that names the provider that answered and the routes that failed before it, so a blocked source is reported as blocked and not silently dropped. The contract is in [docs/web-command.md](docs/web-command.md).
+
+Optional extras, used when installed: the Exa skill (similar-page trails, category search), the Firecrawl skill (site map, batch scrape, structured extract) and AlphaXiv (arXiv paper overviews).
 
 ### How Many Subagents?
 
@@ -151,17 +150,21 @@ Every report includes:
 
 ```text
 deep-research-skill/
-└── skills/
-    └── research/
-        ├── SKILL.md              # Complete research protocol
-        └── scripts/
-            └── alphaxiv.sh       # AlphaXiv paper lookup (no API key needed)
-
-Dependencies (installed separately):
-├── exa/scripts/exa.sh
-├── tinyfish/scripts/tinyfish.sh
-└── firecrawl/scripts/firecrawl.sh
+├── skills/
+│   ├── research/
+│   │   ├── SKILL.md              # The research protocol
+│   │   └── scripts/alphaxiv.sh   # AlphaXiv paper lookup (no API key needed)
+│   └── web/
+│       ├── SKILL.md              # How to call web and read its header line
+│       └── scripts/
+│           ├── web               # Launcher (Bun, else Node)
+│           └── web.mjs           # The bundled command
+├── src/web/                      # TypeScript source of web.mjs
+├── test/                         # bun test test/
+└── docs/web-command.md           # The command's contract
 ```
+
+Build and test: `bun install && bun run build && bun test test/`.
 
 ## OS Compatibility
 
@@ -173,15 +176,15 @@ Script path guidance supports common skill locations:
 
 Works on macOS, Linux, and Windows via WSL.
 
-## Dependency Skills
+## Optional Skills
 
-This skill chains three superlight skills by [@edxeth](https://github.com/edxeth). Install them before using `/research`:
+None is required. Each adds calls that `web` leaves out; the research skill uses them when it finds them. All three are by [@edxeth](https://github.com/edxeth).
 
-| Skill | Install | What it does |
-|-------|---------|-------------|
-| [Exa](https://github.com/edxeth/superlight-exa-skill) | `npx skills add edxeth/superlight-exa-skill` | Neural semantic search, date filters, similar trails, code/paper discovery, AI answers, multi-key rotation |
-| [TinyFish](https://github.com/edxeth/superlight-tinyfish-skill) | `npx skills add edxeth/superlight-tinyfish-skill` | Full page fetch (5-7x more content), JS rendering, batch ≤10 URLs, author/date metadata |
-| [Firecrawl](https://github.com/edxeth/superlight-firecrawl-skill) | `npx skills add edxeth/superlight-firecrawl-skill` | Batch-scrape, site maps, recursive crawl, structured JSON extraction, PDF parsing, anti-bot bypass |
+| Skill | Install | Adds |
+|-------|---------|------|
+| [Exa](https://github.com/edxeth/superlight-exa-skill) | `npx skills add edxeth/superlight-exa-skill` | Similar-page trails, category and date-range search, AI answers |
+| [Firecrawl](https://github.com/edxeth/superlight-firecrawl-skill) | `npx skills add edxeth/superlight-firecrawl-skill` | Site maps, batch scrape, recursive crawl, structured JSON extraction |
+| [TinyFish](https://github.com/edxeth/superlight-tinyfish-skill) | `npx skills add edxeth/superlight-tinyfish-skill` | Direct TinyFish calls |
 
 ## License
 

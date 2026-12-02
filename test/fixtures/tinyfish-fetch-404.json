@@ -1,0 +1,14 @@
+{
+  "status": 200,
+  "contentType": "application/json",
+  "body": {
+    "results": [],
+    "errors": [
+      {
+        "url": "https://stately.ai/docs/this-page-does-not-exist-xyz",
+        "error": "page_not_found",
+        "status": 404
+      }
+    ]
+  }
+}
