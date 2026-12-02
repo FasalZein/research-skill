@@ -4001,6 +4001,125 @@ import { spawn } from "node:child_process";
 import { accessSync, constants } from "node:fs";
 import { delimiter, join as join2 } from "node:path";
 
+// src/web/cli.ts
+import { readFileSync as readFileSync2 } from "node:fs";
+
+// src/web/check.ts
+var QUOTE_MAX = 300;
+var PARTICIPLE_B = "opened|read|fetched|searched|extracted|tried|taken|checked|attempted";
+var BASE_B = "open|read|fetch|search|extract|try|take|check|attempt";
+var PARTICIPLE_C = "opened|read|fetched|extracted|checked|searched";
+var BASE_C = "open|read|fetch|extract|check|search";
+function notTaken(participles, bases) {
+  return new RegExp(String.raw`(?:\bnot|n't)\s+(?:(?:yet|been|be)\s+){0,2}(?:${participles})\b|\b(?:did|do|does|could|can|would)(?:\s+not|n't)\s+(?:${bases})\b`, "i");
+}
+var ROUTE_NOT_TAKEN = notTaken(PARTICIPLE_B, BASE_B);
+var PAGE_NOT_READ = notTaken(PARTICIPLE_C, BASE_C);
+var EMPTY_CELL = /^(?:|-+|—+|–+|none|n\/a)$/i;
+function cut(s) {
+  const one = s.replace(/\s+/g, " ").trim();
+  return one.length > QUOTE_MAX ? one.slice(0, QUOTE_MAX - 1) + "…" : one;
+}
+function cellValue(c) {
+  return c.trim().replace(/^[*_`]+|[*_`]+$/g, "").replace(/\.$/, "").trim();
+}
+function splitRow(line) {
+  let s = line.trim();
+  if (s.startsWith("|"))
+    s = s.slice(1);
+  if (s.endsWith("|") && !s.endsWith("\\|"))
+    s = s.slice(0, -1);
+  return s.split(/(?<!\\)\|/).map((c) => c.trim());
+}
+var SEPARATOR = /^\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*$/;
+function headings(lines) {
+  const out = [];
+  let fence = null;
+  lines.forEach((l, i) => {
+    const f = /^\s{0,3}(```+|~~~+)/.exec(l);
+    if (f) {
+      if (fence === null)
+        fence = f[1][0];
+      else if (f[1][0] === fence)
+        fence = null;
+      return;
+    }
+    if (fence !== null)
+      return;
+    const h = /^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$/.exec(l);
+    if (h)
+      out.push({ line: i, level: h[1].length, title: h[2] });
+  });
+  return out;
+}
+function body(lines, hs, k) {
+  const h = hs[k];
+  const end = hs.slice(k + 1).find((n) => n.level <= h.level)?.line ?? lines.length;
+  const out = [];
+  for (let i = h.line + 1;i < end; i++)
+    out.push({ i, text: lines[i] });
+  return out;
+}
+var GAP_PASS = /^gap pass\b/i;
+var GAPS = /^gaps/i;
+function checkReport(report) {
+  const lines = report.split(/\r?\n/);
+  const hs = headings(lines);
+  const open = [];
+  let rows = 0;
+  const passIdx = hs.flatMap((h, k) => GAP_PASS.test(h.title) ? [k] : []);
+  if (passIdx.length === 0) {
+    open.push({ kind: "no-gap-pass", line: null, text: 'no "## Gap pass" section: give each open item a row with a first and a second route' });
+  }
+  for (const k of passIdx) {
+    const b = body(lines, hs, k);
+    const tableLines = b.filter((x) => x.text.trim().startsWith("|"));
+    if (tableLines.length === 0) {
+      if (!/\bnone\b/i.test(b.map((x) => x.text).join(`
+`))) {
+        open.push({ kind: "gap-pass-empty", line: hs[k].line + 1, text: cut(`${lines[hs[k].line]} has no table and does not say "none"`) });
+      }
+      continue;
+    }
+    let col = 2;
+    let seenSep = false;
+    for (const x of tableLines) {
+      if (!seenSep) {
+        if (SEPARATOR.test(x.text))
+          seenSep = true;
+        else {
+          const h = splitRow(x.text).findIndex((c) => /second route/i.test(c));
+          if (h !== -1)
+            col = h;
+        }
+        continue;
+      }
+      rows++;
+      const cell = cellValue(splitRow(x.text)[col] ?? "");
+      if (EMPTY_CELL.test(cell) || ROUTE_NOT_TAKEN.test(cell))
+        open.push({ kind: "row", line: x.i + 1, text: cut(x.text) });
+    }
+  }
+  hs.forEach((h, k) => {
+    if (!GAPS.test(h.title))
+      return;
+    for (const x of body(lines, hs, k)) {
+      if (PAGE_NOT_READ.test(x.text))
+        open.push({ kind: "gaps-line", line: x.i + 1, text: cut(x.text) });
+    }
+  });
+  open.sort((a, b) => (a.line ?? 0) - (b.line ?? 0));
+  return { open, rows };
+}
+var CHECK_NUDGE = 'Each line above is work this run can still do. Take each by a route not used yet: the primary page, the saved copy (web fetch <url> --grep "<words>"), a second search, or a browser read (web fetch <url> --wait 6000). Put what you find in the report. Where the second route also fails, write that route and what it returned in the row. Then run web check again: the report is done when it prints open=0.';
+function renderCheck(file, r) {
+  const lines = [`# web check file=${file} open=${r.open.length} rows=${r.rows}`];
+  for (const o of r.open)
+    lines.push(o.line === null ? `- ${o.text}` : `- line ${o.line}: ${o.text}`);
+  return lines.join(`
+`);
+}
+
 // src/web/fetch.ts
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
@@ -4670,6 +4789,34 @@ function cleanTitle(t) {
 function triedText(tried) {
   return tried.length === 0 ? "-" : tried.map((t) => `${t.route}:${t.outcome === "ok" ? "ok" : t.detail}`).join(",");
 }
+var WRAPPED_CONTEXT = 100;
+var WRAPPED_NOTE = "[no line matched; these matches cross line breaks (whitespace joined to one space)]";
+function grepWrapped(text, re) {
+  const flat = text.replace(/\s+/g, " ");
+  const g = new RegExp(re.source, re.flags.includes("g") ? re.flags : `${re.flags}g`);
+  const spans = [];
+  let matches = 0;
+  for (let m = g.exec(flat);m !== null; m = g.exec(flat)) {
+    if (m[0].length === 0) {
+      g.lastIndex++;
+      continue;
+    }
+    matches++;
+    const s = Math.max(0, m.index - WRAPPED_CONTEXT);
+    const e = Math.min(flat.length, m.index + m[0].length + WRAPPED_CONTEXT);
+    const last = spans[spans.length - 1];
+    if (last && s <= last[1])
+      last[1] = Math.max(last[1], e);
+    else
+      spans.push([s, e]);
+  }
+  if (matches === 0)
+    return { out: "", matches: 0 };
+  return { out: [WRAPPED_NOTE, spans.map(([s, e]) => flat.slice(s, e).trim()).join(`
+--
+`)].join(`
+`), matches };
+}
 function grepLines(text, re) {
   const lines = text.split(`
 `);
@@ -4680,7 +4827,7 @@ function grepLines(text, re) {
       hit.push(i);
   });
   if (hit.length === 0)
-    return { out: "", matches: 0 };
+    return grepWrapped(text, re);
   const keep = new Set;
   for (const i of hit)
     for (let k = Math.max(0, i - 2);k <= Math.min(lines.length - 1, i + 2); k++)
@@ -4856,11 +5003,13 @@ class UsageError extends Error {
 var USAGE = `usage:
   web search "<query>" [-n N] [--domain D]... [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--provider exa|tinyfish|firecrawl] [--json]
   web fetch <url>... [--max-chars N] [--grep PATTERN] [--full] [--no-cache] [--wait MS] [--json]
-  web providers [--json]`;
+  web providers [--json]
+  web check <report.md>... [--json]`;
 var ACCEPTED = {
   search: ["-n", "--domain", "--since", "--until", "--provider", "--json"],
   fetch: ["--max-chars", "--grep", "--full", "--no-cache", "--wait", "--json"],
-  providers: ["--json"]
+  providers: ["--json"],
+  check: ["--json"]
 };
 var TAKES_VALUE = new Set(["-n", "--domain", "--since", "--until", "--provider", "--max-chars", "--grep", "--wait"]);
 function parse(sub, args) {
@@ -5063,6 +5212,35 @@ function cmdProviders(deps, io, args) {
   io.out(`fetch order: ${fOrder.join(" > ")}`);
   return 0;
 }
+function cmdCheck(io, args) {
+  const p = parse("check", args);
+  if (p.positional.length === 0)
+    throw new UsageError("web check: give at least one report file");
+  const json = p.opts.has("--json");
+  const reports = [];
+  for (const file of p.positional) {
+    let text;
+    try {
+      text = readFileSync2(file, "utf8");
+    } catch (e) {
+      const reason = e instanceof Error ? e.message : String(e);
+      reports.push({ file, open: 0, rows: 0, items: [], error: reason });
+      if (!json)
+        io.out(`# web check file=${file} error="${reason.replace(/"/g, "'")}"`);
+      continue;
+    }
+    const r = checkReport(text);
+    reports.push({ file, open: r.open.length, rows: r.rows, items: r.open, error: null });
+    if (!json)
+      io.out(renderCheck(file, r));
+  }
+  const anyOpen = reports.some((r) => r.open > 0);
+  if (json)
+    io.out(JSON.stringify({ reports, message: anyOpen ? CHECK_NUDGE : null }));
+  else if (anyOpen)
+    io.out(CHECK_NUDGE);
+  return reports.every((r) => r.error === null && r.open === 0) ? 0 : 1;
+}
 async function main(deps, argv, rawIo) {
   const redact = makeRedactor(deps);
   const io = { out: (s) => rawIo.out(redact(s)), err: (s) => rawIo.err(redact(s)) };
@@ -5075,8 +5253,10 @@ async function main(deps, argv, rawIo) {
         return await cmdFetch(deps, io, rest);
       case "providers":
         return cmdProviders(deps, io, rest);
+      case "check":
+        return cmdCheck(io, rest);
       default:
-        throw new UsageError(sub === undefined ? "web: give a subcommand. Accepted: search fetch providers" : `web: unknown subcommand "${sub}". Accepted: search fetch providers`);
+        throw new UsageError(sub === undefined ? "web: give a subcommand. Accepted: search fetch providers check" : `web: unknown subcommand "${sub}". Accepted: search fetch providers check`);
     }
   } catch (e) {
     if (e instanceof UsageError) {

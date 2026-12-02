@@ -1,4 +1,6 @@
-// Argument parsing and the three subcommands.
+// Argument parsing and the four subcommands.
+import { readFileSync } from "node:fs";
+import { CHECK_NUDGE, checkReport, renderCheck } from "./check.ts";
 import { fetchAll, type FetchOptions, renderText } from "./fetch.ts";
 import { detect, keysOf, makeRedactor } from "./providers.ts";
 import { lastLine, NO_PROVIDER_MESSAGE, renderSearch, runSearch, searchOrder, shapeHit } from "./search.ts";
@@ -15,12 +17,14 @@ class UsageError extends Error {}
 const USAGE = `usage:
   web search "<query>" [-n N] [--domain D]... [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--provider exa|tinyfish|firecrawl] [--json]
   web fetch <url>... [--max-chars N] [--grep PATTERN] [--full] [--no-cache] [--wait MS] [--json]
-  web providers [--json]`;
+  web providers [--json]
+  web check <report.md>... [--json]`;
 
 const ACCEPTED: Record<string, string[]> = {
   search: ["-n", "--domain", "--since", "--until", "--provider", "--json"],
   fetch: ["--max-chars", "--grep", "--full", "--no-cache", "--wait", "--json"],
   providers: ["--json"],
+  check: ["--json"],
 };
 const TAKES_VALUE = new Set(["-n", "--domain", "--since", "--until", "--provider", "--max-chars", "--grep", "--wait"]);
 
@@ -214,6 +218,32 @@ function cmdProviders(deps: Deps, io: Io, args: string[]): number {
   return 0;
 }
 
+/** Reads each report (the only I/O) and lists its open items; an unreadable file is a failed input (exit 1), like a failed URL. */
+function cmdCheck(io: Io, args: string[]): number {
+  const p = parse("check", args);
+  if (p.positional.length === 0) throw new UsageError("web check: give at least one report file");
+  const json = p.opts.has("--json");
+  const reports: Array<{ file: string; open: number; rows: number; items: Array<{ kind: string; line: number | null; text: string }>; error: string | null }> = [];
+  for (const file of p.positional) {
+    let text: string;
+    try {
+      text = readFileSync(file, "utf8");
+    } catch (e) {
+      const reason = e instanceof Error ? e.message : String(e);
+      reports.push({ file, open: 0, rows: 0, items: [], error: reason });
+      if (!json) io.out(`# web check file=${file} error="${reason.replace(/"/g, "'")}"`);
+      continue;
+    }
+    const r = checkReport(text);
+    reports.push({ file, open: r.open.length, rows: r.rows, items: r.open, error: null });
+    if (!json) io.out(renderCheck(file, r));
+  }
+  const anyOpen = reports.some((r) => r.open > 0);
+  if (json) io.out(JSON.stringify({ reports, message: anyOpen ? CHECK_NUDGE : null }));
+  else if (anyOpen) io.out(CHECK_NUDGE);
+  return reports.every((r) => r.error === null && r.open === 0) ? 0 : 1;
+}
+
 export async function main(deps: Deps, argv: string[], rawIo: Io): Promise<number> {
   const redact = makeRedactor(deps);
   const io: Io = { out: (s) => rawIo.out(redact(s)), err: (s) => rawIo.err(redact(s)) };
@@ -223,8 +253,9 @@ export async function main(deps: Deps, argv: string[], rawIo: Io): Promise<numbe
       case "search": return await cmdSearch(deps, io, rest);
       case "fetch": return await cmdFetch(deps, io, rest);
       case "providers": return cmdProviders(deps, io, rest);
+      case "check": return cmdCheck(io, rest);
       default:
-        throw new UsageError(sub === undefined ? "web: give a subcommand. Accepted: search fetch providers" : `web: unknown subcommand "${sub}". Accepted: search fetch providers`);
+        throw new UsageError(sub === undefined ? "web: give a subcommand. Accepted: search fetch providers check" : `web: unknown subcommand "${sub}". Accepted: search fetch providers check`);
     }
   } catch (e) {
     if (e instanceof UsageError) {

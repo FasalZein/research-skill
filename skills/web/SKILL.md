@@ -11,6 +11,7 @@ Use `scripts/web` for every search and page read. It falls back across providers
 - Fetch (several URLs run in parallel): `scripts/web fetch https://stately.ai/docs/setup --grep "createMachine"`
 - Slow or script-heavy page (a regulator register): `scripts/web fetch "https://register.fca.org.uk/s/firm?id=001b000000MfF1EAAV" --wait 6000` (only Firecrawl and the browser can wait; the header shows `wait=6000`)
 - What is configured: `scripts/web providers`
+- Before you call a report done: `scripts/web check report.md`; each listed line is open work; done at `open=0`.
 
 Read the header line before the text:
 
@@ -18,6 +19,6 @@ Read the header line before the text:
 
 - `status`: ok, blocked, missing (the page does not exist) or failed. Exit 1 when any URL is not ok. `url` is the URL as you gave it.
 - `via` answered; `tried` lists the earlier routes and why each gave up. `via=cache(x)` is a page read in the last hour.
-- `chars=shown/total`: when `truncated=yes`, read the rest in `file` or use `--grep` (`matches=0` means the page exists and has no match).
+- `chars=shown/total`: when `truncated=yes`, read the rest in `file` or use `--grep` (`matches=0` means the page exists and has no match; a phrase split by a line break is still found, under a line that says so).
 - `status=blocked`: every route was tried; record the source as blocked with the tried list.
 - Search ends with `# web search provider=exa results=5/5 tried=-`; `WARN` lines show a provider fallback.

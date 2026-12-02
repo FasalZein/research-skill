@@ -1,7 +1,9 @@
 // web fetch through main() with fake http/exec: route order steps, provider
 // fixtures, cache, grep, exit codes and the "Why" failures.
 import { describe, expect, test } from "bun:test";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { main } from "../src/web/cli.ts";
+import { cachePath, grepLines, WRAPPED_CONTEXT, WRAPPED_NOTE } from "../src/web/fetch.ts";
 import { fakeDeps, fixture, fixtureText, host, io, KEYS, LONG_HTML, text } from "./helpers.ts";
 
 const PAGE = "https://docs.example.com/guide";
@@ -210,6 +212,33 @@ describe("output", () => {
     expect(r.out[0]).not.toContain("[cut at");
     const full = await run(f, ["https://example.com/many.txt", "--grep", "needle", "--full"]);
     expect(full.header).toMatch(/truncated=no matches=200/);
+  });
+  // Research runs dropped an item when a phrase split by a hard wrap matched no line of a saved SEC filing.
+  test("--grep: a phrase that crosses a line break in the saved SEC S-1/A is found, with context on both sides", async () => {
+    const SEC = "https://www.sec.gov/Archives/edgar/data/2130357/000162828026072484/anthropicpbc-sx1ax2.htm";
+    const f = fakeDeps(); // no network: the page comes from the cache, as in the runs
+    mkdirSync(f.cache, { recursive: true });
+    writeFileSync(cachePath(f.deps.env, SEC), `# web fetch status=ok url=${SEC} via=firecrawl tried=- chars=1/1 truncated=no title="S-1/A"\n${fixtureText("sec-sx1ax2-wrapped.txt")}`);
+    const r = await run(f, [SEC, "--grep", "will be between"]);
+    expect(r.code).toBe(0);
+    expect(r.header).toContain("via=cache(firecrawl)");
+    expect(r.header).toContain("matches=1");
+    const body = r.out[0]!.split("\n").slice(1);
+    expect(body[0]).toBe(WRAPPED_NOTE);
+    expect(body.length).toBe(2);
+    expect(body[1]).toContain("offering price per share will be between $70.00 and $78.00");
+    const m = body[1]!.indexOf("will be between");
+    expect(m).toBeGreaterThanOrEqual(WRAPPED_CONTEXT - 1); // context before (one leading space trimmed at most)
+    expect(body[1]!.length - (m + "will be between".length)).toBeGreaterThanOrEqual(WRAPPED_CONTEXT - 1);
+  });
+  test("--grep: wrapped matches are separate groups split by --, merged when their context overlaps; matches= counts them", () => {
+    const far = "x ".repeat(200);
+    const g = grepLines(`alpha\nbeta ${far} alpha\nbeta alpha\nbeta`, /alpha beta/i);
+    expect(g.matches).toBe(3);
+    const parts = g.out.split("\n");
+    expect(parts[0]).toBe(WRAPPED_NOTE);
+    expect(parts.filter((p) => p === "--").length).toBe(1);
+    expect(grepLines("one\ntwo", /zzz/i)).toEqual({ out: "", matches: 0 });
   });
   test("several URLs print in the order given, and the exit code is 1 when one fails", async () => {
     const f = fakeDeps({ on: async (c) => { if (c.url.endsWith("/slow")) await Bun.sleep(30); return c.url.endsWith("/gone") ? text("", 404) : text(LONG_HTML); } });

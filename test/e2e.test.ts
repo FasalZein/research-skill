@@ -69,6 +69,18 @@ test("fetch: a 403 on the first route, the page from the second; then a cache hi
   expect(c.out).toContain("line 148 of the local page");
 });
 
+// web check through the bundle: a report with open items, the closing text, exit 1; a closed report, exit 0.
+test("check: open items and the closing text, exit 1; a closed report, exit 0", async () => {
+  const fx = join(import.meta.dir, "fixtures", "reports");
+  const a = await web("check", join(fx, "new4-ipo-primary.md"));
+  expect(a.code).toBe(1);
+  expect(a.out.split("\n")[0]).toBe(`# web check file=${join(fx, "new4-ipo-primary.md")} open=5 rows=7`);
+  expect(a.out.trimEnd().endsWith("the report is done when it prints open=0.")).toBe(true);
+  const b = await web("check", join(fx, "gate-ipo-primary.md"));
+  expect(b.code).toBe(0);
+  expect(b.out).toBe(`# web check file=${join(fx, "gate-ipo-primary.md")} open=0 rows=10\n`);
+});
+
 test("an unknown option exits 2 and prints the accepted list", async () => {
   const r = await web("fetch", "http://127.0.0.1/", "--max");
   expect(r.code).toBe(2);
