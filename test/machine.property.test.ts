@@ -110,7 +110,12 @@ test("fetch machine: ends, no repeats, stops at ok/missing, stealth only after b
     }
     if (JSON.stringify(out.tried.map((t) => t.route)) !== JSON.stringify(names)) fail("output tried list differs from the run");
     if (scenario === "empty" && (out.status !== "failed" || names.length > 0)) fail("an empty route list must end failed with nothing tried");
-    if (scenario === "allMissing" && routes.length > 0 && cutBy !== routes[0] && (out.status !== "missing" || names.length !== 1)) fail("all missing must stop at the first route");
+    // Stealth runs only after a blocked outcome, and "all missing" has none: the first route that can run is the
+    // first one that is not stealth. A list that holds stealth alone tries nothing. (This check used routes[0] and
+    // failed about 1 run in 30, on the list [firecrawl-stealth].)
+    const runnable = routes.filter((r) => r !== "firecrawl-stealth");
+    if (scenario === "allMissing" && runnable.length > 0 && cutBy !== runnable[0] && (out.status !== "missing" || names.length !== 1)) fail("all missing must stop at the first route that can run");
+    if (scenario === "allMissing" && runnable.length === 0 && (out.status !== "failed" || names.length !== 0)) fail("a list of stealth alone must end failed with nothing tried");
   }));
 
 import { planRoutes } from "../src/web/fetch.ts";
