@@ -223,19 +223,19 @@ function cmdCheck(io: Io, args: string[]): number {
   const p = parse("check", args);
   if (p.positional.length === 0) throw new UsageError("web check: give at least one report file");
   const json = p.opts.has("--json");
-  const reports: Array<{ file: string; open: number; rows: number; items: Array<{ kind: string; line: number | null; text: string }>; error: string | null }> = [];
+  const reports: Array<{ file: string; open: number; brief: { ticked: number; total: number } | null; rows: number; items: Array<{ kind: string; line: number | null; text: string }>; error: string | null }> = [];
   for (const file of p.positional) {
     let text: string;
     try {
       text = readFileSync(file, "utf8");
     } catch (e) {
       const reason = e instanceof Error ? e.message : String(e);
-      reports.push({ file, open: 0, rows: 0, items: [], error: reason });
+      reports.push({ file, open: 0, brief: null, rows: 0, items: [], error: reason });
       if (!json) io.out(`# web check file=${file} error="${reason.replace(/"/g, "'")}"`);
       continue;
     }
     const r = checkReport(text);
-    reports.push({ file, open: r.open.length, rows: r.rows, items: r.open, error: null });
+    reports.push({ file, open: r.open.length, brief: r.brief, rows: r.rows, items: r.open, error: null });
     if (!json) io.out(renderCheck(file, r));
   }
   const anyOpen = reports.some((r) => r.open > 0);

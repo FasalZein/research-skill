@@ -2,21 +2,24 @@
 
 /** Why a line of the report is open work. */
 export type OpenKind =
-  | "no-gap-pass" // rule a: no "Gap pass" heading
-  | "gap-pass-empty" // a "Gap pass" heading with no table and no "none"
+  | "no-brief-check" // rule a: no "Brief check" heading
+  | "brief-empty" // rule d: a Brief check section with no task-list line
+  | "brief-unticked" // rule d: an unticked task-list line under Brief check
   | "row" // rule b: a gap pass row whose second route is empty or was not taken
   | "gaps-line"; // rule c: a line under a "Gaps" heading that says something was not read
 
 export interface OpenItem {
   kind: OpenKind;
-  /** 1-based line number in the report; null for the missing-section item. */
+  /** 1-based line number in the report; null for the no-brief-check item. */
   line: number | null;
-  /** The row or line quoted, cut at QUOTE_MAX characters; for no-gap-pass a fixed sentence. */
+  /** The row or line quoted, cut at QUOTE_MAX characters; for no-brief-check a fixed sentence. */
   text: string;
 }
 
 export interface CheckResult {
   open: OpenItem[];
+  /** Task-list lines under Brief check: ticked and total; null when the report has no Brief check heading. */
+  brief: { ticked: number; total: number } | null;
   /** Data rows in the gap pass table(s). */
   rows: number;
 }
@@ -100,6 +103,9 @@ function body(lines: string[], hs: Heading[], k: number): Array<{ i: number; tex
 }
 
 const GAP_PASS = /^gap pass\b/i;
+const BRIEF_CHECK = /^brief check/i;
+/** A GFM task-list item: a bullet (-, *, +) or an ordered marker (1. or 1)), then [ ], [x] or [X], then a space or the line end. */
+const TASK = /^\s*(?:[-*+]|\d{1,9}[.)])\s+\[([ xX])\](?:\s|$)/;
 const GAPS = /^gaps/i;
 
 export function checkReport(report: string): CheckResult {
@@ -108,19 +114,28 @@ export function checkReport(report: string): CheckResult {
   const open: OpenItem[] = [];
   let rows = 0;
 
-  const passIdx = hs.flatMap((h, k) => (GAP_PASS.test(h.title) ? [k] : []));
-  if (passIdx.length === 0) {
-    open.push({ kind: "no-gap-pass", line: null, text: 'no "## Gap pass" section: give each open item a row with a first and a second route' });
+  let ticked = 0;
+  let total = 0;
+  const briefIdx = hs.flatMap((h, k) => (BRIEF_CHECK.test(h.title) ? [k] : []));
+  if (briefIdx.length === 0) {
+    open.push({ kind: "no-brief-check", line: null, text: "no Brief check section: add one unticked line for each thing the brief asks for" });
   }
-  for (const k of passIdx) {
-    const b = body(lines, hs, k);
-    const tableLines = b.filter((x) => x.text.trim().startsWith("|"));
-    if (tableLines.length === 0) {
-      if (!/\bnone\b/i.test(b.map((x) => x.text).join("\n"))) {
-        open.push({ kind: "gap-pass-empty", line: hs[k]!.line + 1, text: cut(`${lines[hs[k]!.line]} has no table and does not say "none"`) });
-      }
-      continue;
+  for (const k of briefIdx) {
+    const tasks = body(lines, hs, k).flatMap((x) => {
+      const m = TASK.exec(x.text);
+      return m ? [{ ...x, ticked: m[1] !== " " }] : [];
+    });
+    ticked += tasks.filter((t) => t.ticked).length;
+    total += tasks.length;
+    if (tasks.length === 0) {
+      open.push({ kind: "brief-empty", line: hs[k]!.line + 1, text: cut(`${lines[hs[k]!.line]} lists nothing: add one unticked line for each thing the brief asks for`) });
     }
+    for (const t of tasks) if (!t.ticked) open.push({ kind: "brief-unticked", line: t.i + 1, text: cut(t.text) });
+  }
+
+  // A missing or empty Gap pass is not an item: a report with every brief line ticked and no gap needs no table.
+  for (const k of hs.flatMap((h, k) => (GAP_PASS.test(h.title) ? [k] : []))) {
+    const tableLines = body(lines, hs, k).filter((x) => x.text.trim().startsWith("|"));
     // Header row, separator, data rows. The second-route column is found by its header, else the third column.
     let col = 2;
     let seenSep = false;
@@ -145,14 +160,14 @@ export function checkReport(report: string): CheckResult {
     }
   });
   open.sort((a, b) => (a.line ?? 0) - (b.line ?? 0));
-  return { open, rows };
+  return { open, brief: briefIdx.length === 0 ? null : { ticked, total }, rows };
 }
 
 export const CHECK_NUDGE =
-  'Each line above is work this run can still do. Take each by a route not used yet: the primary page, the saved copy (web fetch <url> --grep "<words>"), a second search, or a browser read (web fetch <url> --wait 6000). Put what you find in the report. Where the second route also fails, write that route and what it returned in the row. Then run web check again: the report is done when it prints open=0.';
+  'Each line above is work this run can still do. Take each by a route not used yet for it: the primary page, the saved copy (web fetch <url> --grep "<words>"), a second search, or a browser read (web fetch <url> --wait 6000). When a route answers the item, put the finding in the report and tick its Brief check line. When the second route fails too, add a row under Gap pass that names both routes and what each returned, and tick the line as a gap. Then run web check again: the report is done when it prints open=0.';
 
 export function renderCheck(file: string, r: CheckResult): string {
-  const lines = [`# web check file=${file} open=${r.open.length} rows=${r.rows}`];
+  const lines = [`# web check file=${file} open=${r.open.length} brief=${r.brief === null ? "none" : `${r.brief.ticked}/${r.brief.total}`} rows=${r.rows}`];
   for (const o of r.open) lines.push(o.line === null ? `- ${o.text}` : `- line ${o.line}: ${o.text}`);
   return lines.join("\n");
 }

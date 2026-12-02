@@ -11,7 +11,7 @@ Use `scripts/web` for every search and page read. It falls back across providers
 - Fetch (several URLs run in parallel): `scripts/web fetch https://stately.ai/docs/setup --grep "createMachine"`
 - Slow or script-heavy page (a regulator register): `scripts/web fetch "https://register.fca.org.uk/s/firm?id=001b000000MfF1EAAV" --wait 6000` (only Firecrawl and the browser can wait; the header shows `wait=6000`)
 - What is configured: `scripts/web providers`
-- Before you call a report done: `scripts/web check report.md`; each listed line is open work; done at `open=0`.
+- Before you call a report done: `scripts/web check report.md` (counts unticked `## Brief check` lines, gap pass rows with no second route, Gaps lines that say "not read"); each listed line is open work; done at `open=0`.
 
 Read the header line before the text:
 

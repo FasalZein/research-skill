@@ -4061,26 +4061,36 @@ function body(lines, hs, k) {
   return out;
 }
 var GAP_PASS = /^gap pass\b/i;
+var BRIEF_CHECK = /^brief check/i;
+var TASK = /^\s*(?:[-*+]|\d{1,9}[.)])\s+\[([ xX])\](?:\s|$)/;
 var GAPS = /^gaps/i;
 function checkReport(report) {
   const lines = report.split(/\r?\n/);
   const hs = headings(lines);
   const open = [];
   let rows = 0;
-  const passIdx = hs.flatMap((h, k) => GAP_PASS.test(h.title) ? [k] : []);
-  if (passIdx.length === 0) {
-    open.push({ kind: "no-gap-pass", line: null, text: 'no "## Gap pass" section: give each open item a row with a first and a second route' });
+  let ticked = 0;
+  let total = 0;
+  const briefIdx = hs.flatMap((h, k) => BRIEF_CHECK.test(h.title) ? [k] : []);
+  if (briefIdx.length === 0) {
+    open.push({ kind: "no-brief-check", line: null, text: "no Brief check section: add one unticked line for each thing the brief asks for" });
   }
-  for (const k of passIdx) {
-    const b = body(lines, hs, k);
-    const tableLines = b.filter((x) => x.text.trim().startsWith("|"));
-    if (tableLines.length === 0) {
-      if (!/\bnone\b/i.test(b.map((x) => x.text).join(`
-`))) {
-        open.push({ kind: "gap-pass-empty", line: hs[k].line + 1, text: cut(`${lines[hs[k].line]} has no table and does not say "none"`) });
-      }
-      continue;
+  for (const k of briefIdx) {
+    const tasks = body(lines, hs, k).flatMap((x) => {
+      const m = TASK.exec(x.text);
+      return m ? [{ ...x, ticked: m[1] !== " " }] : [];
+    });
+    ticked += tasks.filter((t) => t.ticked).length;
+    total += tasks.length;
+    if (tasks.length === 0) {
+      open.push({ kind: "brief-empty", line: hs[k].line + 1, text: cut(`${lines[hs[k].line]} lists nothing: add one unticked line for each thing the brief asks for`) });
     }
+    for (const t of tasks)
+      if (!t.ticked)
+        open.push({ kind: "brief-unticked", line: t.i + 1, text: cut(t.text) });
+  }
+  for (const k of hs.flatMap((h, k) => GAP_PASS.test(h.title) ? [k] : [])) {
+    const tableLines = body(lines, hs, k).filter((x) => x.text.trim().startsWith("|"));
     let col = 2;
     let seenSep = false;
     for (const x of tableLines) {
@@ -4109,11 +4119,11 @@ function checkReport(report) {
     }
   });
   open.sort((a, b) => (a.line ?? 0) - (b.line ?? 0));
-  return { open, rows };
+  return { open, brief: briefIdx.length === 0 ? null : { ticked, total }, rows };
 }
-var CHECK_NUDGE = 'Each line above is work this run can still do. Take each by a route not used yet: the primary page, the saved copy (web fetch <url> --grep "<words>"), a second search, or a browser read (web fetch <url> --wait 6000). Put what you find in the report. Where the second route also fails, write that route and what it returned in the row. Then run web check again: the report is done when it prints open=0.';
+var CHECK_NUDGE = 'Each line above is work this run can still do. Take each by a route not used yet for it: the primary page, the saved copy (web fetch <url> --grep "<words>"), a second search, or a browser read (web fetch <url> --wait 6000). When a route answers the item, put the finding in the report and tick its Brief check line. When the second route fails too, add a row under Gap pass that names both routes and what each returned, and tick the line as a gap. Then run web check again: the report is done when it prints open=0.';
 function renderCheck(file, r) {
-  const lines = [`# web check file=${file} open=${r.open.length} rows=${r.rows}`];
+  const lines = [`# web check file=${file} open=${r.open.length} brief=${r.brief === null ? "none" : `${r.brief.ticked}/${r.brief.total}`} rows=${r.rows}`];
   for (const o of r.open)
     lines.push(o.line === null ? `- ${o.text}` : `- line ${o.line}: ${o.text}`);
   return lines.join(`
@@ -5224,13 +5234,13 @@ function cmdCheck(io, args) {
       text = readFileSync2(file, "utf8");
     } catch (e) {
       const reason = e instanceof Error ? e.message : String(e);
-      reports.push({ file, open: 0, rows: 0, items: [], error: reason });
+      reports.push({ file, open: 0, brief: null, rows: 0, items: [], error: reason });
       if (!json)
         io.out(`# web check file=${file} error="${reason.replace(/"/g, "'")}"`);
       continue;
     }
     const r = checkReport(text);
-    reports.push({ file, open: r.open.length, rows: r.rows, items: r.open, error: null });
+    reports.push({ file, open: r.open.length, brief: r.brief, rows: r.rows, items: r.open, error: null });
     if (!json)
       io.out(renderCheck(file, r));
   }

@@ -140,9 +140,14 @@ Prints one line per provider: name, configured or not and why not (the variable 
 
 `web check <report.md>...` reads local Markdown reports and lists what each still leaves open. No network, no keys, no cache. A research agent's report is done when it prints `open=0`.
 
-The part of a report it reads:
+The parts of a report it reads. The agent writes the Brief check before its first search, one unticked line per thing the brief asks for, and ticks each line as the report answers it (with where, or "gap"):
 
 ```
+## Brief check
+- [ ] offer price
+- [x] ticker and exchange: Key Findings 2
+- [x] net proceeds: gap
+
 ## Gap pass
 | Open item | First route | Second route | Outcome |
 |---|---|---|---|
@@ -153,16 +158,17 @@ The part of a report it reads:
 
 Open items, per report:
 
-- **a.** No heading "Gap pass" (any level, any case): one item. A Gap pass heading whose section holds an empty table, or no table and the word "none", is not an item. A Gap pass section with no table and no "none" is one item.
+- **a.** No heading that starts with "Brief check" (any level, any case): one item, `no Brief check section: add one unticked line for each thing the brief asks for`. A missing or empty "Gap pass" section is not an item: a report with every brief line ticked and no gap needs no table.
 - **b.** Each data row of a gap pass table whose second-route cell (the column headed "Second route", else the third column) is empty, a dash, "none" or "n/a" (emphasis and a final full stop ignored), or says a route was not taken: "not" or "n't" before opened, read, fetched, searched, extracted, tried, taken, checked or attempted (optionally with "yet" or "been" between: "not yet read", "hasn't been checked"), or did, do, does, could, can or would with "not"/"n't" before the base form ("did not open", "didn't read", "couldn't fetch"). Any case.
 - **c.** Each line in a section whose heading starts with "Gaps" that says something was not read, opened, fetched, extracted, checked or searched, by the same phrase rule.
+- **d.** Each unticked task-list line in the Brief check section. A task-list line is a GitHub Flavored Markdown task item: a list marker (`-`, `*`, `+`, or a number with `.` or `)`), then `[ ]` (unticked) or `[x]`/`[X]` (ticked), then a space or the line end. A Brief check section with no task-list line is one item. Task-list lines under other headings are not read.
 
-A section runs to the next heading of the same or a higher level; headings inside code fences do not count.
+A section runs to the next heading of the same or a higher level, so a subheading inside Brief check is still part of it; headings inside code fences do not count. Several Brief check sections are counted together.
 
-Output, per report: `# web check file=<path> open=<n> rows=<gap pass rows>`, then one line per item, `- line <n>: <the row or line>`, cut at 300 characters like a search snippet. When any report has an open item, this text follows once, after all reports:
+Output, per report: `# web check file=<path> open=<n> brief=<ticked>/<lines> rows=<gap pass rows>` (`brief=none` when there is no Brief check heading), then one line per item, `- line <n>: <the row or line>` (the rule a item has no line number), cut at 300 characters like a search snippet. When any report has an open item, this text follows once, after all reports:
 
 ```
-Each line above is work this run can still do. Take each by a route not used yet: the primary page, the saved copy (web fetch <url> --grep "<words>"), a second search, or a browser read (web fetch <url> --wait 6000). Put what you find in the report. Where the second route also fails, write that route and what it returned in the row. Then run web check again: the report is done when it prints open=0.
+Each line above is work this run can still do. Take each by a route not used yet for it: the primary page, the saved copy (web fetch <url> --grep "<words>"), a second search, or a browser read (web fetch <url> --wait 6000). When a route answers the item, put the finding in the report and tick its Brief check line. When the second route fails too, add a row under Gap pass that names both routes and what each returned, and tick the line as a gap. Then run web check again: the report is done when it prints open=0.
 ```
 
 A report that cannot be read is a failed input, as a failed URL is for fetch: its line is `# web check file=<path> error="<the system's reason>"`, the other reports still print, and the exit code is 1.
@@ -171,7 +177,7 @@ Exit code: 0 when every report was read and has `open=0`; 1 when any report has 
 
 ## --json
 
-One JSON document on stdout with the same facts as the text form (for search: provider, tried, results; for fetch: one object per URL with status, via, tried, chars, total, truncated, title, file, matches, text; for check: one object per report with file, open, rows, items (kind, line, text) and error, and the closing text as message, or null at open=0).
+One JSON document on stdout with the same facts as the text form (for search: provider, tried, results; for fetch: one object per URL with status, via, tried, chars, total, truncated, title, file, matches, text; for check: one object per report with file, open, brief ({ticked, total}, or null with no Brief check), rows, items (kind, line, text) and error, and the closing text as message, or null at open=0).
 
 ## Out of scope
 
@@ -183,6 +189,7 @@ Crawl, map, structured extract, Exa similar and answer, key health stored betwee
 - Stealth runs only after a route was `blocked` by the site's status. When a provider reports a site block only through its own error code (401, 403, 429 from the provider), that counts as `failed`, so stealth does not run.
 - check's phrase rule is a word list, not a reading. It misses a route not taken in other words ("skipped", "never opened", "no time to read", "could only see the abstract"), and it flags a phrase that describes something other than the agent's route ("the fee was not taken", "the PDF could not be read" by anyone). It leaves out words that describe the page ("not readable", "not searchable") through the word end after the verb.
 - check rule b reads only the second-route cell: "S-1/A not opened" in the first-route cell or "not extracted" in the outcome cell is not an item.
+- check rule d counts ticks, not answers: a ticked line whose answer is missing or wrong passes, and a brief item the agent never wrote into the Brief check is not seen. The check holds only as far as the list was written in full before the first search.
 - check rule c treats "not read end to end" as open work; a report that read a page in part by grep must say what it read, not that it did not read the page.
 - The wrapped --grep fallback joins the whole page into one line, so `^` and `$` in a pattern mean the start and end of the page there, and a pattern that needs a line break (`\n`) never matches in it.
 - Exa's `highlights.maxCharacters` is not a hard bound either (a 403-character highlight came back with `maxCharacters: 300`); the snippet is cut at 300 characters locally.
@@ -193,6 +200,6 @@ Crawl, map, structured extract, Exa similar and answer, key health stored betwee
 - One test per row of the outcome table, per step of the route order, and per failure listed under "Why".
 - A property test over the machine: for any list of configured routes and any outcome for each route, the machine ends, tries no route twice, stops at the first ok or missing, never runs stealth before a blocked outcome, and ends `blocked` exactly when no route was ok or missing and at least one was blocked.
 - End to end through the launcher: `web providers`, a fetch of a local HTTP server that answers 403 then a second route that answers a page, a cache hit on the second call, a cut page with `--grep`, an unknown option.
-- check: tests on real reports (copied into `test/fixtures/reports/`) with their verdicts, and a property test over the rule: clean second-route cells give no row item, one added open row adds exactly one item, text outside the Gap pass and Gaps sections never changes the result. The wrapped --grep fallback: a fixture of the hard-wrapped SEC passage.
+- check: tests on real reports (copied into `test/fixtures/reports/`) with their verdicts, two copies of one of them with a Brief check (all ticked: open=0; two unticked: open=2), and property tests over the rules: clean second-route cells give no row item, one added open row adds exactly one item, text outside the Brief check, Gap pass and Gaps sections (task-list lines included) never changes the result, ticking one Brief check line lowers open by exactly one, and brief= shows the ticked and total lines of the section. The wrapped --grep fallback: a fixture of the hard-wrapped SEC passage.
 - A live smoke script, not part of the test suite, that runs one search and three fetches (a docs page, a `raw.githubusercontent.com` file, an X status link) and prints the header lines.
 
