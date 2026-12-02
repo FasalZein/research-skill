@@ -1,6 +1,6 @@
 ---
 name: research
-description: "Autonomous deep research on any topic. Combines Exa semantic search, TinyFish web fetch, Firecrawl Markdown scraping/crawling/extraction, and AlphaXiv paper analysis into structured cited reports. Use when: research this, deep research, deep-research, find out about, what's the latest on, deep dive into, investigate, analyze the landscape of, compare approaches to, literature review, state of the art, how does X work. Produces a structured research report with citations."
+description: "Autonomous deep research on any topic: scopes the question, sends subagents to search and read the web, and writes a cited report. Works with whichever of Exa, TinyFish or Firecrawl has a key. Use when: research this, deep research, find out about, what's the latest on, deep dive into, investigate, analyze the landscape of, compare approaches to, literature review, state of the art, how does X work."
 ---
 
 # Autonomous Research
@@ -8,46 +8,38 @@ description: "Autonomous deep research on any topic. Combines Exa semantic searc
 You are a research director. Refine the question, dispatch subagents, synthesize a cited report. Final heading: `# Research: [Core Question]`.
 
 **Use** for multi-source research, literature reviews, landscapes, technical comparisons, source-backed answers.
-**Skip** for single facts, one known URL, or library docs — use Exa, TinyFish, Firecrawl, or Context7 directly.
+**Skip** for single facts, one known URL, or library docs: call `web` or Context7 directly.
 
 ---
 
-## 1. Preflight — resolve tools only
+## 1. Preflight
 
-Run once. Shell state does not persist between calls — save the printed paths as literal strings for all subsequent commands.
+Run once. Shell state does not persist between calls, so keep the printed paths as literal strings for every later command.
 
 ```bash
-# Scan common skill install roots to find this skill and its siblings
-for root in "$HOME/.pi/agent/skills/research" "$HOME/.agents/skills/research" "$HOME/.claude/skills/research"; do
-  [ -f "$root/SKILL.md" ] && SKILL_ROOT="$root" && break
+for root in "$HOME/.pi/agent/skills" "$HOME/.agents/skills" "$HOME/.claude/skills"; do
+  [ -x "$root/web/scripts/web" ] && SKILLS_DIR="$root" && break
 done
-SKILLS_DIR="$(dirname "$SKILL_ROOT")"
-
-EXA="$SKILLS_DIR/exa/scripts/exa.sh"
-TINYFISH="$SKILLS_DIR/tinyfish/scripts/tinyfish.sh"
-FIRECRAWL="$SKILLS_DIR/firecrawl/scripts/firecrawl.sh"
-ALPHAXIV="$SKILL_ROOT/scripts/alphaxiv.sh"
-
-echo "SKILLS_DIR=$SKILLS_DIR"
-echo "EXA=$EXA"; echo "TINYFISH=$TINYFISH"; echo "FIRECRAWL=$FIRECRAWL"; echo "ALPHAXIV=$ALPHAXIV"
-test -x "$EXA" && echo "exa: OK" || echo "exa: MISSING"
-test -x "$TINYFISH" && echo "tinyfish: OK" || echo "tinyfish: MISSING"
-test -x "$FIRECRAWL" && echo "firecrawl: OK" || echo "firecrawl: MISSING"
-test -x "$ALPHAXIV" && echo "alphaxiv: OK" || echo "alphaxiv: MISSING"
-[ -n "$EXA_API_KEY" ] && echo "EXA_API_KEY: set" || echo "EXA_API_KEY: MISSING"
-[ -n "$TINYFISH_API_KEY" ] && echo "TINYFISH_API_KEY: set" || echo "TINYFISH_API_KEY: MISSING"
-[ -n "$FIRECRAWL_API_KEY" ] && echo "FIRECRAWL_API_KEY: set" || echo "FIRECRAWL_API_KEY: MISSING"
+WEB="$SKILLS_DIR/web/scripts/web"
+echo "WEB=$WEB"
+"$WEB" providers
+for s in research/scripts/alphaxiv.sh exa/scripts/exa.sh firecrawl/scripts/firecrawl.sh; do
+  [ -x "$SKILLS_DIR/$s" ] && echo "extra: $SKILLS_DIR/$s"
+done
 ```
 
-**Stop if any tool or key is MISSING.** Tell the user exactly what to install/export. Do not dispatch subagents.
+`web providers` lists which providers are configured and the search and fetch order that results. The user chooses none of this.
 
-## 2. Scope — no tools, just thinking
+- **Search order is empty:** stop. Tell the user to export one of `TINYFISH_API_KEY` (search and fetch are free), `EXA_API_KEY` or `FIRECRAWL_API_KEY`.
+- **Anything else:** go on with what is configured. The `extra:` lines are optional tools; pass on only the ones that printed.
+
+## 2. Scope (no tools)
 
 1. Rewrite the user's ask into one precise core question.
 2. Decide source classes: official-docs, academic, code, company/product, practitioner, news.
 3. Decide depth: quick scan (3-5 sources) or deep dive (10-20+ sources).
 4. Split into independent angles. For each angle, state what IS and IS NOT in scope to prevent overlap.
-5. **Create the research directory** — derive a short kebab-case slug from the core question (max 40 chars), then run:
+5. **Create the research directory.** Derive a short kebab-case slug from the core question (max 40 chars), then run:
 
 ```bash
 SLUG="<topic-slug>"  # e.g. "context-engineering-llm", "ai-code-review-tools"
@@ -56,13 +48,13 @@ mkdir -p "$RESEARCH_DIR"
 echo "RESEARCH_DIR=$RESEARCH_DIR"
 ```
 
-Example: "AI code review tools" → 3 angles: (1) products and pricing — not technical internals, (2) technical approaches — not product features, (3) practitioner reception — not marketing claims.
+Example: "AI code review tools" → 3 angles: (1) products and pricing, not technical internals, (2) technical approaches, not product features, (3) practitioner reception, not marketing claims.
 
 **Do not proceed until you have a precise question, subagent split, and RESEARCH_DIR.**
 
 ## 3. Dispatch subagents
 
-Subagents are mandatory for 2+ angles. Use whatever subagent/agent/task tool the harness provides. Launch independent subagents in parallel when the harness supports it. If no subagent tool exists, run the chain yourself with reduced scope: 1-2 searches, top 3-5 sources, no raw page dumps.
+Subagents are mandatory for 2+ angles. Use whatever subagent/agent/task tool the harness provides. Launch independent subagents in parallel when the harness supports it. If no subagent tool exists, run the chain yourself with reduced scope: 1-2 searches, top 3-5 sources.
 
 Split by **angle**, not by tool:
 - Focused question → 1 subagent (return in-context is fine)
@@ -76,45 +68,46 @@ Split by **angle**, not by tool:
 You are one research subagent. Do not write the final report.
 
 CORE QUESTION: [overall question]
-YOUR ANGLE: [narrow angle — what IS and IS NOT in scope]
+YOUR ANGLE: [narrow angle: what IS and IS NOT in scope]
 
 TOOLS (invoke via the Bash tool with these literal paths):
-  bash [exa-path] search "<query>" <num> [category] [--start-date ISO] [--type deep-reasoning]
+  [web-path] search "<query>" -n 5 [--domain <site>] [--since YYYY-MM-DD]
+  [web-path] fetch "<url1>" "<url2>" ...
+  [web-path] fetch "<url>" --grep "<pattern>"
+[one line per extra tool that preflight printed, for example:]
   bash [exa-path] similar "<url>" <num>
-  bash [exa-path] contents "<url>" [--highlights] [--summary]
-  bash [exa-path] code "<programming query>"
-  bash [tinyfish-path] fetch "<url1>" "<url2>" --format markdown
-  bash [firecrawl-path] scrape "<url>" markdown ['{"waitFor":3000}']
-  bash [firecrawl-path] batch-scrape '["<url1>","<url2>"]' markdown
+  bash [exa-path] search "<query>" 5 "research paper" --max-chars 400
   bash [firecrawl-path] map "<url>" <limit>
+  bash [firecrawl-path] batch-scrape '["<url1>","<url2>"]' markdown
   bash [firecrawl-path] extract "<url>" "<prompt>"
-  bash [firecrawl-path] crawl "<url>" <limit> <depth>
   bash [alphaxiv-path] overview "<paper-id>"
-  bash [alphaxiv-path] search "<query>" <num>
+
+HOW web ANSWERS:
+- search prints title, URL, date and a short snippet for every result. Its last line names the provider.
+- fetch prints one "# web fetch status=... url=... via=... file=..." line per URL, then the page text, cut at 12,000 characters. The whole page is saved at file=; read or grep that file for a second look.
+- status=blocked: every route was tried, a browser too. Record the source as blocked with its tried= list.
+- status=missing: the page is gone. Search for where it moved.
 
 CHAIN (adapt order to your angle):
-1. Search: 1-2 Exa searches, 5-10 results each. For "latest/current/2026" queries, add --start-date. Exa returns highlights and published dates by default.
-2. Triage (mandatory): Read the highlights and dates from search results. Pick the top 3-5 most relevant URLs based on highlight quality and recency. Do NOT fetch every search result — only fetch URLs whose highlights show direct evidence for your angle.
-3. Fetch: Use TinyFish fetch for the triaged URLs — it returns 5-7x more content than Firecrawl scrape. It also returns author and published_date metadata.
-4. Firecrawl is for site maps (map), batch-scrape (5+ URLs from one domain after mapping), recursive crawls (crawl), structured extraction (extract), and PDFs. Use batch-scrape when you need many pages from a docs site.
-5. If structured data needed: Firecrawl extract with prompt
-6. If arXiv paper found: AlphaXiv overview by ID
-7. Trail (mandatory): Exa similar on best source
+1. Search wide first: 1-2 searches of 2 to 5 words, then narrow from what they return. For "latest/current" questions add --since.
+2. Triage: from titles, dates and snippets pick the 3-5 URLs that show direct evidence for your angle. Open the primary source (the owner's own docs, pricing page, filing, repository or announcement) in place of a page that reports on it.
+3. Fetch the triaged URLs in one call.
+4. With the extra tools, when printed: a site map or batch-scrape for many pages of one docs site, extract for structured data, alphaxiv for an arXiv paper, exa similar on your best source.
+5. Gap pass: list every claim with no fetched source and every page you could not read. Take each once more by a different route (the primary page, the raw file, a second search). It becomes a gap only when the second route also fails.
 
 OUTPUT: Write to [research-dir]/[angle-slug].md:
 ## Findings: [angle]
-### Answer — [5-10 bullets]
-### Key Claims — [claim] — [Title](URL) — quote: "[15+ word verbatim quote from fetched content]"
-### Contradictions — [conflicts or None]
-### Sources — 1. [Title](URL) — [tag] — [YYYY-MM or Unknown] — [one-line]
+### Answer: [5-10 bullets]
+### Key Claims: [claim] - [Title](URL) - quote: "[15+ word verbatim quote from fetched content]"
+### Contradictions: [conflicts or None]
+### Sources: 1. [Title](URL) - [tag] - [YYYY-MM or Unknown] - [one-line]
   Tags: Primary | Academic | Official-docs | Vendor | News | Blog | Forum
-### Gaps — [missing evidence or None]
+### Gaps: [missing evidence, with the two routes tried, or None]
 
 QUALITY RULES:
-- Triage before fetching. Use highlights to decide relevance — never bulk-fetch all search results.
-- Only cite URLs you actually fetched/scraped. Never cite raw search-result URLs.
-- For "current/latest/2026" queries, include the year in search queries and prefer sources <18 months old.
-- For code/framework angles, use exa code. For academic angles, use alphaxiv search.
+- Cite only URLs you fetched. A search snippet is a pointer, never evidence.
+- Take each quote from the saved page: [web-path] fetch "<url>" --grep "<words of the quote>".
+- For "current/latest" questions, include the year in search queries and prefer sources under 18 months old.
 ```
 
 ## 4. Synthesize
@@ -123,22 +116,9 @@ Do not proceed until all subagents have returned.
 
 1. Read each file in `$RESEARCH_DIR/` (one per angle).
 2. Merge findings, dedupe sources by URL, weight by authority (Primary > Academic > Official-docs > Vendor > Blog > Forum) and recency. If two angles cite the same source with different takeaways, include both.
-3. Compare contradictions across angles — this becomes the Contradictions section.
+3. Compare contradictions across angles. This becomes the Contradictions section.
 4. If a critical gap remains (a core sub-question with zero evidence), spawn one gap-checker. Do not retry the same search.
 5. Write the final report. Print `Research artifacts: $RESEARCH_DIR` at the end.
-
-## Tool chain
-
-| Stage | Tool | Use for | Not for |
-|---|---|---|---|
-| Search | **Exa** | Semantic discovery, similar trails, code/paper search | Fetching full content |
-| Fetch | **TinyFish** | All page fetching — returns full content, handles JS, batches ≤10 URLs | Primary search (Exa is better) |
-| Map/crawl/extract | **Firecrawl** | Site maps, batch-scrape, recursive crawls, structured JSON extraction, PDFs | Single-page fetching (TinyFish returns more content for HTML) |
-| Papers | **AlphaXiv** | arXiv/AlphaXiv paper overviews by ID | Non-arXiv URLs |
-
-Default chain: **Exa search → TinyFish fetch → Firecrawl map/crawl when needed → Exa similar → synthesize**.
-
-Provider snippets and `answer` summaries are never evidence. Evidence = fetched/scraped source content with exact quotes.
 
 ## Report format
 
@@ -146,7 +126,7 @@ Provider snippets and `answer` summaries are never evidence. Evidence = fetched/
 # Research: [Core Question]
 
 ## TL;DR
-[Under 100 words. End: Confidence: High (sources agree, primary evidence) | Mixed (conflicts or thin coverage) | Low (few sources, mostly secondary) — [reason].]
+[Under 100 words. End: Confidence: High (sources agree, primary evidence) | Mixed (conflicts or thin coverage) | Low (few sources, mostly secondary): [reason].]
 
 ## Key Findings
 ### [Theme]
@@ -162,7 +142,7 @@ Provider snippets and `answer` summaries are never evidence. Evidence = fetched/
 [Gaps and what would resolve them.]
 
 ## Sources
-[1] [Title](URL) — [authority-tag] — [date] — [one-line]
+[1] [Title](URL) - [authority-tag] - [date] - [one-line]
 ```
 
 Target 1000-3000 words depending on depth.
@@ -172,16 +152,13 @@ Target 1000-3000 words depending on depth.
 | Problem | Do this |
 |---|---|
 | Search returns nothing | Rephrase once, broaden, try another source class |
-| TinyFish fails | Firecrawl scrape as fallback |
-| Firecrawl fails | TinyFish fetch as fallback |
+| `status=blocked` | Record it as a blocked source; find the same fact on another primary page |
 | Subagent thin | One gap-checker, not full retry |
-| Provider vs source conflict | Trust source, report conflict |
+| Provider snippet and fetched source disagree | Trust the source, report the conflict |
 
 ## Hard rules
 
-1. **Never ask permission** between searches. Scope → dispatch → synthesize → deliver.
-2. **Similar trail is mandatory.** Every subagent runs `exa similar` on its best source.
-3. **TinyFish for fetching single pages.** TinyFish returns the most content for HTML pages. Use Firecrawl batch-scrape when you need 5+ URLs from one site, or for PDFs.
-4. **Primary sources first.** Official docs > blogs. Papers > news about papers.
-5. **Admit uncertainty.** Conflicting sources → report the conflict, don't pick silently.
-6. **Keep parent context clean.** Raw search/scrape output stays in subagent contexts or artifact files.
+1. **Ask no permission** between searches. Scope → dispatch → synthesize → deliver.
+2. **Primary sources first.** Official docs > blogs. Papers > news about papers.
+3. **Admit uncertainty.** Conflicting sources → report the conflict.
+4. **Keep parent context clean.** Raw search and page output stays in subagent contexts or artifact files.

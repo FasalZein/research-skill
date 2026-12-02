@@ -4691,7 +4691,9 @@ function shape(url, status, via, tried, page, file, o) {
   const total = page.text.length;
   if (o.grep) {
     const g = grepLines(page.text, o.grep);
-    return { url, status, via, tried, chars: g.out.length, total, truncated: false, title: cleanTitle(page.title), file, matches: g.matches, text: g.out, reason: null };
+    const cutGrep = !o.full && g.out.length > o.maxChars;
+    const shown = cutGrep ? g.out.slice(0, o.maxChars) : g.out;
+    return { url, status, via, tried, chars: shown.length, total, truncated: cutGrep, title: cleanTitle(page.title), file, matches: g.matches, text: shown, reason: null };
   }
   const cut = !o.full && total > o.maxChars;
   const text = cut ? page.text.slice(0, o.maxChars) : page.text;

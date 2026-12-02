@@ -199,6 +199,16 @@ describe("output", () => {
     expect(z.code).toBe(0);
     expect(z.header).toMatch(/chars=0\/\d{3,} truncated=no matches=0/);
   });
+  // Found on a live docs page: 125 matches printed 35,250 characters past --max-chars 300.
+  test("--grep output is cut at --max-chars like the page, and says so", async () => {
+    const lines = Array.from({ length: 200 }, (_, i) => `needle line ${i} ${"pad ".repeat(10)}`);
+    const f = fakeDeps({ on: () => text(lines.join("\n"), 200, "text/plain") });
+    const r = await run(f, ["https://example.com/many.txt", "--grep", "needle", "--max-chars", "300"]);
+    expect(r.header).toMatch(/chars=300\/\d{4,} truncated=yes matches=200/);
+    expect(r.out[0]).toContain("[cut at 300 of ");
+    const full = await run(f, ["https://example.com/many.txt", "--grep", "needle", "--full"]);
+    expect(full.header).toMatch(/truncated=no matches=200/);
+  });
   test("several URLs print in the order given, and the exit code is 1 when one fails", async () => {
     const f = fakeDeps({ on: async (c) => { if (c.url.endsWith("/slow")) await Bun.sleep(30); return c.url.endsWith("/gone") ? text("", 404) : text(LONG_HTML); } });
     const r = await run(f, ["https://a.example/slow", "https://a.example/gone", "https://a.example/fast"]);
