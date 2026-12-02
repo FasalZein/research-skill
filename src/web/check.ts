@@ -28,9 +28,11 @@ export interface CheckResult {
 export const QUOTE_MAX = 300;
 
 // Verbs that say the agent did not take a route. Participles follow "not" / "n't" ("not opened",
-// "wasn't fetched", "hasn't been checked"); base forms follow a do/can auxiliary ("did not open",
-// "couldn't fetch"). The \b after the verb keeps "not readable", "not openable", "not searchable"
-// (words that describe the page, not the agent) out.
+// "wasn't fetched", "hasn't been checked"); base forms follow do/does/did ("did not open", "didn't read").
+// The \b after the verb keeps "not readable", "not openable", "not searchable" (words that describe the
+// page, not the agent) out. Inability is not omission: "could not be read", "couldn't fetch", "can't be
+// opened", "cannot open" say a route was tried and failed, so a "not"/"n't" right after can/could is not
+// a phrase (the lookbehinds), and can/could/would are not among the auxiliaries.
 const PARTICIPLE_B = "opened|read|fetched|searched|extracted|tried|taken|checked|attempted";
 const BASE_B = "open|read|fetch|search|extract|try|take|check|attempt";
 const PARTICIPLE_C = "opened|read|fetched|extracted|checked|searched";
@@ -38,7 +40,7 @@ const BASE_C = "open|read|fetch|extract|check|search";
 
 function notTaken(participles: string, bases: string): RegExp {
   return new RegExp(
-    String.raw`(?:\bnot|n't)\s+(?:(?:yet|been|be)\s+){0,2}(?:${participles})\b|\b(?:did|do|does|could|can|would)(?:\s+not|n't)\s+(?:${bases})\b`,
+    String.raw`(?:(?<!\b(?:can|could)\s+)\bnot|(?<!\b(?:ca|could))n't)\s+(?:(?:yet|been|be)\s+){0,2}(?:${participles})\b|\b(?:did|do|does)(?:\s+not|n't)\s+(?:${bases})\b`,
     "i",
   );
 }
@@ -55,8 +57,13 @@ function cut(s: string): string {
 }
 
 function cellValue(c: string): string {
-  // Markdown emphasis and a trailing full stop do not change what a cell says.
-  return c.trim().replace(/^[*_`]+|[*_`]+$/g, "").replace(/\.$/, "").trim();
+  // Markdown emphasis and a trailing full stop do not change what a cell says, in either order ("*none*.", "**n/a.**").
+  let v = c.trim();
+  for (let prev = ""; prev !== v; ) {
+    prev = v;
+    v = v.replace(/^[*_`]+|[*_`]+$/g, "").replace(/\.$/, "").trim();
+  }
+  return v;
 }
 
 function splitRow(line: string): string[] {
@@ -72,33 +79,80 @@ interface Heading {
   /** 0-based line index. */
   line: number;
   level: number;
+  /** The title with a leading number ("5.", "3)") and emphasis taken off, for matching. */
   title: string;
 }
 
-/** ATX headings outside code fences. */
-function headings(lines: string[]): Heading[] {
-  const out: Heading[] = [];
-  let fence: string | null = null;
+/**
+ * Lines inside fenced code blocks, fence lines included (CommonMark: a closing fence uses the opening
+ * character, at least as many of it, and nothing after but spaces; an unclosed fence runs to the end).
+ */
+function fencedLines(lines: string[]): Set<number> {
+  const out = new Set<number>();
+  let open: { ch: string; len: number } | null = null;
   lines.forEach((l, i) => {
-    const f = /^\s{0,3}(```+|~~~+)/.exec(l);
-    if (f) {
-      if (fence === null) fence = f[1]![0]!;
-      else if (f[1]![0] === fence) fence = null;
+    const f = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(l);
+    if (open === null) {
+      if (f && !(f[1]![0] === "`" && f[2]!.includes("`"))) {
+        open = { ch: f[1]![0]!, len: f[1]!.length };
+        out.add(i);
+      }
       return;
     }
-    if (fence !== null) return;
-    const h = /^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$/.exec(l);
-    if (h) out.push({ line: i, level: h[1]!.length, title: h[2]! });
+    out.add(i);
+    if (f && f[1]![0] === open.ch && f[1]!.length >= open.len && f[2]!.trim() === "") open = null;
   });
   return out;
 }
 
-/** Body lines of heading k: up to the next heading of the same or a higher level. */
-function body(lines: string[], hs: Heading[], k: number): Array<{ i: number; text: string }> {
+/** The title of an ATX heading line, or null. Linear: no pattern backtracks over a run of spaces. */
+function atx(l: string): { level: number; title: string } | null {
+  const m = /^ {0,3}(#{1,6})(?:[ \t]|$)/.exec(l);
+  if (!m) return null;
+  let t = l.slice(m[0].length).trim();
+  // A closing run of # is not part of the title when a space comes before it (or it is all there is).
+  let j = t.length;
+  while (j > 0 && t[j - 1] === "#") j--;
+  if (j < t.length && (j === 0 || t[j - 1] === " " || t[j - 1] === "\t")) t = t.slice(0, j).trim();
+  return { level: m[1]!.length, title: t };
+}
+
+function normTitle(t: string): string {
+  return t.replace(/[*_]/g, "").trim().replace(/^\d{1,9}[.)]\s*/, "");
+}
+
+/** ATX headings outside code fences. */
+function headings(lines: string[], fenced: Set<number>): Heading[] {
+  const out: Heading[] = [];
+  lines.forEach((l, i) => {
+    if (fenced.has(i)) return;
+    const h = atx(l);
+    if (h) out.push({ line: i, level: h.level, title: normTitle(h.title) });
+  });
+  return out;
+}
+
+/** Body lines of heading k outside code fences: up to the next heading of the same or a higher level. */
+function body(lines: string[], fenced: Set<number>, hs: Heading[], k: number): Array<{ i: number; text: string }> {
   const h = hs[k]!;
   const end = hs.slice(k + 1).find((n) => n.level <= h.level)?.line ?? lines.length;
   const out: Array<{ i: number; text: string }> = [];
-  for (let i = h.line + 1; i < end; i++) out.push({ i, text: lines[i]! });
+  for (let i = h.line + 1; i < end; i++) if (!fenced.has(i)) out.push({ i, text: lines[i]! });
+  return out;
+}
+
+/** Tables in a section: runs of adjacent lines that start with "|"; any other line ends a table. */
+function tables(b: Array<{ i: number; text: string }>): Array<Array<{ i: number; text: string }>> {
+  const out: Array<Array<{ i: number; text: string }>> = [];
+  let cur: Array<{ i: number; text: string }> | null = null;
+  let prev = -2;
+  for (const x of b) {
+    const isRow = x.text.trim().startsWith("|");
+    if (isRow && cur !== null && x.i === prev + 1) cur.push(x);
+    else if (isRow) out.push((cur = [x]));
+    else cur = null;
+    prev = x.i;
+  }
   return out;
 }
 
@@ -110,7 +164,8 @@ const GAPS = /^gaps/i;
 
 export function checkReport(report: string): CheckResult {
   const lines = report.split(/\r?\n/);
-  const hs = headings(lines);
+  const fenced = fencedLines(lines);
+  const hs = headings(lines, fenced);
   const open: OpenItem[] = [];
   let rows = 0;
 
@@ -121,7 +176,7 @@ export function checkReport(report: string): CheckResult {
     open.push({ kind: "no-brief-check", line: null, text: "no Brief check section: add one unticked line for each thing the brief asks for" });
   }
   for (const k of briefIdx) {
-    const tasks = body(lines, hs, k).flatMap((x) => {
+    const tasks = body(lines, fenced, hs, k).flatMap((x) => {
       const m = TASK.exec(x.text);
       return m ? [{ ...x, ticked: m[1] !== " " }] : [];
     });
@@ -135,27 +190,24 @@ export function checkReport(report: string): CheckResult {
 
   // A missing or empty Gap pass is not an item: a report with every brief line ticked and no gap needs no table.
   for (const k of hs.flatMap((h, k) => (GAP_PASS.test(h.title) ? [k] : []))) {
-    const tableLines = body(lines, hs, k).filter((x) => x.text.trim().startsWith("|"));
-    // Header row, separator, data rows. The second-route column is found by its header, else the third column.
-    let col = 2;
-    let seenSep = false;
-    for (const x of tableLines) {
-      if (!seenSep) {
-        if (SEPARATOR.test(x.text)) seenSep = true;
-        else {
-          const h = splitRow(x.text).findIndex((c) => /second route/i.test(c));
-          if (h !== -1) col = h;
-        }
-        continue;
+    // Each table on its own: its first row is the header (a separator row after it is skipped, and none is
+    // needed), the rest are data rows. The second-route column is found by its header, else the third column.
+    for (const table of tables(body(lines, fenced, hs, k))) {
+      const col = splitRow(table[0]!.text).findIndex((c) => /second route/i.test(c));
+      for (const x of table.slice(1)) {
+        if (SEPARATOR.test(x.text)) continue;
+        const cells = splitRow(x.text);
+        // "| None | — | — | — |": the template's "or None" written as a row, not a gap.
+        if (/^none$/i.test(cellValue(cells[0] ?? ""))) continue;
+        rows++;
+        const cell = cellValue(cells[col === -1 ? 2 : col] ?? "");
+        if (EMPTY_CELL.test(cell) || ROUTE_NOT_TAKEN.test(cell)) open.push({ kind: "row", line: x.i + 1, text: cut(x.text) });
       }
-      rows++;
-      const cell = cellValue(splitRow(x.text)[col] ?? "");
-      if (EMPTY_CELL.test(cell) || ROUTE_NOT_TAKEN.test(cell)) open.push({ kind: "row", line: x.i + 1, text: cut(x.text) });
     }
   }
   hs.forEach((h, k) => {
     if (!GAPS.test(h.title)) return;
-    for (const x of body(lines, hs, k)) {
+    for (const x of body(lines, fenced, hs, k)) {
       if (PAGE_NOT_READ.test(x.text)) open.push({ kind: "gaps-line", line: x.i + 1, text: cut(x.text) });
     }
   });

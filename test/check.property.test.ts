@@ -6,7 +6,12 @@
 import { test } from "bun:test";
 import * as hegel from "@hegeldev/hegel";
 import * as gs from "@hegeldev/hegel/generators";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { checkReport, renderCheck } from "../src/web/check.ts";
+import { main } from "../src/web/cli.ts";
+import { fakeDeps, io } from "./helpers.ts";
 
 // Words outside the phrase list; "not" next to "found", "readable", "read" or "opened" can form a phrase,
 // so "not" appears only as "not found" and "not readable", which must stay clean.
@@ -43,7 +48,7 @@ test("check: non-empty second routes outside the phrase list give no row items; 
     const withOpen = [...body.slice(0, at), "| added | grep | " + cell + " | gap |", ...body.slice(at)];
     const after = checkReport([BRIEF, "## Gap pass", HEAD, ...withOpen].join("\n"));
     if (after.rows !== rows.length + 1) fail("rows after adding one: " + after.rows);
-    if (after.open.length !== 1 || after.open[0]!.line !== at + 6) fail("expected one item at line " + (at + 4) + ", got " + JSON.stringify(after.open));
+    if (after.open.length !== 1 || after.open[0]!.line !== at + 6) fail("expected one item at line " + (at + 6) + ", got " + JSON.stringify(after.open));
   }));
 
 test("check: text outside the Brief check, Gap pass and Gaps sections, task-list lines included, never changes the result", () =>
@@ -101,3 +106,106 @@ test("check: brief= shows ticked and total as counted from the section", () =>
     if (!header.includes(" brief=" + ticked + "/" + lines.length + " ")) fail("header " + header);
     if (r.open.length !== lines.length - ticked) fail("open " + r.open.length + ", expected " + (lines.length - ticked));
   }));
+
+// Properties from the review of 2026-12-02. The generator draws the input classes it named: heading
+// levels, numbered or bold titles, CRLF, tabs and nested task lines, escaped pipes, tables with and
+// without a separator, several tables, a "None" row, and cells from the spec's phrase list (taken and
+// inability forms) as well as clean words.
+const PHRASE_CELLS = ["not opened", "didn't read", "wasn't fetched", "could not be read", "couldn't fetch", "unable to open", "cannot open", "*none*.", "**n/a**"];
+const CELL = gs.oneOf(cellGen, gs.sampledFrom([...OPEN_CELLS, ...PHRASE_CELLS, "a \\| b"]));
+const GAPS_LINES = ["- the 8-K was not read.", "- undated pages", "- the S-1/A could not be read on either route", "- did not open the notice", "- not readable PDF"];
+
+interface Doc {
+  brief: Array<[string, boolean]>;
+  briefTitle: string;
+  levels: [number, number, number];
+  tables: Array<{ sep: boolean; rows: Array<[string, string, string]> }>;
+  gaps: string[];
+}
+const docGen = gs.tuples(
+  gs.arrays(gs.tuples(gs.sampledFrom(["- ", "* ", "+ ", "1. ", "2) ", "  - ", "-\t"]), gs.booleans()), { maxSize: 5 }),
+  gs.sampledFrom(["Brief check", "**Brief check**", "7. Brief check", "BRIEF CHECKLIST"]),
+  gs.tuples(gs.integers({ minValue: 2, maxValue: 4 }), gs.integers({ minValue: 2, maxValue: 4 }), gs.integers({ minValue: 2, maxValue: 4 })),
+  gs.arrays(gs.tuples(gs.booleans(), gs.arrays(gs.tuples(gs.sampledFrom(["item", "None", "price"]), CELL, CELL), { minSize: 1, maxSize: 4 })), { maxSize: 3 }),
+  gs.arrays(gs.sampledFrom(GAPS_LINES), { maxSize: 3 }),
+).map(([brief, briefTitle, levels, tables, gaps]): Doc => ({ brief, briefTitle, levels, tables: tables.map(([sep, rows]) => ({ sep, rows })), gaps }));
+
+/** The report as lines; tables are separated by a non-table line, so they stay separate tables. */
+function render(d: Doc, between = ""): string[] {
+  const h = (n: number) => "#".repeat(n) + " ";
+  const out = [h(d.levels[0]) + d.briefTitle, ...d.brief.map(([m, t], i) => m + "[" + (t ? "x" : " ") + "] field " + i)];
+  out.push(h(d.levels[1]) + "Gap pass");
+  d.tables.forEach((tb, k) => {
+    if (k > 0) out.push(between);
+    out.push("| Open item | First route | Second route | Outcome |");
+    if (tb.sep) out.push("|---|---|---|---|");
+    for (const [a, b, c] of tb.rows) out.push("| " + a + " | " + b + " | " + c + " | x |");
+  });
+  out.push(h(d.levels[2]) + "Gaps / Uncertainty", ...d.gaps);
+  return out;
+}
+const facts = (r: ReturnType<typeof checkReport>) => JSON.stringify({ rows: r.rows, brief: r.brief, open: r.open.map((o) => [o.kind, o.text]) });
+
+test("check: CRLF and LF line endings give the same result", () =>
+  hegel.test((tc) => {
+    const lines = render(tc.draw(docGen, "doc"));
+    // Sometimes a fenced block before the Gaps heading: a closing fence followed by "\r" must still close.
+    if (tc.draw(gs.booleans(), "fenced")) lines.splice(lines.findIndex((l) => l.includes("Gaps / Uncertainty")), 0, "```", "## Gaps", "- the 8-K was not read", "```");
+    const lf = lines.join("\n");
+    const a = checkReport(lf);
+    const b = checkReport(lf.replaceAll("\n", "\r\n"));
+    if (JSON.stringify(a) !== JSON.stringify(b)) fail("CRLF changed the result:\n" + JSON.stringify(a) + "\n" + JSON.stringify(b));
+  }));
+
+test("check: splitting one gap pass table into two tables changes nothing", () =>
+  hegel.test((tc) => {
+    const d = tc.draw(docGen, "doc");
+    const rows = d.tables.flatMap((t) => t.rows);
+    if (rows.length < 2) return;
+    const at = tc.draw(gs.integers({ minValue: 1, maxValue: rows.length - 1 }), "at");
+    const sep = tc.draw(gs.booleans(), "sep");
+    const between = tc.draw(gs.sampledFrom(["", "Round 2:", "#".repeat(d.levels[1] + 1) + " Round 2"]), "between");
+    const one = checkReport(render({ ...d, tables: [{ sep, rows }] }, between).join("\n"));
+    const two = checkReport(render({ ...d, tables: [{ sep, rows: rows.slice(0, at) }, { sep: tc.draw(gs.booleans(), "sep2"), rows: rows.slice(at) }] }, between).join("\n"));
+    if (facts(one) !== facts(two)) fail("split changed the result:\n" + facts(one) + "\n" + facts(two));
+  }));
+
+test("check: a fenced block with headings, tasks, rows and Gaps lines changes nothing", () =>
+  hegel.test((tc) => {
+    const lines = render(tc.draw(docGen, "doc"));
+    // Insert before a heading or at the end, so no table is cut in two.
+    const spots = [...lines.flatMap((l, i) => (l.startsWith("#") ? [i] : [])), lines.length];
+    const at = spots[tc.draw(gs.integers({ minValue: 0, maxValue: spots.length - 1 }), "spot")]!;
+    const fence = tc.draw(gs.sampledFrom(["```", "~~~", "````"]), "fence");
+    const block = [fence + (fence.startsWith("~") ? "md" : ""), "## Brief check", "- [ ] fenced task", "## Gap pass", "| Open item | First route | Second route |", "|---|---|---|", "| x | y |  |", "## Gaps", "- the 8-K was not read", fence];
+    const a = checkReport(lines.join("\n"));
+    const b = checkReport([...lines.slice(0, at), ...block, ...lines.slice(at)].join("\n"));
+    if (facts(a) !== facts(b)) fail("fenced block changed the result:\n" + facts(a) + "\n" + facts(b));
+  }));
+
+test("check CLI: exit 0 exactly when every report prints open=0", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "web-check-prop-"));
+  const cases: string[][] = [];
+  // hegel.test is synchronous and the CLI is async, so the drawn cases run after it.
+  hegel.test((tc) => {
+    // Closed reports are rare in random drafts, so some cases close every drawn report.
+    const closed = tc.draw(gs.booleans(), "closed");
+    const docs = tc.draw(gs.arrays(docGen, { minSize: 1, maxSize: 3 }), "docs").map((d) => (closed ? { ...d, brief: [["- ", true] as [string, boolean]], tables: [], gaps: [] } : d));
+    const eol = tc.draw(gs.sampledFrom(["\n", "\r\n"]), "eol");
+    cases.push(docs.map((d) => render(d).join(eol)));
+  });
+  let n = 0;
+  for (const texts of cases) {
+    const files = texts.map((s) => {
+      const f = join(dir, "r" + n++ + ".md");
+      writeFileSync(f, s);
+      return f;
+    });
+    const o = io();
+    const code = await main(fakeDeps().deps, ["check", ...files], o.io);
+    const allClosed = texts.every((s) => checkReport(s).open.length === 0);
+    const printed = o.out.filter((l) => l.startsWith("# web check ")).every((l) => l.includes(" open=0 "));
+    if ((code === 0) !== allClosed || (code === 0) !== printed) fail("exit " + code + " with open=0 everywhere: " + allClosed + "\n" + o.out.join("\n"));
+  }
+  if (!cases.some((c) => c.every((s) => checkReport(s).open.length === 0))) fail("no case with open=0 everywhere was drawn");
+});

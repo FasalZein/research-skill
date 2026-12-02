@@ -3,7 +3,8 @@
 import { describe, expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { main } from "../src/web/cli.ts";
-import { cachePath, grepLines, PLAIN_NOTE, WRAPPED_CONTEXT, WRAPPED_NOTE } from "../src/web/fetch.ts";
+import { join } from "node:path";
+import { cachePath, grepPage, PLAIN_NOTE, WRAPPED_CONTEXT, WRAPPED_NOTE } from "../src/web/fetch.ts";
 import { fakeDeps, fixture, fixtureText, host, io, KEYS, LONG_HTML, text } from "./helpers.ts";
 
 const PAGE = "https://docs.example.com/guide";
@@ -280,14 +281,37 @@ describe("output", () => {
       expect(body(r).some((l) => l.startsWith("between $70.00"))).toBe(true);
     });
   });
+  // Review 2026-12-02 P1: the cross-line pass ran the pattern on the whole page joined into one line, so a
+  // pattern with two ".*" that matched no line backtracked for minutes on a 1.7 M-character filing.
+  // The grep runs in a child process because a running regular expression is synchronous: the test
+  // runner's timeout cannot interrupt it in-process, but it can fail an await on a child. Timeout 10 s:
+  // the bounded pass takes under 1 s for all three patterns here; the old one took 18.8 s for the mildest
+  // and did not finish the other two in 60 s. The child is killed when the test ends either way.
+  test("--grep: the cross-line pass stays bounded on a 1.7 M-character wrapped page", async () => {
+    const script = `
+      import { readFileSync } from "node:fs";
+      import { grepPage } from ${JSON.stringify(join(import.meta.dir, "..", "src", "web", "fetch.ts"))};
+      const unit = readFileSync(${JSON.stringify(join(import.meta.dir, "fixtures", "sec-sx1ax2-wrapped.txt"))}, "utf8");
+      const page = unit.repeat(Math.ceil(1705207 / unit.length));
+      const out = ["offering.*price.*2099", ".*zzqq", "price.*per share.*2099"].map((p) => [p, grepPage(page, { text: p, re: new RegExp(p, "i") }).matches]);
+      console.log(JSON.stringify(out));`;
+    const child = Bun.spawn([process.execPath, "-e", script], { stdout: "pipe", stderr: "inherit" });
+    try {
+      const out = await new Response(child.stdout).text();
+      expect(await child.exited).toBe(0);
+      expect(JSON.parse(out)).toEqual([["offering.*price.*2099", 0], [".*zzqq", 0], ["price.*per share.*2099", 0]]);
+    } finally {
+      child.kill();
+    }
+  }, 10_000);
   test("--grep: wrapped matches are separate groups split by --, merged when their context overlaps; matches= counts them", () => {
     const far = "x ".repeat(200);
-    const g = grepLines(`alpha\nbeta ${far} alpha\nbeta alpha\nbeta`, /alpha beta/i);
+    const g = grepPage(`alpha\nbeta ${far} alpha\nbeta alpha\nbeta`, { text: "alpha beta", re: /alpha beta/i });
     expect(g.matches).toBe(3);
     const parts = g.out.split("\n");
     expect(parts[0]).toBe(WRAPPED_NOTE);
     expect(parts.filter((p) => p === "--").length).toBe(1);
-    expect(grepLines("one\ntwo", /zzz/i)).toEqual({ out: "", matches: 0 });
+    expect(grepPage("one\ntwo", { text: "zzz", re: /zzz/i })).toEqual({ out: "", matches: 0 });
   });
   test("several URLs print in the order given, and the exit code is 1 when one fails", async () => {
     const f = fakeDeps({ on: async (c) => { if (c.url.endsWith("/slow")) await Bun.sleep(30); return c.url.endsWith("/gone") ? text("", 404) : text(LONG_HTML); } });
