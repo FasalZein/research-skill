@@ -1,7 +1,6 @@
 // web fetch through main() with fake http/exec: route order steps, provider
 // fixtures, cache, grep, exit codes and the "Why" failures.
 import { describe, expect, test } from "bun:test";
-import { utimesSync } from "node:fs";
 import { main } from "../src/web/cli.ts";
 import { fakeDeps, fixture, fixtureText, host, io, KEYS, LONG_HTML, text } from "./helpers.ts";
 
@@ -19,6 +18,7 @@ describe("route order", () => {
     const f = fakeDeps({ env: { TINYFISH_API_KEY: "k1" }, on: (c) => (host(c.url) === "api.fetch.tinyfish.ai" ? fixture("tinyfish-fetch") : "network") });
     const first = await run(f, [PAGE]);
     expect(first.header).toContain("via=tinyfish");
+    f.deps.now = () => Date.now() + 59 * 60 * 1000;
     const second = await run(f, [PAGE]);
     expect(second.header).toContain("via=cache(tinyfish)");
     expect(f.calls.length).toBe(1);
@@ -28,9 +28,8 @@ describe("route order", () => {
   test("step 1: a cache file older than 60 minutes is not used", async () => {
     const f = fakeDeps({ env: { TINYFISH_API_KEY: "k1" }, on: () => fixture("tinyfish-fetch") });
     const first = await run(f, [PAGE]);
-    const file = /file=(\S+)/.exec(first.header)![1]!;
-    const old = new Date(Date.now() - 61 * 60 * 1000);
-    utimesSync(file, old, old);
+    expect(first.header).toContain("via=tinyfish");
+    f.deps.now = () => Date.now() + 61 * 60 * 1000;
     const second = await run(f, [PAGE]);
     expect(second.header).toContain("via=tinyfish");
   });
