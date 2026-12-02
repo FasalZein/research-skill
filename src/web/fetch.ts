@@ -189,7 +189,8 @@ function readCache(deps: Deps, file: string): CacheHit | null {
 export interface FetchOptions {
   maxChars: number;
   full: boolean;
-  grep: RegExp | null;
+  /** --grep: the pattern as given, and as a regular expression (null when it is not a valid one). */
+  grep: { text: string; re: RegExp | null } | null;
   noCache: boolean;
   /** --wait MS, or null. */
   wait: number | null;
@@ -228,6 +229,8 @@ export function triedText(tried: TriedEntry[]): string {
  * whitespace is collapsed, so they are not counted.
  */
 export const WRAPPED_CONTEXT = 100;
+
+export const PLAIN_NOTE = "[no regular-expression match; the pattern was read as plain text]";
 
 export const WRAPPED_NOTE = "[no line matched; these matches cross line breaks (whitespace joined to one space)]";
 
@@ -275,6 +278,22 @@ export function grepLines(text: string, re: RegExp): { out: string; matches: num
   return { out: parts.join("\n"), matches: hit.length };
 }
 
+/**
+ * --grep on a page: the pattern as a regular expression (lines, then across line breaks). When that
+ * finds nothing, or the pattern is not a valid regular expression, the pattern is read once more as
+ * plain text, case-insensitive, in the same two steps, under PLAIN_NOTE: an agent that greps for
+ * "between $70" or "Class A (common" means the characters, and matches=0 would tell it the page lacks them.
+ */
+export function grepPage(text: string, g: { text: string; re: RegExp | null }): { out: string; matches: number } {
+  if (g.re !== null) {
+    const r = grepLines(text, g.re);
+    if (r.matches > 0) return r;
+  }
+  const plain = grepLines(text, new RegExp(g.text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i"));
+  if (plain.matches === 0) return plain;
+  return { out: `${PLAIN_NOTE}\n${plain.out}`, matches: plain.matches };
+}
+
 /** Writes to a temp file in the cache folder, then renames it over the target. False when the cache cannot be written. */
 function writeCache(deps: Deps, file: string, content: string): boolean {
   const tmp = `${file}.${deps.pid}.${Math.floor(deps.random() * 1e9)}.tmp`;
@@ -296,7 +315,7 @@ function writeCache(deps: Deps, file: string, content: string): boolean {
 function shape(url: string, status: FinalStatus, via: string, wait: number | null, tried: TriedEntry[], page: Page, file: string | null, o: FetchOptions): FetchResult {
   const total = page.text.length;
   if (o.grep) {
-    const g = grepLines(page.text, o.grep);
+    const g = grepPage(page.text, o.grep);
     const cutGrep = !o.full && g.out.length > o.maxChars;
     const shown = cutGrep ? g.out.slice(0, o.maxChars) : g.out;
     return { url, status, via, tried, chars: shown.length, total, truncated: cutGrep, title: cleanTitle(page.title), file, wait, matches: g.matches, text: shown, reason: null };

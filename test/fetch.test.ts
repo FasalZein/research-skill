@@ -3,7 +3,7 @@
 import { describe, expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { main } from "../src/web/cli.ts";
-import { cachePath, grepLines, WRAPPED_CONTEXT, WRAPPED_NOTE } from "../src/web/fetch.ts";
+import { cachePath, grepLines, PLAIN_NOTE, WRAPPED_CONTEXT, WRAPPED_NOTE } from "../src/web/fetch.ts";
 import { fakeDeps, fixture, fixtureText, host, io, KEYS, LONG_HTML, text } from "./helpers.ts";
 
 const PAGE = "https://docs.example.com/guide";
@@ -230,6 +230,55 @@ describe("output", () => {
     const m = body[1]!.indexOf("will be between");
     expect(m).toBeGreaterThanOrEqual(WRAPPED_CONTEXT - 1); // context before (one leading space trimmed at most)
     expect(body[1]!.length - (m + "will be between".length)).toBeGreaterThanOrEqual(WRAPPED_CONTEXT - 1);
+  });
+  // Two agent runs (2026-12-03) grepped a saved SEC filing for 'between $70', got matches=0 because $ is a
+  // regex anchor, and reported the price range as not in the filing. The pattern is retried as plain text.
+  describe("--grep: a pattern with no regex match is read as plain text", () => {
+    const SEC = "https://www.sec.gov/Archives/edgar/data/2130357/000162828026072484/anthropicpbc-sx1ax2.htm";
+    const sec = () => {
+      const f = fakeDeps();
+      mkdirSync(f.cache, { recursive: true });
+      writeFileSync(cachePath(f.deps.env, SEC), `# web fetch status=ok url=${SEC} via=firecrawl tried=- chars=1/1 truncated=no title="S-1/A"\n${fixtureText("sec-sx1ax2-wrapped.txt")}`);
+      return f;
+    };
+    const body = (r: { out: string[] }) => r.out[0]!.split("\n").slice(1);
+    test("'between $70' finds the line, under the plain-text note", async () => {
+      const r = await run(sec(), [SEC, "--grep", "between $70"]);
+      expect(r.header).toContain("matches=1");
+      expect(body(r)[0]).toBe(PLAIN_NOTE);
+      expect(body(r).some((l) => l.startsWith("between $70.00 and $78.00. We have applied"))).toBe(true);
+    });
+    test("'$70.00 and $78.00' finds it", async () => {
+      const r = await run(sec(), [SEC, "--grep", "$70.00 and $78.00"]);
+      expect(r.header).toContain("matches=1");
+      expect(body(r)[0]).toBe(PLAIN_NOTE);
+    });
+    test("'will be between $70' finds it across the line break as plain text", async () => {
+      const r = await run(sec(), [SEC, "--grep", "will be between $70"]);
+      expect(r.header).toContain("matches=1");
+      expect(body(r).slice(0, 2)).toEqual([PLAIN_NOTE, WRAPPED_NOTE]);
+      expect(body(r)[2]).toContain("price per share will be between $70.00 and $78.00");
+    });
+    // The brief's example 'Class A (common' is not in this fixture; 'intelligence (“AI' is, with the same unclosed "(".
+    test("an invalid regex such as 'intelligence (“AI' is read as plain text, not a usage error", async () => {
+      const r = await run(sec(), [SEC, "--grep", "intelligence (“AI"]);
+      expect(r.code).toBe(0);
+      expect(r.err).toEqual([]);
+      expect(r.header).toContain("matches=1");
+      expect(body(r)[0]).toBe(PLAIN_NOTE);
+      expect(body(r).some((l) => l.includes("artificial intelligence (“AI”) safety"))).toBe(true);
+    });
+    test("an invalid regex absent from the page as text too: matches=0, exit 0", async () => {
+      const r = await run(sec(), [SEC, "--grep", "zzz (qqq"]);
+      expect(r.code).toBe(0);
+      expect(r.header).toContain("matches=0");
+    });
+    test("a pattern with regex matches prints no plain-text note", async () => {
+      const r = await run(sec(), [SEC, "--grep", "between \\$70"]);
+      expect(r.header).toContain("matches=1");
+      expect(body(r)).not.toContain(PLAIN_NOTE);
+      expect(body(r).some((l) => l.startsWith("between $70.00"))).toBe(true);
+    });
   });
   test("--grep: wrapped matches are separate groups split by --, merged when their context overlaps; matches= counts them", () => {
     const far = "x ".repeat(200);
