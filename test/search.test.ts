@@ -22,7 +22,7 @@ describe("search", () => {
     expect(l[2]).toMatch(/^   (\d{4}-\d{2}-\d{2}|no date)$/);
     for (const i of [3, 7, 11]) expect(l[i]!.length).toBeLessThanOrEqual(303);
     expect(l.at(-1)).toBe("# web search provider=exa results=3/3 tried=-");
-    expect(f.calls[0]!.body).toMatchObject({ numResults: 3, contents: { text: { maxCharacters: 300 }, highlights: { numSentences: 2 } } });
+    expect(f.calls[0]!.body).toMatchObject({ numResults: 3, contents: { highlights: { maxCharacters: 300 } } });
   });
   test("tinyfish and firecrawl answers parse; fallback order exa > tinyfish > firecrawl with WARN lines", async () => {
     const f = fakeDeps({ env: KEYS, on: (c) => (host(c.url) === "api.exa.ai" ? new Response("", { status: 429 }) : host(c.url) === "api.search.tinyfish.ai" ? "timeout" : fixture("firecrawl-search")) });

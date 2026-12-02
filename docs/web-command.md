@@ -35,10 +35,12 @@ A provider is **configured** when its condition holds. Detection makes no networ
 | tinyfish | `TINYFISH_API_KEY` set | GET `https://api.search.tinyfish.ai?query=` | POST `https://api.fetch.tinyfish.ai` |
 | firecrawl | `FIRECRAWL_API_KEY` set | POST `https://api.firecrawl.dev/v2/search` | POST `/v2/scrape`, and again with `"proxy":"stealth"` |
 | plain | always | no | HTTP GET |
-| browser | `agent-browser` on PATH | no | `agent-browser --session web-<pid> open <url>`, `get text body`, `close` |
-| bird | `bird` on PATH | no | x.com, twitter.com and t.co status links only, always with `--backend fxtwitter` |
+| browser | `agent-browser` on PATH | no | a plain HTTP status probe first (404 or 410 there ends the URL as `missing`), then `agent-browser --session web-<pid> open <url>`, `get title` (own 10 s timeout), `get text body`, `close` |
+| bird | `bird` on PATH | no | x.com and twitter.com status links only (a t.co link takes the normal routes), always with `--backend fxtwitter` |
 
-Request shapes, headers and answer shapes: copy them from the working scripts `~/.agents/skills/exa/scripts/exa.sh`, `~/.agents/skills/tinyfish/scripts/tinyfish.sh` and `~/.agents/skills/firecrawl/scripts/firecrawl.sh`. Verified live on 2026-12-02: Exa `/search` accepts `contents: { text: { maxCharacters: N }, highlights: { numSentences: 2 } }` and bills the same $0.007 with or without contents.
+bird and agent-browser run without `EXA_API_KEY`, `TINYFISH_API_KEY` and `FIRECRAWL_API_KEY` in their environment.
+
+Request shapes, headers and answer shapes: copy them from the working scripts `~/.agents/skills/exa/scripts/exa.sh`, `~/.agents/skills/tinyfish/scripts/tinyfish.sh` and `~/.agents/skills/firecrawl/scripts/firecrawl.sh`. Verified live on 2026-12-02: Exa `/search` bills the same $0.007 with or without contents, and `highlights.numSentences` does not bound a highlight (one came back with 6,627 characters). The search request sends `contents: { highlights: { maxCharacters: 300 } }` and no text; the snippet is built from the highlight and cut at 300 characters.
 
 A key variable may hold several keys separated by commas. Pick one at random for each call; no state file and no lock. On 401 or 402, try one other key, then treat the provider as failed for this call.
 
@@ -87,25 +89,28 @@ A route that is not configured is left out of the list.
 | ok | 2xx and at least 500 characters of text, or at least 1 character for a text-like URL from step 3 | stop, print |
 | blocked | 401, 403, 429, a challenge page (the text holds "Just a moment", "cf-chl", "Enable JavaScript and cookies", "Access denied" or "captcha" and is under 3,000 characters), or 2xx with under 500 characters of text | next route |
 | missing | 404 or 410 | stop: the page does not exist. Print status `missing`. No other route runs |
-| failed | 5xx, 402, a timeout, a network error, a provider error | next route |
+| failed | 5xx, 402, a timeout, a network error, a provider error, an error thrown inside the route (`route-exception`), a 2xx answer whose content type is not text, markdown, JSON, XML or HTML (`not-text`; a PDF keeps its own route) | next route |
 
 When every route is used up, the status is `blocked` if any route was blocked, otherwise `failed`. A paid route (exa, firecrawl) that timed out is not tried again for the same URL.
+
+Time: each route has 60 s; all routes of one URL together have 150 s. When the 150 s are reached, the route that runs is cut, `tried=` says `timeout` for it, and the URL ends with the outcomes so far (`blocked` if any route was blocked, otherwise `failed`). One URL's failure never stops another URL's header line.
 
 This is the one lifecycle of the command. Write it as an XState 5 machine: one type for its states, one place for its steps. The route runner sends it outcomes and does what it says. No other code decides the next route.
 
 ### Output for one URL
 
 ```
-# web fetch status=ok via=tinyfish tried=plain:403 chars=12000/48211 truncated=yes title="<title>" file=<cache path>
+# web fetch status=ok url=<the URL as given> via=tinyfish tried=plain:403 chars=12000/48211 truncated=yes title="<title>" file=<cache path>
 <text, cut at --max-chars>
 [cut at 12000 of 48211 characters. The whole page is in the file above; read it there or use --grep.]
 ```
 
+- `url=<the URL as given>` is the second field of every fetch header line (ok, blocked, missing, failed).
 - `--max-chars` default 12,000. `--full` prints the whole page.
 - `--grep PATTERN` (a JavaScript regular expression, case-insensitive) prints only matching lines with 2 lines of context, and the header gains `matches=<k>`. Zero matches is exit 0 with `matches=0` and the page's size in the header, so "no match" and "no page" look different.
 - A cache hit prints `via=cache(<provider that first read it>)`.
 - Status `blocked`, `missing` or `failed`: the header line alone, with `tried=` listing every route and its outcome. For `blocked` add one line: `Every route was tried. Record this source as blocked, with the tried list.`
-- The whole page is always written to `<cache dir>/<sha1 of the URL>.md`, with the header line as its first line. Cache dir: `$WEB_CACHE_DIR`, else `$TMPDIR/web-cache`, else `/tmp/web-cache`. A page that was not ok is not cached.
+- The whole page is always written to `<cache dir>/<sha1 of the URL>.md`, with the header line as its first line. Cache dir: `$WEB_CACHE_DIR`, else `$TMPDIR/web-cache`, else `/tmp/web-cache`. A page that was not ok is not cached. The file is written to a temp file in the same folder and renamed over the target, so a reader never sees half a page. When the cache cannot be written the page is still printed, and the header has no `file=`.
 
 ### Exit code
 
@@ -122,6 +127,12 @@ One JSON document on stdout with the same facts as the text form (for search: pr
 ## Out of scope
 
 Crawl, map, structured extract, Exa similar and answer, date-range search on providers that lack it (`--since` goes to Exa as `startPublishedDate`; the other providers ignore it and the last line says `since=ignored`), key health stored between calls, PDF text extraction (send a `.pdf` URL to firecrawl first, then tinyfish; when neither is configured the status is `failed` with `reason=pdf-needs-firecrawl-or-tinyfish`).
+
+## Known limits
+
+- A cookie wall or soft-404 page of 500 characters or more that holds none of the challenge markers is judged `ok`.
+- Stealth runs only after a route was `blocked` by the site's status. When a provider reports a site block only through its own error code (401, 403, 429 from the provider), that counts as `failed`, so stealth does not run.
+- Exa's `highlights.maxCharacters` is not a hard bound either (a 403-character highlight came back with `maxCharacters: 300`); the snippet is cut at 300 characters locally.
 
 ## Proof
 

@@ -17,6 +17,12 @@ export function allKeys(deps: Deps): string[] {
   return (["exa", "tinyfish", "firecrawl"] as const).flatMap((p) => keysOf(deps, p));
 }
 
+/** Replaces every configured key value with *** so no key can reach the output or the cache. */
+export function makeRedactor(deps: Deps): (s: string) => string {
+  const keys = allKeys(deps).filter((k) => k.length >= 4);
+  return (s) => keys.reduce((acc, k) => acc.split(k).join("***"), s);
+}
+
 export function isConfigured(deps: Deps, provider: SearchProvider): boolean {
   return keysOf(deps, provider).length > 0;
 }
@@ -51,7 +57,9 @@ function isTimeout(e: unknown): boolean {
 
 export async function httpCall(deps: Deps, url: string, init: RequestInit, timeoutMs: number): Promise<HttpResult> {
   try {
-    const res = await deps.http(url, { ...init, signal: AbortSignal.timeout(timeoutMs) });
+    const timeout = AbortSignal.timeout(timeoutMs);
+    const signal = deps.signal ? AbortSignal.any([timeout, deps.signal]) : timeout;
+    const res = await deps.http(url, { ...init, signal });
     const body = await res.text();
     return { kind: "response", status: res.status, contentType: res.headers.get("content-type") ?? "", body };
   } catch (e) {
@@ -137,7 +145,8 @@ export async function searchWith(deps: Deps, provider: SearchProvider, q: Search
       query: q.query,
       numResults: q.n,
       type: "auto",
-      contents: { text: { maxCharacters: 300 }, highlights: { numSentences: 2 } },
+      // highlights.maxCharacters bounds a highlight; numSentences does not (seen live: 6,627 characters).
+      contents: { highlights: { maxCharacters: 300 } },
     };
     if (q.domains.length > 0) payload.includeDomains = q.domains;
     if (q.since) payload.startPublishedDate = `${q.since}T00:00:00.000Z`;
@@ -157,7 +166,7 @@ export async function searchWith(deps: Deps, provider: SearchProvider, q: Search
         title: str(x.title),
         url: str(x.url),
         date: toDate(x.publishedDate),
-        snippet: Array.isArray(x.highlights) && x.highlights.length > 0 ? x.highlights.join(" ") : str(x.text),
+        snippet: Array.isArray(x.highlights) ? x.highlights.filter((h) => typeof h === "string").join(" ") : "",
       })),
     };
   }
@@ -282,6 +291,11 @@ export async function fetchPlainText(deps: Deps, url: string): Promise<RouteAnsw
   return { kind: "page", status: r.status, text: ok ? r.body : r.body.slice(0, 2999), title: "", contentType: r.contentType };
 }
 
+/** Text, markdown, JSON, XML or HTML. Anything else (images, archives, octet-stream) is not a page. */
+export function isTextType(contentType: string): boolean {
+  return /^(text\/|application\/(xhtml\+xml|xml|json|[\w.+-]*\+(json|xml)|x-yaml|yaml|javascript|x-ndjson)\b)/i.test(contentType.trim());
+}
+
 /** Step 9: any page, HTML reduced to text. */
 export async function fetchPlainHtml(deps: Deps, url: string): Promise<RouteAnswer> {
   const r = await httpCall(deps, url, {
@@ -289,11 +303,15 @@ export async function fetchPlainHtml(deps: Deps, url: string): Promise<RouteAnsw
     redirect: "follow",
   }, deps.fetchTimeoutMs);
   if (r.kind !== "response") return r.kind === "timeout" ? r : { kind: "error", detail: r.detail };
-  const isHtml = /html/i.test(r.contentType) || /^\s*<(!doctype|html)/i.test(r.body);
   if (/^application\/pdf/i.test(r.contentType)) return { kind: "error", detail: "pdf" };
+  const sniffHtml = /^\s*<(!doctype|html)/i.test(r.body);
+  if (!isTextType(r.contentType) && !(r.contentType === "" && sniffHtml)) return { kind: "error", detail: "not-text" };
+  const isHtml = /html/i.test(r.contentType) || sniffHtml;
   const text = isHtml ? htmlToText(r.body) : r.body;
   return { kind: "page", status: r.status, text, title: isHtml ? htmlTitle(r.body) : "", contentType: r.contentType };
 }
+
+export const BROWSER_TITLE_TIMEOUT_MS = 10_000;
 
 let browserQueue: Promise<unknown> = Promise.resolve();
 
@@ -302,12 +320,19 @@ export function fetchBrowser(deps: Deps, url: string): Promise<RouteAnswer> {
   const run = async (): Promise<RouteAnswer> => {
     const session = `web-${deps.pid}`;
     const t = deps.fetchTimeoutMs;
+    // The browser reports no HTTP status: probe it by plain HTTP first, so a 404 or 410 ends as missing.
+    const probe = await httpCall(deps, url, { headers: { Accept: "text/html, */*;q=0.5", "User-Agent": UA }, redirect: "follow" }, t);
+    if (probe.kind === "response" && (probe.status === 404 || probe.status === 410)) {
+      return { kind: "page", status: probe.status, text: "", title: "" };
+    }
+    if (deps.signal?.aborted) return { kind: "timeout" };
     try {
-      const open = await deps.exec("agent-browser", ["--session", session, "open", url], t);
+      const open = await deps.exec("agent-browser", ["--session", session, "open", url], t, deps.signal);
       if (open.timedOut) return { kind: "timeout" };
       if (open.code !== 0) return { kind: "error", detail: "browser-open" };
-      const title = await deps.exec("agent-browser", ["--session", session, "get", "title"], t);
-      const body = await deps.exec("agent-browser", ["--session", session, "get", "text", "body"], t);
+      const title = await deps.exec("agent-browser", ["--session", session, "get", "title"], BROWSER_TITLE_TIMEOUT_MS, deps.signal);
+      if (title.timedOut) return { kind: "timeout" };
+      const body = await deps.exec("agent-browser", ["--session", session, "get", "text", "body"], t, deps.signal);
       if (body.timedOut) return { kind: "timeout" };
       if (body.code !== 0) return { kind: "error", detail: "browser-text" };
       return { kind: "page", status: 200, text: body.stdout.trim(), title: title.code === 0 ? title.stdout.trim() : "" };
@@ -322,7 +347,7 @@ export function fetchBrowser(deps: Deps, url: string): Promise<RouteAnswer> {
 
 /** bird, always with --backend fxtwitter (never the owner's X login). */
 export async function fetchBird(deps: Deps, url: string): Promise<RouteAnswer> {
-  const r = await deps.exec("bird", ["--backend", "fxtwitter", "read", url, "--plain"], deps.fetchTimeoutMs);
+  const r = await deps.exec("bird", ["--backend", "fxtwitter", "read", url, "--plain"], deps.fetchTimeoutMs, deps.signal);
   if (r.timedOut) return { kind: "timeout" };
   if (r.code !== 0) {
     if (/not found|404|does not exist/i.test(r.stderr + r.stdout)) return { kind: "page", status: 404, text: "", title: "" };

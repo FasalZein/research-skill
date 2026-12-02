@@ -1,7 +1,8 @@
 // The fetch route lifecycle for one URL (spec "fetch"): the only place that
 // decides which route runs next and how the attempt ends.
 //
-// States: choosing (transient) -> trying -> choosing ... -> ok | missing | blocked | failed (final).
+// States: choosing (transient) -> trying -> choosing ... -> ok | missing | blocked | failed (final);
+// trying -DEADLINE-> outOfTime (transient) -> blocked | failed.
 import { assign, setup } from "xstate";
 import type { FinalStatus, Outcome, RouteName, TriedEntry } from "./types.ts";
 
@@ -23,12 +24,10 @@ export interface FetchContext {
   status: FinalStatus | null;
 }
 
-export type FetchEvent = {
-  type: "OUTCOME";
-  outcome: Outcome;
-  detail: string;
-  timedOut: boolean;
-};
+export type FetchEvent =
+  | { type: "OUTCOME"; outcome: Outcome; detail: string; timedOut: boolean }
+  /** The URL's time limit is reached while a route runs: that route counts as a timeout and the URL ends. */
+  | { type: "DEADLINE" };
 
 export interface FetchOutput {
   status: FinalStatus;
@@ -64,15 +63,19 @@ export const fetchMachine = setup({
   guards: {
     hasNextRoute: ({ context }) => nextRouteIndex(context) !== -1,
     anyBlocked: ({ context }) => context.anyBlocked,
-    isOk: ({ event }) => event.outcome === "ok",
-    isMissing: ({ event }) => event.outcome === "missing",
+    isOk: ({ event }) => event.type === "OUTCOME" && event.outcome === "ok",
+    isMissing: ({ event }) => event.type === "OUTCOME" && event.outcome === "missing",
   },
   actions: {
     advance: assign(({ context }) => {
       const index = nextRouteIndex(context);
       return { index, current: context.routes[index] ?? null };
     }),
+    recordDeadline: assign(({ context }) => ({
+      tried: [...context.tried, { route: context.current!, outcome: "failed" as const, detail: "timeout" }],
+    })),
     record: assign(({ context, event }) => {
+      if (event.type !== "OUTCOME") throw new Error(`fetchMachine: record got ${event.type}`);
       const route = context.current!;
       const paid = providerOf(route);
       return {
@@ -114,7 +117,11 @@ export const fetchMachine = setup({
           { guard: "isMissing", target: "missing", actions: "record" },
           { target: "choosing", actions: ["record", "clearCurrent"] },
         ],
+        DEADLINE: { target: "outOfTime", actions: ["recordDeadline", "clearCurrent"] },
       },
+    },
+    outOfTime: {
+      always: [{ guard: "anyBlocked", target: "blocked" }, { target: "failed" }],
     },
     ok: { type: "final", entry: { type: "end", params: { status: "ok" } } },
     missing: { type: "final", entry: { type: "end", params: { status: "missing" } } },

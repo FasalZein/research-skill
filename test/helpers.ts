@@ -33,11 +33,12 @@ export interface FakeOpts {
   on?: Handler;
   programs?: string[];
   exec?: (program: string, args: string[]) => ExecResult | "timeout";
+  urlTimeoutMs?: number;
 }
 
 export function fakeDeps(o: FakeOpts = {}) {
   const calls: Call[] = [];
-  const execs: Array<{ program: string; args: string[] }> = [];
+  const execs: Array<{ program: string; args: string[]; timeoutMs: number }> = [];
   const cache = mkdtempSync(join(tmpdir(), "web-test-cache-"));
   const deps: Deps = {
     env: { WEB_CACHE_DIR: cache, ...(o.env ?? {}) },
@@ -53,8 +54,8 @@ export function fakeDeps(o: FakeOpts = {}) {
       return r;
     }) as typeof fetch,
     which: (p) => (o.programs ?? []).includes(p),
-    exec: async (program, args) => {
-      execs.push({ program, args });
+    exec: async (program, args, timeoutMs) => {
+      execs.push({ program, args, timeoutMs });
       const r = o.exec ? o.exec(program, args) : { code: 1, stdout: "", stderr: "no exec", timedOut: false };
       return r === "timeout" ? { code: null, stdout: "", stderr: "", timedOut: true } : r;
     },
@@ -63,6 +64,7 @@ export function fakeDeps(o: FakeOpts = {}) {
     pid: 4242,
     searchTimeoutMs: 1000,
     fetchTimeoutMs: 1000,
+    urlTimeoutMs: o.urlTimeoutMs ?? 5000,
   };
   return { deps, calls, execs, cache };
 }

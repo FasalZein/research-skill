@@ -18,12 +18,31 @@ function fail(msg: string): never {
 
 test("fetch machine: ends, no repeats, stops at ok/missing, stealth only after blocked, blocked iff no ok/missing and any blocked", () =>
   hegel.test((tc) => {
-    const mask = tc.draw(gs.arrays(gs.booleans(), { minSize: ORDER.length, maxSize: ORDER.length }), "configured");
-    const routes = ORDER.filter((_, i) => mask[i]);
-    const answers = tc.draw(
+    // Scenarios weight the rare cases so every run meets them: an empty route list, a blocked
+    // route then a paid timeout before stealth (paid route not first), all missing, all paid routes timing out.
+    const scenario = tc.draw(gs.sampledFrom(["any", "empty", "blockedThenPaidTimeout", "allMissing", "allPaidTimeout"] as const), "scenario");
+    let mask = tc.draw(gs.arrays(gs.booleans(), { minSize: ORDER.length, maxSize: ORDER.length }), "configured");
+    let answers = tc.draw(
       gs.arrays(gs.tuples(gs.sampledFrom(OUTCOMES), gs.booleans()), { minSize: ORDER.length, maxSize: ORDER.length }),
       "answers",
     );
+    const at = (r: RouteName) => ORDER.indexOf(r);
+    if (scenario === "empty") mask = mask.map(() => false);
+    if (scenario === "allMissing") answers = answers.map(() => ["missing", false] as [Outcome, boolean]);
+    if (scenario === "allPaidTimeout") {
+      answers = answers.map((a, i) => (["exa", "firecrawl", "firecrawl-stealth"].includes(ORDER[i]!) ? ["failed", true] : a) as [Outcome, boolean]);
+    }
+    if (scenario === "blockedThenPaidTimeout") {
+      const early = tc.draw(gs.sampledFrom(["bird", "plain", "tinyfish", "exa"] as RouteName[]), "blockedRoute");
+      mask = mask.map((m, i) => m || i === at(early) || i === at("firecrawl") || i === at("firecrawl-stealth"));
+      answers = answers.map((a, i) => (i < at(early) ? ["failed", false] : a) as [Outcome, boolean]);
+      answers[at(early)] = ["blocked", false];
+      for (let i = at(early) + 1; i < at("firecrawl"); i++) if (answers[i]![0] === "ok" || answers[i]![0] === "missing") answers[i] = ["failed", false];
+      answers[at("firecrawl")] = ["failed", true];
+    }
+    const routes = ORDER.filter((_, i) => mask[i]);
+    // The URL's time limit may cut the run at one step (or never).
+    const deadlineStep = tc.draw(gs.integers({ minValue: 0, maxValue: ORDER.length + 3 }), "deadlineStep");
     const answerFor = (r: RouteName) => {
       const [outcome, timeout] = answers[ORDER.indexOf(r)]!;
       return { outcome, timedOut: outcome === "failed" && timeout };
@@ -33,14 +52,26 @@ test("fetch machine: ends, no repeats, stops at ok/missing, stealth only after b
     actor.start();
     const tried: Array<{ route: RouteName; outcome: Outcome; timedOut: boolean }> = [];
     let steps = 0;
+    let cutBy: RouteName | null = null;
     while (actor.getSnapshot().status !== "done") {
       if (actor.getSnapshot().status === "error") fail(`machine error: ${String(actor.getSnapshot().error)}`);
       if (++steps > routes.length + 1) fail(`machine did not end within ${routes.length + 1} steps`);
       const route = actor.getSnapshot().context.current;
       if (route === null) fail("machine waits without a current route");
+      if (steps - 1 === deadlineStep) {
+        cutBy = route;
+        tried.push({ route, outcome: "failed", timedOut: true });
+        actor.send({ type: "DEADLINE" });
+        continue;
+      }
       const a = answerFor(route);
       tried.push({ route, ...a });
       actor.send({ type: "OUTCOME", outcome: a.outcome, detail: a.outcome, timedOut: a.timedOut });
+    }
+    if (cutBy !== null) {
+      // The deadline ends the URL at once: the cut route is the last, recorded as timeout.
+      const last = actor.getSnapshot().output!.tried.at(-1)!;
+      if (last.route !== cutBy || last.detail !== "timeout") fail("the cut route is not recorded as timeout");
     }
     const out = actor.getSnapshot().output!;
 
@@ -67,7 +98,7 @@ test("fetch machine: ends, no repeats, stops at ok/missing, stealth only after b
     if ((out.status === "failed") !== (!anyStop && !anyBlocked)) fail(`status ${out.status} but nothing ok, missing or blocked`);
 
     // used up: every configured route ran unless its skip rule applied
-    if (!anyStop) {
+    if (!anyStop && cutBy === null) {
       for (const r of routes) {
         if (names.includes(r)) continue;
         const before = tried.filter((t) => ORDER.indexOf(t.route) < ORDER.indexOf("firecrawl-stealth"));
@@ -78,4 +109,20 @@ test("fetch machine: ends, no repeats, stops at ok/missing, stealth only after b
       }
     }
     if (JSON.stringify(out.tried.map((t) => t.route)) !== JSON.stringify(names)) fail("output tried list differs from the run");
+    if (scenario === "empty" && (out.status !== "failed" || names.length > 0)) fail("an empty route list must end failed with nothing tried");
+    if (scenario === "allMissing" && routes.length > 0 && cutBy !== routes[0] && (out.status !== "missing" || names.length !== 1)) fail("all missing must stop at the first route");
+  }));
+
+import { planRoutes } from "../src/web/fetch.ts";
+
+test("planRoutes lists each configured route at most once, in route order", () =>
+  hegel.test((tc) => {
+    const cfg = { exa: tc.draw(gs.booleans()), tinyfish: tc.draw(gs.booleans()), firecrawl: tc.draw(gs.booleans()), browser: tc.draw(gs.booleans()), bird: tc.draw(gs.booleans()) };
+    const path = tc.draw(gs.sampledFrom(["/a", "/a.md", "/a.pdf", "/u/status/1", "/x.json"]));
+    const hostName = tc.draw(gs.sampledFrom(["example.com", "x.com", "twitter.com", "t.co", "raw.githubusercontent.com"]));
+    const r = planRoutes(new URL(`https://${hostName}${path}`), cfg);
+    if (new Set(r).size !== r.length) fail(`route repeated: ${r.join(",")}`);
+    const idx = r.map((x) => ORDER.indexOf(x));
+    if (!path.endsWith(".pdf") && idx.some((v, i) => i > 0 && v < idx[i - 1]!)) fail(`order broken: ${r.join(",")}`);
+    if (hostName === "t.co" && r.includes("bird")) fail("t.co went to bird");
   }));

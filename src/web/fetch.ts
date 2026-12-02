@@ -1,6 +1,6 @@
 // web fetch: route planning, the route runner, cache and output.
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createActor } from "xstate";
 import { fetchMachine } from "./fetch-machine.ts";
@@ -14,6 +14,7 @@ import {
   fetchPlainHtml,
   fetchPlainText,
   fetchTinyfish,
+  makeRedactor,
 } from "./providers.ts";
 import type { Deps, FinalStatus, RouteAnswer, RouteName, TriedEntry } from "./types.ts";
 
@@ -29,7 +30,6 @@ export function isPdf(url: URL): boolean {
 
 export function isXStatus(url: URL): boolean {
   const host = url.hostname.replace(/^(www\.|mobile\.)/, "");
-  if (host === "t.co") return url.pathname.length > 1;
   if (host !== "x.com" && host !== "twitter.com") return false;
   return /^\/[^/]+\/status(es)?\/\d+/.test(url.pathname);
 }
@@ -83,10 +83,34 @@ export interface RouteRun {
   page: Page | null;
 }
 
+/** Any throw inside a route is that route's failure, never the command's. */
+async function safeRunRoute(deps: Deps, route: RouteName, url: string): Promise<RouteAnswer> {
+  try {
+    return await runRoute(deps, route, url);
+  } catch {
+    return { kind: "error", detail: "route-exception" };
+  }
+}
+
+/** The route's answer, or "deadline" when the URL's time limit comes first. */
+function beforeDeadline(p: Promise<RouteAnswer>, ms: number): Promise<RouteAnswer | "deadline"> {
+  if (ms <= 0) return Promise.resolve("deadline");
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => resolve("deadline"), ms);
+    p.then((a) => {
+      clearTimeout(timer);
+      resolve(a);
+    });
+  });
+}
+
 /** The route runner: sends outcomes to the machine and runs what it says. */
 export async function runRoutes(deps: Deps, url: string, routes: RouteName[]): Promise<RouteRun> {
   const actor = createActor(fetchMachine, { input: { routes } });
   actor.start();
+  const deadline = deps.now() + deps.urlTimeoutMs;
+  const cut = new AbortController();
+  const routeDeps: Deps = { ...deps, signal: cut.signal };
   let page: Page | null = null;
   for (;;) {
     const snap = actor.getSnapshot();
@@ -94,7 +118,12 @@ export async function runRoutes(deps: Deps, url: string, routes: RouteName[]): P
     if (snap.status === "error") throw snap.error;
     const route = snap.context.current;
     if (route === null) throw new Error(`runRoutes: machine in state ${String(snap.value)} without a route`);
-    const answer = await runRoute(deps, route, url);
+    const answer = await beforeDeadline(safeRunRoute(routeDeps, route, url), deadline - deps.now());
+    if (answer === "deadline") {
+      cut.abort();
+      actor.send({ type: "DEADLINE" });
+      continue;
+    }
     const j = judge(answer, minCharsFor(route));
     if (j.outcome === "ok" && answer.kind === "page") page = { text: answer.text, title: answer.title };
     actor.send({ type: "OUTCOME", outcome: j.outcome, detail: j.detail, timedOut: j.timedOut });
@@ -127,14 +156,14 @@ interface CacheHit {
 }
 
 function readCache(deps: Deps, file: string): CacheHit | null {
-  let st;
+  let raw: string;
   try {
-    st = statSync(file);
+    const st = statSync(file);
+    if (deps.now() - st.mtimeMs >= CACHE_TTL_MS) return null;
+    raw = readFileSync(file, "utf8");
   } catch {
     return null;
   }
-  if (deps.now() - st.mtimeMs >= CACHE_TTL_MS) return null;
-  const raw = readFileSync(file, "utf8");
   const nl = raw.indexOf("\n");
   const header = nl === -1 ? raw : raw.slice(0, nl);
   const via = /\bvia=(\S+)/.exec(header)?.[1];
@@ -197,7 +226,25 @@ export function grepLines(text: string, re: RegExp): { out: string; matches: num
   return { out: parts.join("\n"), matches: hit.length };
 }
 
-function shape(url: string, status: FinalStatus, via: string, tried: TriedEntry[], page: Page, file: string, o: FetchOptions): FetchResult {
+/** Writes to a temp file in the cache folder, then renames it over the target. False when the cache cannot be written. */
+function writeCache(deps: Deps, file: string, content: string): boolean {
+  const tmp = `${file}.${deps.pid}.${Math.floor(deps.random() * 1e9)}.tmp`;
+  try {
+    mkdirSync(cacheDir(deps.env), { recursive: true });
+    writeFileSync(tmp, content);
+    renameSync(tmp, file);
+    return true;
+  } catch {
+    try {
+      unlinkSync(tmp);
+    } catch {
+      // no temp file left
+    }
+    return false;
+  }
+}
+
+function shape(url: string, status: FinalStatus, via: string, tried: TriedEntry[], page: Page, file: string | null, o: FetchOptions): FetchResult {
   const total = page.text.length;
   if (o.grep) {
     const g = grepLines(page.text, o.grep);
@@ -221,19 +268,21 @@ export async function fetchOne(deps: Deps, cfg: Config, rawUrl: string, o: Fetch
     const reason = isPdf(url) && routes.length === 0 ? "pdf-needs-firecrawl-or-tinyfish" : null;
     return { url: rawUrl, status: run.status, via: null, tried: run.tried, chars: 0, total: 0, truncated: false, title: "", file: null, matches: null, text: "", reason };
   }
-  const total = run.page.text.length;
-  const header = `# web fetch status=ok via=${run.via} tried=${triedText(run.tried)} chars=${total}/${total} truncated=no title="${cleanTitle(run.page.title)}" file=${file}`;
-  mkdirSync(cacheDir(deps.env), { recursive: true });
-  writeFileSync(file, `${header}\n${run.page.text}`);
-  return shape(rawUrl, "ok", run.via, run.tried, run.page, file, o);
+  const redact = makeRedactor(deps);
+  const page: Page = { text: redact(run.page.text), title: redact(run.page.title) };
+  const total = page.text.length;
+  const header = `# web fetch status=ok url=${rawUrl} via=${run.via} tried=${triedText(run.tried)} chars=${total}/${total} truncated=no title="${cleanTitle(page.title)}" file=${file}`;
+  const written = writeCache(deps, file, `${header}\n${page.text}`);
+  return shape(rawUrl, "ok", run.via, run.tried, page, written ? file : null, o);
 }
 
 export function headerLine(r: FetchResult): string {
   if (r.status !== "ok") {
-    return `# web fetch status=${r.status} tried=${triedText(r.tried)}${r.reason ? ` reason=${r.reason}` : ""}`;
+    return `# web fetch status=${r.status} url=${r.url} tried=${triedText(r.tried)}${r.reason ? ` reason=${r.reason}` : ""}`;
   }
   const matches = r.matches === null ? "" : ` matches=${r.matches}`;
-  return `# web fetch status=ok via=${r.via} tried=${triedText(r.tried)} chars=${r.chars}/${r.total} truncated=${r.truncated ? "yes" : "no"}${matches} title="${r.title}" file=${r.file}`;
+  const file = r.file === null ? "" : ` file=${r.file}`;
+  return `# web fetch status=ok url=${r.url} via=${r.via} tried=${triedText(r.tried)} chars=${r.chars}/${r.total} truncated=${r.truncated ? "yes" : "no"}${matches} title="${r.title}"${file}`;
 }
 
 export function renderText(r: FetchResult): string {
@@ -241,7 +290,11 @@ export function renderText(r: FetchResult): string {
   if (r.status === "blocked") lines.push("Every route was tried. Record this source as blocked, with the tried list.");
   if (r.status === "ok") {
     if (r.text.length > 0) lines.push(r.text);
-    if (r.truncated) lines.push(`[cut at ${r.chars} of ${r.total} characters. The whole page is in the file above; read it there or use --grep.]`);
+    if (r.truncated) {
+      lines.push(r.file === null
+        ? `[cut at ${r.chars} of ${r.total} characters. The cache could not be written; use --full or --grep.]`
+        : `[cut at ${r.chars} of ${r.total} characters. The whole page is in the file above; read it there or use --grep.]`);
+    }
   }
   return lines.join("\n");
 }

@@ -18,9 +18,25 @@ function which(program: string): boolean {
   return false;
 }
 
-function exec(program: string, args: string[], timeoutMs: number): Promise<ExecResult> {
+const KEY_VARS = ["EXA_API_KEY", "TINYFISH_API_KEY", "FIRECRAWL_API_KEY"];
+
+/** The environment for bird and agent-browser: everything but the provider keys. */
+export function childEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  return Object.fromEntries(Object.entries(env).filter(([k]) => !KEY_VARS.includes(k)));
+}
+
+function exec(program: string, args: string[], timeoutMs: number, signal?: AbortSignal): Promise<ExecResult> {
   return new Promise((resolve) => {
-    const child = spawn(program, args, { stdio: ["ignore", "pipe", "pipe"] });
+    if (signal?.aborted) {
+      resolve({ code: null, stdout: "", stderr: "", timedOut: true });
+      return;
+    }
+    const child = spawn(program, args, { stdio: ["ignore", "pipe", "pipe"], env: childEnv(process.env) });
+    const onAbort = () => {
+      timedOut = true;
+      child.kill("SIGKILL");
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
     let stdout = "";
     let stderr = "";
     let timedOut = false;
@@ -32,10 +48,12 @@ function exec(program: string, args: string[], timeoutMs: number): Promise<ExecR
     child.stderr.on("data", (d: Buffer) => (stderr += d.toString("utf8")));
     child.on("error", () => {
       clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
       resolve({ code: null, stdout, stderr, timedOut });
     });
     child.on("close", (code) => {
       clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
       resolve({ code, stdout, stderr, timedOut });
     });
   });
@@ -51,6 +69,7 @@ const deps: Deps = {
   pid: process.pid,
   searchTimeoutMs: 30_000,
   fetchTimeoutMs: 60_000,
+  urlTimeoutMs: 150_000,
 };
 
 const code = await main(deps, process.argv.slice(2), {

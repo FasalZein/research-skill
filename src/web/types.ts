@@ -50,11 +50,17 @@ export interface Deps {
   env: Record<string, string | undefined>;
   /** True when the program is on PATH. No network. */
   which(program: string): boolean;
-  exec(program: string, args: string[], timeoutMs: number): Promise<ExecResult>;
+  /** Runs a program without the provider key variables in its environment; signal kills it. */
+  exec(program: string, args: string[], timeoutMs: number, signal?: AbortSignal): Promise<ExecResult>;
   random(): number;
   now(): number;
   pid: number;
   /** Timeout for one provider call in ms (spec: 30 s for search). */
   searchTimeoutMs: number;
+  /** Timeout for one fetch route in ms (60 s). */
   fetchTimeoutMs: number;
+  /** Time limit for all routes of one URL in ms (150 s). */
+  urlTimeoutMs: number;
+  /** Set by the route runner: aborted when the URL's time limit is reached. */
+  signal?: AbortSignal;
 }

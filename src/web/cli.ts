@@ -1,6 +1,6 @@
 // Argument parsing and the three subcommands.
 import { fetchAll, type FetchOptions, renderText } from "./fetch.ts";
-import { allKeys, detect, keysOf } from "./providers.ts";
+import { detect, keysOf, makeRedactor } from "./providers.ts";
 import { lastLine, NO_PROVIDER_MESSAGE, renderSearch, runSearch, searchOrder, shapeHit } from "./search.ts";
 import { type Deps, SEARCH_PROVIDERS, type SearchProvider } from "./types.ts";
 import { planRoutes } from "./fetch.ts";
@@ -202,14 +202,8 @@ function cmdProviders(deps: Deps, io: Io, args: string[]): number {
   return 0;
 }
 
-/** Replaces every configured key value with *** so no key can reach the output. */
-export function redactor(deps: Deps): (s: string) => string {
-  const keys = allKeys(deps).filter((k) => k.length >= 4);
-  return (s) => keys.reduce((acc, k) => acc.split(k).join("***"), s);
-}
-
 export async function main(deps: Deps, argv: string[], rawIo: Io): Promise<number> {
-  const redact = redactor(deps);
+  const redact = makeRedactor(deps);
   const io: Io = { out: (s) => rawIo.out(redact(s)), err: (s) => rawIo.err(redact(s)) };
   const [sub, ...rest] = argv;
   try {
@@ -226,6 +220,8 @@ export async function main(deps: Deps, argv: string[], rawIo: Io): Promise<numbe
       io.err(USAGE);
       return 2;
     }
-    throw e;
+    // One redacted line, never a stack trace (which would bypass the redactor).
+    io.err(`web: internal error: ${e instanceof Error ? e.message : String(e)}`.split("\n")[0]!);
+    return 1;
   }
 }

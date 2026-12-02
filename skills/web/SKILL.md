@@ -13,9 +13,9 @@ Use `scripts/web` for every search and page read. It falls back across providers
 
 Read the header line before the text:
 
-`# web fetch status=ok via=tinyfish tried=plain:403 chars=12000/48211 truncated=yes title="..." file=/tmp/web-cache/<sha1>.md`
+`# web fetch status=ok url=https://example.com/a via=tinyfish tried=plain:403 chars=12000/48211 truncated=yes title="..." file=/tmp/web-cache/<sha1>.md`
 
-- `status`: ok, blocked, missing (the page does not exist) or failed. Exit 1 when any URL is not ok.
+- `status`: ok, blocked, missing (the page does not exist) or failed. Exit 1 when any URL is not ok. `url` is the URL as you gave it.
 - `via` answered; `tried` lists the earlier routes and why each gave up. `via=cache(x)` is a page read in the last hour.
 - `chars=shown/total`: when `truncated=yes`, read the rest in `file` or use `--grep` (`matches=0` means the page exists and has no match).
 - `status=blocked`: every route was tried; record the source as blocked with the tried list.

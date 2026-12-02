@@ -3,11 +3,17 @@
 
 const ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ", "#39": "'" };
 
+/** A numeric entity as a character; out of range, surrogate or zero gives U+FFFD. */
+function codePoint(n: number): string {
+  if (!Number.isFinite(n) || n <= 0 || n > 0x10ffff || (n >= 0xd800 && n <= 0xdfff)) return "\uFFFD";
+  return String.fromCodePoint(n);
+}
+
 function decode(s: string): string {
   return s.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+\d*);/gi, (m, e: string) => {
     const lower = e.toLowerCase();
-    if (lower.startsWith("#x")) return String.fromCodePoint(parseInt(lower.slice(2), 16) || 32);
-    if (lower.startsWith("#")) return ENTITIES[lower] ?? String.fromCodePoint(parseInt(lower.slice(1), 10) || 32);
+    if (lower.startsWith("#x")) return codePoint(parseInt(lower.slice(2), 16));
+    if (lower.startsWith("#")) return ENTITIES[lower] ?? codePoint(parseInt(lower.slice(1), 10));
     return ENTITIES[lower] ?? m;
   });
 }

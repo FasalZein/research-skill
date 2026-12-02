@@ -4003,7 +4003,7 @@ import { delimiter, join as join2 } from "node:path";
 
 // src/web/fetch.ts
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 // node_modules/xstate/dist/xstate.development.cjs.mjs
@@ -4039,15 +4039,20 @@ var fetchMachine = import_xstate_development_cjs.setup({
   guards: {
     hasNextRoute: ({ context }) => nextRouteIndex(context) !== -1,
     anyBlocked: ({ context }) => context.anyBlocked,
-    isOk: ({ event }) => event.outcome === "ok",
-    isMissing: ({ event }) => event.outcome === "missing"
+    isOk: ({ event }) => event.type === "OUTCOME" && event.outcome === "ok",
+    isMissing: ({ event }) => event.type === "OUTCOME" && event.outcome === "missing"
   },
   actions: {
     advance: import_xstate_development_cjs.assign(({ context }) => {
       const index = nextRouteIndex(context);
       return { index, current: context.routes[index] ?? null };
     }),
+    recordDeadline: import_xstate_development_cjs.assign(({ context }) => ({
+      tried: [...context.tried, { route: context.current, outcome: "failed", detail: "timeout" }]
+    })),
     record: import_xstate_development_cjs.assign(({ context, event }) => {
+      if (event.type !== "OUTCOME")
+        throw new Error(`fetchMachine: record got ${event.type}`);
       const route = context.current;
       const paid = providerOf(route);
       return {
@@ -4085,8 +4090,12 @@ var fetchMachine = import_xstate_development_cjs.setup({
           { guard: "isOk", target: "ok", actions: "record" },
           { guard: "isMissing", target: "missing", actions: "record" },
           { target: "choosing", actions: ["record", "clearCurrent"] }
-        ]
+        ],
+        DEADLINE: { target: "outOfTime", actions: ["recordDeadline", "clearCurrent"] }
       }
+    },
+    outOfTime: {
+      always: [{ guard: "anyBlocked", target: "blocked" }, { target: "failed" }]
     },
     ok: { type: "final", entry: { type: "end", params: { status: "ok" } } },
     missing: { type: "final", entry: { type: "end", params: { status: "missing" } } },
@@ -4139,13 +4148,18 @@ function judge(answer, minChars) {
 
 // src/web/html.ts
 var ENTITIES = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ", "#39": "'" };
+function codePoint(n) {
+  if (!Number.isFinite(n) || n <= 0 || n > 1114111 || n >= 55296 && n <= 57343)
+    return "�";
+  return String.fromCodePoint(n);
+}
 function decode(s) {
   return s.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+\d*);/gi, (m, e) => {
     const lower = e.toLowerCase();
     if (lower.startsWith("#x"))
-      return String.fromCodePoint(parseInt(lower.slice(2), 16) || 32);
+      return codePoint(parseInt(lower.slice(2), 16));
     if (lower.startsWith("#"))
-      return ENTITIES[lower] ?? String.fromCodePoint(parseInt(lower.slice(1), 10) || 32);
+      return ENTITIES[lower] ?? codePoint(parseInt(lower.slice(1), 10));
     return ENTITIES[lower] ?? m;
   });
 }
@@ -4191,6 +4205,10 @@ function keysOf(deps, provider) {
 function allKeys(deps) {
   return ["exa", "tinyfish", "firecrawl"].flatMap((p) => keysOf(deps, p));
 }
+function makeRedactor(deps) {
+  const keys = allKeys(deps).filter((k) => k.length >= 4);
+  return (s) => keys.reduce((acc, k) => acc.split(k).join("***"), s);
+}
 function isConfigured(deps, provider) {
   return keysOf(deps, provider).length > 0;
 }
@@ -4209,7 +4227,9 @@ function isTimeout(e) {
 }
 async function httpCall(deps, url, init, timeoutMs) {
   try {
-    const res = await deps.http(url, { ...init, signal: AbortSignal.timeout(timeoutMs) });
+    const timeout = AbortSignal.timeout(timeoutMs);
+    const signal = deps.signal ? AbortSignal.any([timeout, deps.signal]) : timeout;
+    const res = await deps.http(url, { ...init, signal });
     const body = await res.text();
     return { kind: "response", status: res.status, contentType: res.headers.get("content-type") ?? "", body };
   } catch (e) {
@@ -4267,7 +4287,7 @@ async function searchWith(deps, provider, q) {
       query: q.query,
       numResults: q.n,
       type: "auto",
-      contents: { text: { maxCharacters: 300 }, highlights: { numSentences: 2 } }
+      contents: { highlights: { maxCharacters: 300 } }
     };
     if (q.domains.length > 0)
       payload.includeDomains = q.domains;
@@ -4290,7 +4310,7 @@ async function searchWith(deps, provider, q) {
         title: str(x.title),
         url: str(x.url),
         date: toDate(x.publishedDate),
-        snippet: Array.isArray(x.highlights) && x.highlights.length > 0 ? x.highlights.join(" ") : str(x.text)
+        snippet: Array.isArray(x.highlights) ? x.highlights.filter((h) => typeof h === "string").join(" ") : ""
       }))
     };
   }
@@ -4407,6 +4427,9 @@ async function fetchPlainText(deps, url) {
     return { kind: "error", detail: "not-text" };
   return { kind: "page", status: r.status, text: ok ? r.body : r.body.slice(0, 2999), title: "", contentType: r.contentType };
 }
+function isTextType(contentType) {
+  return /^(text\/|application\/(xhtml\+xml|xml|json|[\w.+-]*\+(json|xml)|x-yaml|yaml|javascript|x-ndjson)\b)/i.test(contentType.trim());
+}
 async function fetchPlainHtml(deps, url) {
   const r = await httpCall(deps, url, {
     headers: { Accept: "text/html, text/markdown;q=0.9, */*;q=0.5", "User-Agent": UA },
@@ -4414,25 +4437,37 @@ async function fetchPlainHtml(deps, url) {
   }, deps.fetchTimeoutMs);
   if (r.kind !== "response")
     return r.kind === "timeout" ? r : { kind: "error", detail: r.detail };
-  const isHtml = /html/i.test(r.contentType) || /^\s*<(!doctype|html)/i.test(r.body);
   if (/^application\/pdf/i.test(r.contentType))
     return { kind: "error", detail: "pdf" };
+  const sniffHtml = /^\s*<(!doctype|html)/i.test(r.body);
+  if (!isTextType(r.contentType) && !(r.contentType === "" && sniffHtml))
+    return { kind: "error", detail: "not-text" };
+  const isHtml = /html/i.test(r.contentType) || sniffHtml;
   const text = isHtml ? htmlToText(r.body) : r.body;
   return { kind: "page", status: r.status, text, title: isHtml ? htmlTitle(r.body) : "", contentType: r.contentType };
 }
+var BROWSER_TITLE_TIMEOUT_MS = 1e4;
 var browserQueue = Promise.resolve();
 function fetchBrowser(deps, url) {
   const run = async () => {
     const session = `web-${deps.pid}`;
     const t = deps.fetchTimeoutMs;
+    const probe = await httpCall(deps, url, { headers: { Accept: "text/html, */*;q=0.5", "User-Agent": UA }, redirect: "follow" }, t);
+    if (probe.kind === "response" && (probe.status === 404 || probe.status === 410)) {
+      return { kind: "page", status: probe.status, text: "", title: "" };
+    }
+    if (deps.signal?.aborted)
+      return { kind: "timeout" };
     try {
-      const open = await deps.exec("agent-browser", ["--session", session, "open", url], t);
+      const open = await deps.exec("agent-browser", ["--session", session, "open", url], t, deps.signal);
       if (open.timedOut)
         return { kind: "timeout" };
       if (open.code !== 0)
         return { kind: "error", detail: "browser-open" };
-      const title = await deps.exec("agent-browser", ["--session", session, "get", "title"], t);
-      const body = await deps.exec("agent-browser", ["--session", session, "get", "text", "body"], t);
+      const title = await deps.exec("agent-browser", ["--session", session, "get", "title"], BROWSER_TITLE_TIMEOUT_MS, deps.signal);
+      if (title.timedOut)
+        return { kind: "timeout" };
+      const body = await deps.exec("agent-browser", ["--session", session, "get", "text", "body"], t, deps.signal);
       if (body.timedOut)
         return { kind: "timeout" };
       if (body.code !== 0)
@@ -4449,7 +4484,7 @@ function fetchBrowser(deps, url) {
   return p;
 }
 async function fetchBird(deps, url) {
-  const r = await deps.exec("bird", ["--backend", "fxtwitter", "read", url, "--plain"], deps.fetchTimeoutMs);
+  const r = await deps.exec("bird", ["--backend", "fxtwitter", "read", url, "--plain"], deps.fetchTimeoutMs, deps.signal);
   if (r.timedOut)
     return { kind: "timeout" };
   if (r.code !== 0) {
@@ -4473,8 +4508,6 @@ function isPdf(url) {
 }
 function isXStatus(url) {
   const host = url.hostname.replace(/^(www\.|mobile\.)/, "");
-  if (host === "t.co")
-    return url.pathname.length > 1;
   if (host !== "x.com" && host !== "twitter.com")
     return false;
   return /^\/[^/]+\/status(es)?\/\d+/.test(url.pathname);
@@ -4527,9 +4560,30 @@ function runRoute(deps, route, url) {
 function minCharsFor(route) {
   return route === "plain" || route === "bird" ? 1 : MIN_PAGE_CHARS;
 }
+async function safeRunRoute(deps, route, url) {
+  try {
+    return await runRoute(deps, route, url);
+  } catch {
+    return { kind: "error", detail: "route-exception" };
+  }
+}
+function beforeDeadline(p, ms) {
+  if (ms <= 0)
+    return Promise.resolve("deadline");
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => resolve("deadline"), ms);
+    p.then((a) => {
+      clearTimeout(timer);
+      resolve(a);
+    });
+  });
+}
 async function runRoutes(deps, url, routes) {
   const actor = import_xstate_development_cjs.createActor(fetchMachine, { input: { routes } });
   actor.start();
+  const deadline = deps.now() + deps.urlTimeoutMs;
+  const cut = new AbortController;
+  const routeDeps = { ...deps, signal: cut.signal };
   let page = null;
   for (;; ) {
     const snap = actor.getSnapshot();
@@ -4540,7 +4594,12 @@ async function runRoutes(deps, url, routes) {
     const route = snap.context.current;
     if (route === null)
       throw new Error(`runRoutes: machine in state ${String(snap.value)} without a route`);
-    const answer = await runRoute(deps, route, url);
+    const answer = await beforeDeadline(safeRunRoute(routeDeps, route, url), deadline - deps.now());
+    if (answer === "deadline") {
+      cut.abort();
+      actor.send({ type: "DEADLINE" });
+      continue;
+    }
     const j = judge(answer, minCharsFor(route));
     if (j.outcome === "ok" && answer.kind === "page")
       page = { text: answer.text, title: answer.title };
@@ -4563,15 +4622,15 @@ function cachePath(env, url) {
 }
 var CACHE_TTL_MS = 60 * 60 * 1000;
 function readCache(deps, file) {
-  let st;
+  let raw;
   try {
-    st = statSync(file);
+    const st = statSync(file);
+    if (deps.now() - st.mtimeMs >= CACHE_TTL_MS)
+      return null;
+    raw = readFileSync(file, "utf8");
   } catch {
     return null;
   }
-  if (deps.now() - st.mtimeMs >= CACHE_TTL_MS)
-    return null;
-  const raw = readFileSync(file, "utf8");
   const nl = raw.indexOf(`
 `);
   const header = nl === -1 ? raw : raw.slice(0, nl);
@@ -4614,6 +4673,20 @@ function grepLines(text, re) {
   return { out: parts.join(`
 `), matches: hit.length };
 }
+function writeCache(deps, file, content) {
+  const tmp = `${file}.${deps.pid}.${Math.floor(deps.random() * 1e9)}.tmp`;
+  try {
+    mkdirSync(cacheDir(deps.env), { recursive: true });
+    writeFileSync(tmp, content);
+    renameSync(tmp, file);
+    return true;
+  } catch {
+    try {
+      unlinkSync(tmp);
+    } catch {}
+    return false;
+  }
+}
 function shape(url, status, via, tried, page, file, o) {
   const total = page.text.length;
   if (o.grep) {
@@ -4638,19 +4711,21 @@ async function fetchOne(deps, cfg, rawUrl, o) {
     const reason = isPdf(url) && routes.length === 0 ? "pdf-needs-firecrawl-or-tinyfish" : null;
     return { url: rawUrl, status: run.status, via: null, tried: run.tried, chars: 0, total: 0, truncated: false, title: "", file: null, matches: null, text: "", reason };
   }
-  const total = run.page.text.length;
-  const header = `# web fetch status=ok via=${run.via} tried=${triedText(run.tried)} chars=${total}/${total} truncated=no title="${cleanTitle(run.page.title)}" file=${file}`;
-  mkdirSync(cacheDir(deps.env), { recursive: true });
-  writeFileSync(file, `${header}
-${run.page.text}`);
-  return shape(rawUrl, "ok", run.via, run.tried, run.page, file, o);
+  const redact = makeRedactor(deps);
+  const page = { text: redact(run.page.text), title: redact(run.page.title) };
+  const total = page.text.length;
+  const header = `# web fetch status=ok url=${rawUrl} via=${run.via} tried=${triedText(run.tried)} chars=${total}/${total} truncated=no title="${cleanTitle(page.title)}" file=${file}`;
+  const written = writeCache(deps, file, `${header}
+${page.text}`);
+  return shape(rawUrl, "ok", run.via, run.tried, page, written ? file : null, o);
 }
 function headerLine(r) {
   if (r.status !== "ok") {
-    return `# web fetch status=${r.status} tried=${triedText(r.tried)}${r.reason ? ` reason=${r.reason}` : ""}`;
+    return `# web fetch status=${r.status} url=${r.url} tried=${triedText(r.tried)}${r.reason ? ` reason=${r.reason}` : ""}`;
   }
   const matches = r.matches === null ? "" : ` matches=${r.matches}`;
-  return `# web fetch status=ok via=${r.via} tried=${triedText(r.tried)} chars=${r.chars}/${r.total} truncated=${r.truncated ? "yes" : "no"}${matches} title="${r.title}" file=${r.file}`;
+  const file = r.file === null ? "" : ` file=${r.file}`;
+  return `# web fetch status=ok url=${r.url} via=${r.via} tried=${triedText(r.tried)} chars=${r.chars}/${r.total} truncated=${r.truncated ? "yes" : "no"}${matches} title="${r.title}"${file}`;
 }
 function renderText(r) {
   const lines = [headerLine(r)];
@@ -4659,8 +4734,9 @@ function renderText(r) {
   if (r.status === "ok") {
     if (r.text.length > 0)
       lines.push(r.text);
-    if (r.truncated)
-      lines.push(`[cut at ${r.chars} of ${r.total} characters. The whole page is in the file above; read it there or use --grep.]`);
+    if (r.truncated) {
+      lines.push(r.file === null ? `[cut at ${r.chars} of ${r.total} characters. The cache could not be written; use --full or --grep.]` : `[cut at ${r.chars} of ${r.total} characters. The whole page is in the file above; read it there or use --grep.]`);
+    }
   }
   return lines.join(`
 `);
@@ -4942,12 +5018,8 @@ function cmdProviders(deps, io, args) {
   io.out(`fetch order: ${fOrder.join(" > ")}`);
   return 0;
 }
-function redactor(deps) {
-  const keys = allKeys(deps).filter((k) => k.length >= 4);
-  return (s) => keys.reduce((acc, k) => acc.split(k).join("***"), s);
-}
 async function main(deps, argv, rawIo) {
-  const redact = redactor(deps);
+  const redact = makeRedactor(deps);
   const io = { out: (s) => rawIo.out(redact(s)), err: (s) => rawIo.err(redact(s)) };
   const [sub, ...rest] = argv;
   try {
@@ -4967,7 +5039,9 @@ async function main(deps, argv, rawIo) {
       io.err(USAGE);
       return 2;
     }
-    throw e;
+    io.err(`web: internal error: ${e instanceof Error ? e.message : String(e)}`.split(`
+`)[0]);
+    return 1;
   }
 }
 
@@ -4983,9 +5057,22 @@ function which(program) {
   }
   return false;
 }
-function exec(program, args, timeoutMs) {
+var KEY_VARS2 = ["EXA_API_KEY", "TINYFISH_API_KEY", "FIRECRAWL_API_KEY"];
+function childEnv(env) {
+  return Object.fromEntries(Object.entries(env).filter(([k]) => !KEY_VARS2.includes(k)));
+}
+function exec(program, args, timeoutMs, signal) {
   return new Promise((resolve) => {
-    const child = spawn(program, args, { stdio: ["ignore", "pipe", "pipe"] });
+    if (signal?.aborted) {
+      resolve({ code: null, stdout: "", stderr: "", timedOut: true });
+      return;
+    }
+    const child = spawn(program, args, { stdio: ["ignore", "pipe", "pipe"], env: childEnv(process.env) });
+    const onAbort = () => {
+      timedOut = true;
+      child.kill("SIGKILL");
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
     let stdout = "";
     let stderr = "";
     let timedOut = false;
@@ -4997,10 +5084,12 @@ function exec(program, args, timeoutMs) {
     child.stderr.on("data", (d) => stderr += d.toString("utf8"));
     child.on("error", () => {
       clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
       resolve({ code: null, stdout, stderr, timedOut });
     });
     child.on("close", (code) => {
       clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
       resolve({ code, stdout, stderr, timedOut });
     });
   });
@@ -5014,7 +5103,8 @@ var deps = {
   now: Date.now,
   pid: process.pid,
   searchTimeoutMs: 30000,
-  fetchTimeoutMs: 60000
+  fetchTimeoutMs: 60000,
+  urlTimeoutMs: 150000
 };
 var code = await main(deps, process.argv.slice(2), {
   out: (s) => process.stdout.write(`${s}
@@ -5023,3 +5113,6 @@ var code = await main(deps, process.argv.slice(2), {
 `)
 });
 process.exitCode = code;
+export {
+  childEnv
+};

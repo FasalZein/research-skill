@@ -1,43 +1,40 @@
 {
-  "status": 200,
-  "contentType": "application/json; charset=utf-8",
-  "body": {
-    "resolvedSearchType": "",
-    "results": [
-      {
-        "id": "https://stately.ai/docs/xstate/v5/setup",
-        "title": "Setup (/docs/xstate/v5/setup)",
-        "url": "https://stately.ai/docs/xstate/v5/setup",
-        "text": "# Setup (/docs/xstate/v5/setup)\n\nIn XState version 5, you can now use the `setup({ ... })` function to setup types and sources for your machines. This has many benefits:\n\n- Reduced boilerplate for strongly typing and providing named sources\n- More robust machine logic, as named sources are guarantee",
-        "highlights": [
-          "# Setup (/docs/xstate/v5/setup)\n\nIn XState version 5, you can now use the `setup({ ... })` function to setup types and sources for your machines. This has many benefits:\n\n- Reduced boilerplate for strongly typing and providing named sources\n- More robust machine logic, as named sources are guaranteed to exist\n- Better type inference for actions, actors, guards, delays, context, events, etc.\n- Strongly-typed snapshot and done events for actors\n- Strongly-typed state values\n- Reusability of source logic\n\nExample usage:\n\n```ts\nimport { setup, assign } from 'xstate';\n\nconst machine = setup({\n  types: {\n    context: {} as { count: number },\n    events: {} as { type: 'inc' } | { type: 'dec' },\n  },\n  actions: {\n    increment: assign({\n      count: ({ context }) => context.count + 1,\n    }),\n    decrement: assign({\n      count: ({ context }) => context.count - 1,\n    }),\n  },\n}).createMachine({\n  context: { count: 0 },\n  on: {\n    inc: { actions: 'increment' },\n    dec: { actions: 'decrement' },\n  },\n});\n\n```\n\nEnsure you are using the latest version of TypeScript (version 5.0 or higher). See the docs on TypeScript usage with XState for more information.\n\n## Setting up types [#setting-up-types]\n\nMachine types should be setup in the `types` property of `setup({ types })`. This is where you can setup the types for your machine, including:\n\n- Types for `context`\n- Types for `events`, including event payloads\n- Types for `input`\n- Types for `actions`, including action `params`\n- Types for `guards`, including guard `params`\n- Types for `actors`\n\n## Extending setup [#extending-setup]\n\nSince XState version 5.24.0\n\nUse `setup.extend(...)` to create a new setup from an existing setup. Extensions\ncan add `actions`, `guards`, and `delays`; all base and extended\nimplementations are available to machines created from the extended setup.\n\n```ts\nimport { and, not, setup } from 'xstate';\n\nconst baseSetup = setup({\n  guards: {\n    isAuthenticated: () => true,\n    hasPermission: () => false,\n  },\n});\n\nconst appSetup = baseSetup.extend({\n  guards: {\n    isUnauthenticated: not('isAuthenticated'),\n    canAccess: and(['isAuthenticated', 'hasPermission']),\n  },\n  actions: {\n    trackAccess: () => {\n      console.log('Access checked');\n    },\n  },\n  delays: {\n    shortDelay: 250,\n  },\n});\n\nconst machine = appSetup.createMachine({\n  initial: 'checking',\n  states: {\n    checking: {\n      after: {\n        shortDelay: {\n          guard: 'canAccess',\n          actions: 'trackAccess',\n          target: 'allowed',\n        },\n      },\n    },\n    allowed: {},\n  },\n});\n\n```\n\nYou can chain `setup.extend(...)` calls when different modules need to add their\nown implementations:\n\n```ts\nconst browserSetup = baseSetup.extend({\n  actions: {\n    readFromStorage: () => {\n      // ...\n    },\n  },\n});\n\nconst authenticatedBrowserSetup = browserSetup.extend({\n  guards: {\n    canReadStorage: and(['isAuthenticated', 'hasPermission']),\n  },\n});\n\n```\n\n## Migrating from `createMachine` [#migrating-from-createmachine]\n\nMigrating from bare `createMachine({ ... })` to `setup({ ... }).createMachine({ ... })` to create a machine is simple.\n\n1. Import `setup` instead of `createMachine` from `'xstate'`\n2. Move `types` from `createMachine(...)` to `setup(...)`\n3. Move action, actor, guard, etc. sources from the 2nd argument of `createMachine(config, sources)` to `setup({ ... })`\n\n```ts\nimport {\n// createMachine\n  setup\n} from 'xstate';\n\nconst machine =\n  setup({\n    types: { ... },\n    actions: { ... },\n    guards: { ... }\n  })\n  .createMachine({\n    // types: { ... }\n  }, /* { actions, guards, ... } */);\n\n```"
-        ]
-      },
-      {
-        "id": "https://stately.ai/docs/xstate/v5/typescript",
-        "title": "TypeScript (/docs/xstate/v5/typescript)",
-        "url": "https://stately.ai/docs/xstate/v5/typescript",
-        "text": "# TypeScript (/docs/xstate/v5/typescript)\n\nXState v5 and its related libraries are written in TypeScript, and utilize complex types to provide the best type safety and inference possible for you.\n\nXState v5 requires TypeScript version 5.0 or greater.\n\nFor best results, use the latest TypeScript vers",
-        "highlights": [
-          "## Specifying types [#specifying-types]\n\nThe recommended way to strongly type your machine is to use the `setup(...)` function:\n\n```ts\nimport { setup } from 'xstate';\n\nconst feedbackMachine = setup({\n  types: {\n    context: {} as { feedback: string },\n    events: {} as { type: 'feedback.good' } | { type: 'feedback.bad' },\n  },\n  actions: {\n    logTelemetry: () => {\n      // TODO: implement\n    },\n  },\n}).createMachine({\n  // ...\n});\n\n```"
-        ]
-      },
-      {
-        "id": "https://stately.ai/docs/xstate/v5/machines",
-        "title": "State machines - Stately.ai",
-        "url": "https://stately.ai/docs/xstate/v5/machines",
-        "text": "# State machines (/docs/xstate/v5/machines)\n\nA state machine is a model that describes the behavior of something, for example an actor. Finite state machines describe how the state of an actor transitions to another state when an event occurs.\n\nRead our introduction to state machines and statecharts",
-        "highlights": [
-          "## Providing implementations [#providing-implementations]\n\nMachine implementations are the language-specific code that is executed but is not directly related to the state machine’s logic (states and transitions). This includes:\n\n- Actions, which are fire-and-forget side-effects.\n- Actors, which are entities that can communicate with the machine actor.\n- Guards, which are conditions that determine whether a transition should be taken.\n- Delays, which specify the time before a delayed transition is taken or a delayed event is sent.\n\nThe default implementations can be provided in a `setup({...})` function when creating a machine, and then you can reference those implementations using JSON-serializable strings and/or objects, such as `{ type: 'doSomething' }`.\n\n```ts\nimport { setup } from 'xstate';\n\nconst feedbackMachine = setup({\n  // Default implementations\n  actions: {\n    doSomething: () => {\n      console.log('Doing something!');\n    },\n  },\n  actors: {\n    /* ... */\n  },\n  guards: {\n    /* ... */\n  },\n  delays: {\n    /* ... */\n  },\n}).createMachine({\n  entry: { type: 'doSomething' },\n  // ... rest of machine config\n});\n\nconst feedbackActor = createActor(feedbackMachine);\n\nfeedbackActor.start();\n// logs 'Doing something!'\n\n```\n\n...\n\n## Type-bound action helpers [#type-bound-action-helpers]\n\nSince XState version 5.22.0\n\nThe `setup()` function provides type-bound action helpers that are fully typed to the setup's context, events, actors, guards, delays, and emitted types. These helpers create actions that are bound to the specific `setup()` they were created from and can be used directly in machines produced by that setup.\n\n### Creating custom actions [#creating-custom-actions]\n\nUse `createAction(fn)` to create type-safe custom actions:\n\n```ts\nimport { setup } from 'xstate';\n\nconst machineSetup = setup({\n  types: {\n    context: {} as { count: number; name: string },\n    events: {} as { type: 'increment'; value: number } | { type: 'reset' },\n  },\n});\n\n// Create a custom action with full type safety\n// Can be defined in any file that imports the machineSetup\n// [!code highlight:4]\nconst logCount = machineSetup.createAction(({ context, event }) => {\n  // context and event are fully typed\n  console.log(`Count: ${context.count}, Event: ${event.type}`);\n});\n\nconst machine = machineSetup.createMachine({\n  context: { count: 0, name: 'Counter' },\n  initial: 'counting',\n  states: {\n    counting: {\n      entry: logCount, // Fully typed action\n      on: {\n        increment: {\n          actions: logCount,\n        },\n      },\n    },\n  },\n});\n\n```\n\nThe setup provides type-bound versions of all main built-in actions:\n\n- `setup(…).assign(…)`\n- `setup(…).raise(…)`\n- `setup(…).emit(…)`\n- `setup(…).sendTo(…)`\n- `setup(…).log(…)`\n- `setup(…).cancel(…)`\n- `setup(…).spawnChild(…)`\n- `setup(…).stopChild(…)`\n- `setup(…).enqueueActions(…)`\n\nThese helpers are fully typed to your setup's types and don't require wrapper objects:\n\n```ts\nimport { setup } from 'xstate';\n\nconst machineSetup = setup({\n  types: {\n    context: {} as { count: number; items: string[] },\n    events: {} as { type: 'increment' } | { type: 'addItem'; item: string },\n    emitted: {} as { type: 'COUNT_CHANGED'; count: number },\n    // ...\n  },\n});\n\n// [!code highlight:49]\n// Type-bound assign - context is fully typed\nconst incrementCount = machineSetup.assign({\n  count: ({ context }) => context.count + 1,\n\n...\n\n});\n\n// Type-bound raise -\n\n...\n\n## Modularizing states [#modularizing-states]\n\nSince XState version 5.21.0\n\nYou can use `.createStateConfig(...)` from the setup API to create modular, reusable state configurations. This approach provides several benefits, including modularity, strong typing, and better organization.\n\n...\n\n},\n\n...\n\nentry: { type: 'startTimer' },\n  on: {\n    TIMER: { target: 'green' },\n\n...\n\n```\n\nAll state configurations created with `.createStateConfig(...)` have the full types specified in the setup config."
-        ]
-      }
-    ],
-    "searchTime": 1112.5,
-    "costDollars": {
-      "total": 0.007,
-      "search": {
-        "neural": 0.007
-      }
-    }
+ "status": 200,
+ "contentType": "application/json; charset=utf-8",
+ "body": {
+  "resolvedSearchType": "",
+  "results": [
+   {
+    "id": "https://stately.ai/docs/xstate/v5/setup",
+    "title": "Setup (/docs/xstate/v5/setup)",
+    "url": "https://stately.ai/docs/xstate/v5/setup",
+    "highlights": [
+     "})` function to setup types and sources for your machines.\n\n...\n\n##\n\n...\n\nMachine types should be setup in the `types` property of `setup({ types })`. This is where you can setup the types for your machine, including:\n\n- Types for `context`\n- Types for `events`, including event payloads\n- Types for `input`\n- Types for `actions`, including action `params`\n- Types for `guards`, including guard `params`"
+    ]
+   },
+   {
+    "id": "https://stately.ai/docs/xstate/v5/typescript",
+    "title": "TypeScript (/docs/xstate/v5/typescript)",
+    "url": "https://stately.ai/docs/xstate/v5/typescript",
+    "highlights": [
+     "## Specifying types [#specifying-types]\n\nThe recommended way to strongly type your machine is to use the `setup(...)` function:\n\n...\n\ncontext: {} as { feedback:\n\n...\n\nlogTelemetry: () => {\n      // TODO: implement\n\n...\n\n},\n}).createMachine({\n  // ...\n});"
+    ]
+   },
+   {
+    "id": "https://stately.ai/docs/xstate/v5/actions",
+    "title": "Actions (/docs/xstate/v5/actions)",
+    "url": "https://stately.ai/docs/xstate/v5/actions",
+    "highlights": [
+     "To strongly setup action types, use the `setup({ ... })` function and place the action ... }` object.\n\n...\n\nYou should also strongly type the parameters of the action function, which are passed as the second argument to the action function."
+    ]
+   }
+  ],
+  "searchTime": 915.9,
+  "costDollars": {
+   "total": 0.007,
+   "search": {
+    "neural": 0.007
+   }
   }
+ }
 }
