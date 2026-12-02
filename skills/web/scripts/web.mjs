@@ -4800,6 +4800,7 @@ function triedText(tried) {
   return tried.length === 0 ? "-" : tried.map((t) => `${t.route}:${t.outcome === "ok" ? "ok" : t.detail}`).join(",");
 }
 var WRAPPED_CONTEXT = 100;
+var PLAIN_NOTE = "[no regular-expression match; the pattern was read as plain text]";
 var WRAPPED_NOTE = "[no line matched; these matches cross line breaks (whitespace joined to one space)]";
 function grepWrapped(text, re) {
   const flat = text.replace(/\s+/g, " ");
@@ -4854,6 +4855,18 @@ function grepLines(text, re) {
   return { out: parts.join(`
 `), matches: hit.length };
 }
+function grepPage(text, g) {
+  if (g.re !== null) {
+    const r = grepLines(text, g.re);
+    if (r.matches > 0)
+      return r;
+  }
+  const plain = grepLines(text, new RegExp(g.text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i"));
+  if (plain.matches === 0)
+    return plain;
+  return { out: `${PLAIN_NOTE}
+${plain.out}`, matches: plain.matches };
+}
 function writeCache(deps, file, content) {
   const tmp = `${file}.${deps.pid}.${Math.floor(deps.random() * 1e9)}.tmp`;
   try {
@@ -4871,7 +4884,7 @@ function writeCache(deps, file, content) {
 function shape(url, status, via, wait, tried, page, file, o) {
   const total = page.text.length;
   if (o.grep) {
-    const g = grepLines(page.text, o.grep);
+    const g = grepPage(page.text, o.grep);
     const cutGrep = !o.full && g.out.length > o.maxChars;
     const shown = cutGrep ? g.out.slice(0, o.maxChars) : g.out;
     return { url, status, via, tried, chars: shown.length, total, truncated: cutGrep, title: cleanTitle(page.title), file, wait, matches: g.matches, text: shown, reason: null };
@@ -5151,11 +5164,13 @@ async function cmdFetch(deps, io, args) {
   const waitRaw = one(p, "fetch", "--wait");
   let grep = null;
   if (grepRaw !== undefined) {
+    let re;
     try {
-      grep = new RegExp(grepRaw, "i");
+      re = new RegExp(grepRaw, "i");
     } catch {
-      throw new UsageError(`web fetch: --grep is not a valid regular expression: "${grepRaw}"`);
+      re = null;
     }
+    grep = { text: grepRaw, re };
   }
   const o = {
     maxChars: maxRaw === undefined ? 12000 : intIn("fetch", "--max-chars", maxRaw, 1, 1e8),

@@ -155,13 +155,15 @@ async function cmdFetch(deps: Deps, io: Io, args: string[]): Promise<number> {
   const maxRaw = one(p, "fetch", "--max-chars");
   const grepRaw = one(p, "fetch", "--grep");
   const waitRaw = one(p, "fetch", "--wait");
-  let grep: RegExp | null = null;
+  let grep: FetchOptions["grep"] = null;
   if (grepRaw !== undefined) {
+    let re: RegExp | null;
     try {
-      grep = new RegExp(grepRaw, "i");
+      re = new RegExp(grepRaw, "i");
     } catch {
-      throw new UsageError(`web fetch: --grep is not a valid regular expression: "${grepRaw}"`);
+      re = null; // not a regular expression: the agent meant the characters; fetch reads it as plain text
     }
+    grep = { text: grepRaw, re };
   }
   const o: FetchOptions = {
     maxChars: maxRaw === undefined ? 12000 : intIn("fetch", "--max-chars", maxRaw, 1, 100_000_000),
