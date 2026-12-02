@@ -8,6 +8,7 @@ export interface SearchResult {
   results: SearchHit[];
   requested: number;
   sinceIgnored: boolean;
+  untilIgnored: boolean;
   warnings: string[];
 }
 
@@ -37,6 +38,7 @@ export async function runSearch(
         results: r.hits.slice(0, q.n),
         requested: q.n,
         sinceIgnored: q.since !== null && p !== "exa",
+        untilIgnored: q.until !== null && p !== "exa",
         warnings,
       };
     }
@@ -45,7 +47,7 @@ export async function runSearch(
     warnings.push(line);
     onWarn(line);
   }
-  return { provider: null, tried, results: [], requested: q.n, sinceIgnored: false, warnings };
+  return { provider: null, tried, results: [], requested: q.n, sinceIgnored: false, untilIgnored: false, warnings };
 }
 
 function oneLine(s: string, max: number): string {
@@ -59,7 +61,7 @@ export function shapeHit(h: SearchHit): SearchHit {
 
 export function lastLine(r: SearchResult): string {
   const tried = r.tried.length === 0 ? "-" : r.tried.map((t) => `${t.provider}:${t.http}`).join(",");
-  return `# web search provider=${r.provider ?? "none"} results=${r.results.length}/${r.requested} tried=${tried}${r.sinceIgnored ? " since=ignored" : ""}`;
+  return `# web search provider=${r.provider ?? "none"} results=${r.results.length}/${r.requested} tried=${tried}${r.sinceIgnored ? " since=ignored" : ""}${r.untilIgnored ? " until=ignored" : ""}`;
 }
 
 export function renderSearch(r: SearchResult): string {

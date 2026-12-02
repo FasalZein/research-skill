@@ -4293,6 +4293,8 @@ async function searchWith(deps, provider, q) {
       payload.includeDomains = q.domains;
     if (q.since)
       payload.startPublishedDate = `${q.since}T00:00:00.000Z`;
+    if (q.until)
+      payload.endPublishedDate = `${q.until}T23:59:59.999Z`;
     const r = await withKey(deps, "exa", (key) => httpCall(deps, "https://api.exa.ai/search", {
       method: "POST",
       headers: { "x-api-key": key, "Content-Type": "application/json" },
@@ -4394,8 +4396,10 @@ async function fetchExa(deps, url) {
     return { kind: "page", status: code, text: "", title: "" };
   return { kind: "error", detail: "provider-error" };
 }
-async function fetchFirecrawl(deps, url, stealth) {
+async function fetchFirecrawl(deps, url, stealth, wait) {
   const payload = { url, formats: ["markdown"], onlyMainContent: true };
+  if (wait !== null)
+    payload.waitFor = wait;
   if (stealth)
     payload.proxy = "stealth";
   const r = await withKey(deps, "firecrawl", (key) => httpCall(deps, "https://api.firecrawl.dev/v2/scrape", {
@@ -4448,10 +4452,12 @@ async function fetchPlainHtml(deps, url) {
 }
 var BROWSER_TITLE_TIMEOUT_MS = 1e4;
 var browserQueue = Promise.resolve();
-function fetchBrowser(deps, url) {
+function fetchBrowser(deps, url, wait) {
   const run = async () => {
     const session = `web-${deps.pid}`;
     const t = deps.fetchTimeoutMs;
+    const start = deps.now();
+    const left = () => Math.max(1, t - (deps.now() - start));
     const probe = await httpCall(deps, url, { headers: { Accept: "text/html, */*;q=0.5", "User-Agent": UA }, redirect: "follow" }, t);
     if (probe.kind === "response" && (probe.status === 404 || probe.status === 410)) {
       return { kind: "page", status: probe.status, text: "", title: "" };
@@ -4464,10 +4470,19 @@ function fetchBrowser(deps, url) {
         return { kind: "timeout" };
       if (open.code !== 0)
         return { kind: "error", detail: "browser-open" };
-      const title = await deps.exec("agent-browser", ["--session", session, "get", "title"], BROWSER_TITLE_TIMEOUT_MS, deps.signal);
+      if (wait !== null) {
+        if (wait >= left())
+          return { kind: "timeout" };
+        const w = await deps.exec("agent-browser", ["--session", session, "wait", String(wait)], left(), deps.signal);
+        if (w.timedOut)
+          return { kind: "timeout" };
+        if (w.code !== 0)
+          return { kind: "error", detail: "browser-wait" };
+      }
+      const title = await deps.exec("agent-browser", ["--session", session, "get", "title"], Math.min(BROWSER_TITLE_TIMEOUT_MS, left()), deps.signal);
       if (title.timedOut)
         return { kind: "timeout" };
-      const body = await deps.exec("agent-browser", ["--session", session, "get", "text", "body"], t, deps.signal);
+      const body = await deps.exec("agent-browser", ["--session", session, "get", "text", "body"], left(), deps.signal);
       if (body.timedOut)
         return { kind: "timeout" };
       if (body.code !== 0)
@@ -4512,7 +4527,15 @@ function isXStatus(url) {
     return false;
   return /^\/[^/]+\/status(es)?\/\d+/.test(url.pathname);
 }
-function planRoutes(url, cfg) {
+function planRoutes(url, cfg, wait) {
+  if (wait !== null) {
+    const r = [];
+    if (cfg.firecrawl)
+      r.push("firecrawl", "firecrawl-stealth");
+    if (cfg.browser)
+      r.push("browser");
+    return r;
+  }
   if (isPdf(url)) {
     const r = [];
     if (cfg.firecrawl)
@@ -4537,7 +4560,7 @@ function planRoutes(url, cfg) {
   r.push("plain-html");
   return r;
 }
-function runRoute(deps, route, url) {
+function runRoute(deps, route, url, wait) {
   switch (route) {
     case "bird":
       return fetchBird(deps, url);
@@ -4548,11 +4571,11 @@ function runRoute(deps, route, url) {
     case "exa":
       return fetchExa(deps, url);
     case "firecrawl":
-      return fetchFirecrawl(deps, url, false);
+      return fetchFirecrawl(deps, url, false, wait);
     case "firecrawl-stealth":
-      return fetchFirecrawl(deps, url, true);
+      return fetchFirecrawl(deps, url, true, wait);
     case "browser":
-      return fetchBrowser(deps, url);
+      return fetchBrowser(deps, url, wait);
     case "plain-html":
       return fetchPlainHtml(deps, url);
   }
@@ -4560,9 +4583,9 @@ function runRoute(deps, route, url) {
 function minCharsFor(route) {
   return route === "plain" || route === "bird" ? 1 : MIN_PAGE_CHARS;
 }
-async function safeRunRoute(deps, route, url) {
+async function safeRunRoute(deps, route, url, wait) {
   try {
-    return await runRoute(deps, route, url);
+    return await runRoute(deps, route, url, wait);
   } catch {
     return { kind: "error", detail: "route-exception" };
   }
@@ -4578,7 +4601,7 @@ function beforeDeadline(p, ms) {
     });
   });
 }
-async function runRoutes(deps, url, routes) {
+async function runRoutes(deps, url, routes, wait = null) {
   const actor = import_xstate_development_cjs.createActor(fetchMachine, { input: { routes } });
   actor.start();
   const deadline = deps.now() + deps.urlTimeoutMs;
@@ -4594,7 +4617,7 @@ async function runRoutes(deps, url, routes) {
     const route = snap.context.current;
     if (route === null)
       throw new Error(`runRoutes: machine in state ${String(snap.value)} without a route`);
-    const answer = await beforeDeadline(safeRunRoute(routeDeps, route, url), deadline - deps.now());
+    const answer = await beforeDeadline(safeRunRoute(routeDeps, route, url, wait), deadline - deps.now());
     if (answer === "deadline") {
       cut.abort();
       actor.send({ type: "DEADLINE" });
@@ -4638,7 +4661,8 @@ function readCache(deps, file) {
   if (!via)
     return null;
   const title = /\btitle="([^"]*)"/.exec(header)?.[1] ?? "";
-  return { via: via.replace(/^cache\((.*)\)$/, "$1"), title, text: nl === -1 ? "" : raw.slice(nl + 1) };
+  const w = /\bwait=(\d+)\b/.exec(header)?.[1];
+  return { via: via.replace(/^cache\((.*)\)$/, "$1"), wait: w === undefined ? null : Number(w), title, text: nl === -1 ? "" : raw.slice(nl + 1) };
 }
 function cleanTitle(t) {
   return t.replace(/\s+/g, " ").replace(/"/g, "'").trim().slice(0, 200);
@@ -4687,47 +4711,51 @@ function writeCache(deps, file, content) {
     return false;
   }
 }
-function shape(url, status, via, tried, page, file, o) {
+function shape(url, status, via, wait, tried, page, file, o) {
   const total = page.text.length;
   if (o.grep) {
     const g = grepLines(page.text, o.grep);
     const cutGrep = !o.full && g.out.length > o.maxChars;
     const shown = cutGrep ? g.out.slice(0, o.maxChars) : g.out;
-    return { url, status, via, tried, chars: shown.length, total, truncated: cutGrep, title: cleanTitle(page.title), file, matches: g.matches, text: shown, reason: null };
+    return { url, status, via, tried, chars: shown.length, total, truncated: cutGrep, title: cleanTitle(page.title), file, wait, matches: g.matches, text: shown, reason: null };
   }
   const cut = !o.full && total > o.maxChars;
   const text = cut ? page.text.slice(0, o.maxChars) : page.text;
-  return { url, status, via, tried, chars: text.length, total, truncated: cut, title: cleanTitle(page.title), file, matches: null, text, reason: null };
+  return { url, status, via, tried, chars: text.length, total, truncated: cut, title: cleanTitle(page.title), file, wait, matches: null, text, reason: null };
 }
 async function fetchOne(deps, cfg, rawUrl, o) {
   const url = new URL(rawUrl);
   const file = cachePath(deps.env, rawUrl);
   if (!o.noCache) {
     const hit = readCache(deps, file);
-    if (hit)
-      return shape(rawUrl, "ok", `cache(${hit.via})`, [], { text: hit.text, title: hit.title }, file, o);
+    const fits = hit !== null && (o.wait === null || hit.wait !== null && hit.wait >= o.wait);
+    if (hit && fits)
+      return shape(rawUrl, "ok", `cache(${hit.via})`, hit.wait, [], { text: hit.text, title: hit.title }, file, o);
   }
-  const routes = planRoutes(url, cfg);
-  const run = await runRoutes(deps, rawUrl, routes);
+  const routes = planRoutes(url, cfg, o.wait);
+  const run = await runRoutes(deps, rawUrl, routes, o.wait);
   if (run.status !== "ok" || run.page === null || run.via === null) {
-    const reason = isPdf(url) && routes.length === 0 ? "pdf-needs-firecrawl-or-tinyfish" : null;
-    return { url: rawUrl, status: run.status, via: null, tried: run.tried, chars: 0, total: 0, truncated: false, title: "", file: null, matches: null, text: "", reason };
+    const reason = routes.length > 0 ? null : o.wait !== null ? "wait-needs-firecrawl-or-browser" : isPdf(url) ? "pdf-needs-firecrawl-or-tinyfish" : null;
+    return { url: rawUrl, status: run.status, via: null, tried: run.tried, chars: 0, total: 0, truncated: false, title: "", file: null, wait: o.wait, matches: null, text: "", reason };
   }
   const redact = makeRedactor(deps);
   const page = { text: redact(run.page.text), title: redact(run.page.title) };
   const total = page.text.length;
-  const header = `# web fetch status=ok url=${rawUrl} via=${run.via} tried=${triedText(run.tried)} chars=${total}/${total} truncated=no title="${cleanTitle(page.title)}" file=${file}`;
+  const header = `# web fetch status=ok url=${rawUrl} via=${run.via}${waitField(o.wait)} tried=${triedText(run.tried)} chars=${total}/${total} truncated=no title="${cleanTitle(page.title)}" file=${file}`;
   const written = writeCache(deps, file, `${header}
 ${page.text}`);
-  return shape(rawUrl, "ok", run.via, run.tried, page, written ? file : null, o);
+  return shape(rawUrl, "ok", run.via, o.wait, run.tried, page, written ? file : null, o);
+}
+function waitField(wait) {
+  return wait === null ? "" : ` wait=${wait}`;
 }
 function headerLine(r) {
   if (r.status !== "ok") {
-    return `# web fetch status=${r.status} url=${r.url} tried=${triedText(r.tried)}${r.reason ? ` reason=${r.reason}` : ""}`;
+    return `# web fetch status=${r.status} url=${r.url}${waitField(r.wait)} tried=${triedText(r.tried)}${r.reason ? ` reason=${r.reason}` : ""}`;
   }
   const matches = r.matches === null ? "" : ` matches=${r.matches}`;
   const file = r.file === null ? "" : ` file=${r.file}`;
-  return `# web fetch status=ok url=${r.url} via=${r.via} tried=${triedText(r.tried)} chars=${r.chars}/${r.total} truncated=${r.truncated ? "yes" : "no"}${matches} title="${r.title}"${file}`;
+  return `# web fetch status=ok url=${r.url} via=${r.via}${waitField(r.wait)} tried=${triedText(r.tried)} chars=${r.chars}/${r.total} truncated=${r.truncated ? "yes" : "no"}${matches} title="${r.title}"${file}`;
 }
 function renderText(r) {
   const lines = [headerLine(r)];
@@ -4788,6 +4816,7 @@ async function runSearch(deps, q, forced, onWarn) {
         results: r.hits.slice(0, q.n),
         requested: q.n,
         sinceIgnored: q.since !== null && p !== "exa",
+        untilIgnored: q.until !== null && p !== "exa",
         warnings
       };
     }
@@ -4796,7 +4825,7 @@ async function runSearch(deps, q, forced, onWarn) {
     warnings.push(line);
     onWarn(line);
   }
-  return { provider: null, tried, results: [], requested: q.n, sinceIgnored: false, warnings };
+  return { provider: null, tried, results: [], requested: q.n, sinceIgnored: false, untilIgnored: false, warnings };
 }
 function oneLine(s, max) {
   const flat = s.replace(/\s+/g, " ").trim();
@@ -4807,7 +4836,7 @@ function shapeHit(h) {
 }
 function lastLine(r) {
   const tried = r.tried.length === 0 ? "-" : r.tried.map((t) => `${t.provider}:${t.http}`).join(",");
-  return `# web search provider=${r.provider ?? "none"} results=${r.results.length}/${r.requested} tried=${tried}${r.sinceIgnored ? " since=ignored" : ""}`;
+  return `# web search provider=${r.provider ?? "none"} results=${r.results.length}/${r.requested} tried=${tried}${r.sinceIgnored ? " since=ignored" : ""}${r.untilIgnored ? " until=ignored" : ""}`;
 }
 function renderSearch(r) {
   const blocks = r.results.map((raw, i) => {
@@ -4825,15 +4854,15 @@ function renderSearch(r) {
 class UsageError extends Error {
 }
 var USAGE = `usage:
-  web search "<query>" [-n N] [--domain D]... [--since YYYY-MM-DD] [--provider exa|tinyfish|firecrawl] [--json]
-  web fetch <url>... [--max-chars N] [--grep PATTERN] [--full] [--no-cache] [--json]
+  web search "<query>" [-n N] [--domain D]... [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--provider exa|tinyfish|firecrawl] [--json]
+  web fetch <url>... [--max-chars N] [--grep PATTERN] [--full] [--no-cache] [--wait MS] [--json]
   web providers [--json]`;
 var ACCEPTED = {
-  search: ["-n", "--domain", "--since", "--provider", "--json"],
-  fetch: ["--max-chars", "--grep", "--full", "--no-cache", "--json"],
+  search: ["-n", "--domain", "--since", "--until", "--provider", "--json"],
+  fetch: ["--max-chars", "--grep", "--full", "--no-cache", "--wait", "--json"],
   providers: ["--json"]
 };
-var TAKES_VALUE = new Set(["-n", "--domain", "--since", "--provider", "--max-chars", "--grep"]);
+var TAKES_VALUE = new Set(["-n", "--domain", "--since", "--until", "--provider", "--max-chars", "--grep", "--wait"]);
 function parse(sub, args) {
   const accepted = ACCEPTED[sub];
   const positional = [];
@@ -4885,15 +4914,23 @@ function intIn(sub, name, v, min, max) {
   }
   return Number(v);
 }
+function dateOpt(p, name) {
+  const v = one(p, "search", name) ?? null;
+  if (v !== null && (!/^\d{4}-\d{2}-\d{2}$/.test(v) || Number.isNaN(Date.parse(v)))) {
+    throw new UsageError(`web search: ${name} must be YYYY-MM-DD, got "${v}"`);
+  }
+  return v;
+}
 async function cmdSearch(deps, io, args) {
   const p = parse("search", args);
   if (p.positional.length !== 1 || p.positional[0].trim() === "")
     throw new UsageError("web search: give exactly one query in quotes");
   const nRaw = one(p, "search", "-n");
   const n = nRaw === undefined ? 5 : intIn("search", "-n", nRaw, 1, 20);
-  const since = one(p, "search", "--since") ?? null;
-  if (since !== null && (!/^\d{4}-\d{2}-\d{2}$/.test(since) || Number.isNaN(Date.parse(since)))) {
-    throw new UsageError(`web search: --since must be YYYY-MM-DD, got "${since}"`);
+  const since = dateOpt(p, "--since");
+  const until = dateOpt(p, "--until");
+  if (since !== null && until !== null && until < since) {
+    throw new UsageError(`web search: --until ${until} is earlier than --since ${since}`);
   }
   const providerRaw = one(p, "search", "--provider");
   let forced = null;
@@ -4916,7 +4953,7 @@ async function cmdSearch(deps, io, args) {
     io.err(NO_PROVIDER_MESSAGE);
     return 1;
   }
-  const r = await runSearch(deps, { query: p.positional[0], n, domains, since }, forced, (w) => {
+  const r = await runSearch(deps, { query: p.positional[0], n, domains, since, until }, forced, (w) => {
     if (!json)
       io.out(w);
   });
@@ -4926,6 +4963,7 @@ async function cmdSearch(deps, io, args) {
       tried: r.tried,
       requested: r.requested,
       since: since === null ? null : r.sinceIgnored ? "ignored" : since,
+      until: until === null ? null : r.untilIgnored ? "ignored" : until,
       warnings: r.warnings,
       results: r.results.map(shapeHit)
     }));
@@ -4951,6 +4989,7 @@ async function cmdFetch(deps, io, args) {
   }
   const maxRaw = one(p, "fetch", "--max-chars");
   const grepRaw = one(p, "fetch", "--grep");
+  const waitRaw = one(p, "fetch", "--wait");
   let grep = null;
   if (grepRaw !== undefined) {
     try {
@@ -4963,7 +5002,8 @@ async function cmdFetch(deps, io, args) {
     maxChars: maxRaw === undefined ? 12000 : intIn("fetch", "--max-chars", maxRaw, 1, 1e8),
     full: p.opts.has("--full"),
     grep,
-    noCache: p.opts.has("--no-cache")
+    noCache: p.opts.has("--no-cache"),
+    wait: waitRaw === undefined ? null : intIn("fetch", "--wait", waitRaw, 1, 30000)
   };
   const json = p.opts.has("--json");
   const cfg = detect(deps);
@@ -4983,6 +5023,7 @@ async function cmdFetch(deps, io, args) {
         truncated: r.truncated,
         title: r.title,
         file: r.file,
+        wait: r.wait,
         matches: r.matches,
         text: r.text,
         reason: r.reason
@@ -5010,7 +5051,7 @@ function cmdProviders(deps, io, args) {
     { name: "bird", configured: cfg.bird, why: cfg.bird ? "bird on PATH" : "bird not on PATH", serves: "fetch of x.com/twitter.com status links (--backend fxtwitter)" }
   ];
   const sOrder = searchOrder(deps);
-  const fOrder = ["cache", ...planRoutes(new URL("https://x.com/a/status/1.md"), cfg).map((r) => r === "plain" ? "plain(text-like URL)" : r === "bird" ? "bird(X status link)" : r === "firecrawl-stealth" ? "firecrawl-stealth(after a block)" : r)];
+  const fOrder = ["cache", ...planRoutes(new URL("https://x.com/a/status/1.md"), cfg, null).map((r) => r === "plain" ? "plain(text-like URL)" : r === "bird" ? "bird(X status link)" : r === "firecrawl-stealth" ? "firecrawl-stealth(after a block)" : r)];
   if (p.opts.has("--json")) {
     io.out(JSON.stringify({ providers: rows, searchOrder: sOrder, fetchOrder: fOrder }));
     return 0;

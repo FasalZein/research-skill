@@ -72,7 +72,7 @@ test("fetch: a 403 on the first route, the page from the second; then a cache hi
 test("an unknown option exits 2 and prints the accepted list", async () => {
   const r = await web("fetch", "http://127.0.0.1/", "--max");
   expect(r.code).toBe(2);
-  expect(r.err).toContain("Accepted: --max-chars --grep --full --no-cache --json");
+  expect(r.err).toContain("Accepted: --max-chars --grep --full --no-cache --wait --json");
 });
 
 // Review of ddcf3df, items 1-4 and 7, through the launcher.

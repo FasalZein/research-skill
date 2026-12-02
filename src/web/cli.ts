@@ -13,16 +13,16 @@ export interface Io {
 class UsageError extends Error {}
 
 const USAGE = `usage:
-  web search "<query>" [-n N] [--domain D]... [--since YYYY-MM-DD] [--provider exa|tinyfish|firecrawl] [--json]
-  web fetch <url>... [--max-chars N] [--grep PATTERN] [--full] [--no-cache] [--json]
+  web search "<query>" [-n N] [--domain D]... [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--provider exa|tinyfish|firecrawl] [--json]
+  web fetch <url>... [--max-chars N] [--grep PATTERN] [--full] [--no-cache] [--wait MS] [--json]
   web providers [--json]`;
 
 const ACCEPTED: Record<string, string[]> = {
-  search: ["-n", "--domain", "--since", "--provider", "--json"],
-  fetch: ["--max-chars", "--grep", "--full", "--no-cache", "--json"],
+  search: ["-n", "--domain", "--since", "--until", "--provider", "--json"],
+  fetch: ["--max-chars", "--grep", "--full", "--no-cache", "--wait", "--json"],
   providers: ["--json"],
 };
-const TAKES_VALUE = new Set(["-n", "--domain", "--since", "--provider", "--max-chars", "--grep"]);
+const TAKES_VALUE = new Set(["-n", "--domain", "--since", "--until", "--provider", "--max-chars", "--grep", "--wait"]);
 
 interface Parsed {
   positional: string[];
@@ -78,14 +78,23 @@ function intIn(sub: string, name: string, v: string, min: number, max: number): 
   return Number(v);
 }
 
+function dateOpt(p: Parsed, name: "--since" | "--until"): string | null {
+  const v = one(p, "search", name) ?? null;
+  if (v !== null && (!/^\d{4}-\d{2}-\d{2}$/.test(v) || Number.isNaN(Date.parse(v)))) {
+    throw new UsageError(`web search: ${name} must be YYYY-MM-DD, got "${v}"`);
+  }
+  return v;
+}
+
 async function cmdSearch(deps: Deps, io: Io, args: string[]): Promise<number> {
   const p = parse("search", args);
   if (p.positional.length !== 1 || p.positional[0]!.trim() === "") throw new UsageError("web search: give exactly one query in quotes");
   const nRaw = one(p, "search", "-n");
   const n = nRaw === undefined ? 5 : intIn("search", "-n", nRaw, 1, 20);
-  const since = one(p, "search", "--since") ?? null;
-  if (since !== null && (!/^\d{4}-\d{2}-\d{2}$/.test(since) || Number.isNaN(Date.parse(since)))) {
-    throw new UsageError(`web search: --since must be YYYY-MM-DD, got "${since}"`);
+  const since = dateOpt(p, "--since");
+  const until = dateOpt(p, "--until");
+  if (since !== null && until !== null && until < since) {
+    throw new UsageError(`web search: --until ${until} is earlier than --since ${since}`);
   }
   const providerRaw = one(p, "search", "--provider");
   let forced: SearchProvider | null = null;
@@ -107,7 +116,7 @@ async function cmdSearch(deps: Deps, io: Io, args: string[]): Promise<number> {
     io.err(NO_PROVIDER_MESSAGE);
     return 1;
   }
-  const r = await runSearch(deps, { query: p.positional[0]!, n, domains, since }, forced, (w) => {
+  const r = await runSearch(deps, { query: p.positional[0]!, n, domains, since, until }, forced, (w) => {
     if (!json) io.out(w);
   });
   if (json) {
@@ -116,6 +125,7 @@ async function cmdSearch(deps: Deps, io: Io, args: string[]): Promise<number> {
       tried: r.tried,
       requested: r.requested,
       since: since === null ? null : r.sinceIgnored ? "ignored" : since,
+      until: until === null ? null : r.untilIgnored ? "ignored" : until,
       warnings: r.warnings,
       results: r.results.map(shapeHit),
     }));
@@ -140,6 +150,7 @@ async function cmdFetch(deps: Deps, io: Io, args: string[]): Promise<number> {
   }
   const maxRaw = one(p, "fetch", "--max-chars");
   const grepRaw = one(p, "fetch", "--grep");
+  const waitRaw = one(p, "fetch", "--wait");
   let grep: RegExp | null = null;
   if (grepRaw !== undefined) {
     try {
@@ -153,6 +164,7 @@ async function cmdFetch(deps: Deps, io: Io, args: string[]): Promise<number> {
     full: p.opts.has("--full"),
     grep,
     noCache: p.opts.has("--no-cache"),
+    wait: waitRaw === undefined ? null : intIn("fetch", "--wait", waitRaw, 1, 30_000),
   };
   const json = p.opts.has("--json");
   const cfg = detect(deps);
@@ -163,7 +175,7 @@ async function cmdFetch(deps: Deps, io: Io, args: string[]): Promise<number> {
     io.out(JSON.stringify({
       results: results.map((r) => ({
         url: r.url, status: r.status, via: r.via, tried: r.tried, chars: r.chars, total: r.total,
-        truncated: r.truncated, title: r.title, file: r.file, matches: r.matches, text: r.text, reason: r.reason,
+        truncated: r.truncated, title: r.title, file: r.file, wait: r.wait, matches: r.matches, text: r.text, reason: r.reason,
       })),
     }));
   }
@@ -188,7 +200,7 @@ function cmdProviders(deps: Deps, io: Io, args: string[]): number {
     { name: "bird", configured: cfg.bird, why: cfg.bird ? "bird on PATH" : "bird not on PATH", serves: "fetch of x.com/twitter.com status links (--backend fxtwitter)" },
   ];
   const sOrder = searchOrder(deps);
-  const fOrder = ["cache", ...planRoutes(new URL("https://x.com/a/status/1.md"), cfg).map((r) =>
+  const fOrder = ["cache", ...planRoutes(new URL("https://x.com/a/status/1.md"), cfg, null).map((r) =>
     r === "plain" ? "plain(text-like URL)" : r === "bird" ? "bird(X status link)" : r === "firecrawl-stealth" ? "firecrawl-stealth(after a block)" : r)];
   if (p.opts.has("--json")) {
     io.out(JSON.stringify({ providers: rows, searchOrder: sOrder, fetchOrder: fOrder }));

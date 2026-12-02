@@ -120,7 +120,10 @@ test("planRoutes lists each configured route at most once, in route order", () =
     const cfg = { exa: tc.draw(gs.booleans()), tinyfish: tc.draw(gs.booleans()), firecrawl: tc.draw(gs.booleans()), browser: tc.draw(gs.booleans()), bird: tc.draw(gs.booleans()) };
     const path = tc.draw(gs.sampledFrom(["/a", "/a.md", "/a.pdf", "/u/status/1", "/x.json"]));
     const hostName = tc.draw(gs.sampledFrom(["example.com", "x.com", "twitter.com", "t.co", "raw.githubusercontent.com"]));
-    const r = planRoutes(new URL(`https://${hostName}${path}`), cfg);
+    const wait = tc.draw(gs.optional(gs.integers({ minValue: 1, maxValue: 30000 })), "wait");
+    const r = planRoutes(new URL(`https://${hostName}${path}`), cfg, wait ?? null);
+    // With --wait only routes that can wait may answer, for any provider set.
+    if (wait != null && r.some((x) => !["firecrawl", "firecrawl-stealth", "browser"].includes(x))) fail(`--wait gave route list ${r.join(",")}`);
     if (new Set(r).size !== r.length) fail(`route repeated: ${r.join(",")}`);
     const idx = r.map((x) => ORDER.indexOf(x));
     if (!path.endsWith(".pdf") && idx.some((v, i) => i > 0 && v < idx[i - 1]!)) fail(`order broken: ${r.join(",")}`);

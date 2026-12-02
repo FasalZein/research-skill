@@ -34,8 +34,17 @@ export function isXStatus(url: URL): boolean {
   return /^\/[^/]+\/status(es)?\/\d+/.test(url.pathname);
 }
 
-/** Configured routes for one URL in route order (spec steps 2-9; PDF per "Out of scope"). */
-export function planRoutes(url: URL, cfg: Config): RouteName[] {
+/**
+ * Configured routes for one URL in route order (spec steps 2-9; PDF per "Out of scope").
+ * With --wait (wait not null) only routes that can wait may answer: firecrawl, firecrawl-stealth, browser.
+ */
+export function planRoutes(url: URL, cfg: Config, wait: number | null): RouteName[] {
+  if (wait !== null) {
+    const r: RouteName[] = [];
+    if (cfg.firecrawl) r.push("firecrawl", "firecrawl-stealth");
+    if (cfg.browser) r.push("browser");
+    return r;
+  }
   if (isPdf(url)) {
     const r: RouteName[] = [];
     if (cfg.firecrawl) r.push("firecrawl");
@@ -53,15 +62,15 @@ export function planRoutes(url: URL, cfg: Config): RouteName[] {
   return r;
 }
 
-function runRoute(deps: Deps, route: RouteName, url: string): Promise<RouteAnswer> {
+function runRoute(deps: Deps, route: RouteName, url: string, wait: number | null): Promise<RouteAnswer> {
   switch (route) {
     case "bird": return fetchBird(deps, url);
     case "plain": return fetchPlainText(deps, url);
     case "tinyfish": return fetchTinyfish(deps, url);
     case "exa": return fetchExa(deps, url);
-    case "firecrawl": return fetchFirecrawl(deps, url, false);
-    case "firecrawl-stealth": return fetchFirecrawl(deps, url, true);
-    case "browser": return fetchBrowser(deps, url);
+    case "firecrawl": return fetchFirecrawl(deps, url, false, wait);
+    case "firecrawl-stealth": return fetchFirecrawl(deps, url, true, wait);
+    case "browser": return fetchBrowser(deps, url, wait);
     case "plain-html": return fetchPlainHtml(deps, url);
   }
 }
@@ -84,9 +93,9 @@ export interface RouteRun {
 }
 
 /** Any throw inside a route is that route's failure, never the command's. */
-async function safeRunRoute(deps: Deps, route: RouteName, url: string): Promise<RouteAnswer> {
+async function safeRunRoute(deps: Deps, route: RouteName, url: string, wait: number | null): Promise<RouteAnswer> {
   try {
-    return await runRoute(deps, route, url);
+    return await runRoute(deps, route, url, wait);
   } catch {
     return { kind: "error", detail: "route-exception" };
   }
@@ -105,7 +114,7 @@ function beforeDeadline(p: Promise<RouteAnswer>, ms: number): Promise<RouteAnswe
 }
 
 /** The route runner: sends outcomes to the machine and runs what it says. */
-export async function runRoutes(deps: Deps, url: string, routes: RouteName[]): Promise<RouteRun> {
+export async function runRoutes(deps: Deps, url: string, routes: RouteName[], wait: number | null = null): Promise<RouteRun> {
   const actor = createActor(fetchMachine, { input: { routes } });
   actor.start();
   const deadline = deps.now() + deps.urlTimeoutMs;
@@ -118,7 +127,7 @@ export async function runRoutes(deps: Deps, url: string, routes: RouteName[]): P
     if (snap.status === "error") throw snap.error;
     const route = snap.context.current;
     if (route === null) throw new Error(`runRoutes: machine in state ${String(snap.value)} without a route`);
-    const answer = await beforeDeadline(safeRunRoute(routeDeps, route, url), deadline - deps.now());
+    const answer = await beforeDeadline(safeRunRoute(routeDeps, route, url, wait), deadline - deps.now());
     if (answer === "deadline") {
       cut.abort();
       actor.send({ type: "DEADLINE" });
@@ -151,6 +160,8 @@ export const CACHE_TTL_MS = 60 * 60 * 1000;
 
 interface CacheHit {
   via: string;
+  /** The --wait the page was read with, or null. */
+  wait: number | null;
   title: string;
   text: string;
 }
@@ -169,7 +180,8 @@ function readCache(deps: Deps, file: string): CacheHit | null {
   const via = /\bvia=(\S+)/.exec(header)?.[1];
   if (!via) return null;
   const title = /\btitle="([^"]*)"/.exec(header)?.[1] ?? "";
-  return { via: via.replace(/^cache\((.*)\)$/, "$1"), title, text: nl === -1 ? "" : raw.slice(nl + 1) };
+  const w = /\bwait=(\d+)\b/.exec(header)?.[1];
+  return { via: via.replace(/^cache\((.*)\)$/, "$1"), wait: w === undefined ? null : Number(w), title, text: nl === -1 ? "" : raw.slice(nl + 1) };
 }
 
 // ---------- one URL ----------
@@ -179,6 +191,8 @@ export interface FetchOptions {
   full: boolean;
   grep: RegExp | null;
   noCache: boolean;
+  /** --wait MS, or null. */
+  wait: number | null;
 }
 
 export interface FetchResult {
@@ -191,6 +205,8 @@ export interface FetchResult {
   truncated: boolean;
   title: string;
   file: string | null;
+  /** The wait the page was read with (or, for a non-ok URL, the wait asked for). */
+  wait: number | null;
   matches: number | null;
   text: string;
   reason: string | null;
@@ -244,17 +260,17 @@ function writeCache(deps: Deps, file: string, content: string): boolean {
   }
 }
 
-function shape(url: string, status: FinalStatus, via: string, tried: TriedEntry[], page: Page, file: string | null, o: FetchOptions): FetchResult {
+function shape(url: string, status: FinalStatus, via: string, wait: number | null, tried: TriedEntry[], page: Page, file: string | null, o: FetchOptions): FetchResult {
   const total = page.text.length;
   if (o.grep) {
     const g = grepLines(page.text, o.grep);
     const cutGrep = !o.full && g.out.length > o.maxChars;
     const shown = cutGrep ? g.out.slice(0, o.maxChars) : g.out;
-    return { url, status, via, tried, chars: shown.length, total, truncated: cutGrep, title: cleanTitle(page.title), file, matches: g.matches, text: shown, reason: null };
+    return { url, status, via, tried, chars: shown.length, total, truncated: cutGrep, title: cleanTitle(page.title), file, wait, matches: g.matches, text: shown, reason: null };
   }
   const cut = !o.full && total > o.maxChars;
   const text = cut ? page.text.slice(0, o.maxChars) : page.text;
-  return { url, status, via, tried, chars: text.length, total, truncated: cut, title: cleanTitle(page.title), file, matches: null, text, reason: null };
+  return { url, status, via, tried, chars: text.length, total, truncated: cut, title: cleanTitle(page.title), file, wait, matches: null, text, reason: null };
 }
 
 export async function fetchOne(deps: Deps, cfg: Config, rawUrl: string, o: FetchOptions): Promise<FetchResult> {
@@ -262,29 +278,37 @@ export async function fetchOne(deps: Deps, cfg: Config, rawUrl: string, o: Fetch
   const file = cachePath(deps.env, rawUrl);
   if (!o.noCache) {
     const hit = readCache(deps, file);
-    if (hit) return shape(rawUrl, "ok", `cache(${hit.via})`, [], { text: hit.text, title: hit.title }, file, o);
+    // A saved page answers a --wait call only when it was read with a wait of at least MS.
+    const fits = hit !== null && (o.wait === null || (hit.wait !== null && hit.wait >= o.wait));
+    if (hit && fits) return shape(rawUrl, "ok", `cache(${hit.via})`, hit.wait, [], { text: hit.text, title: hit.title }, file, o);
   }
-  const routes = planRoutes(url, cfg);
-  const run = await runRoutes(deps, rawUrl, routes);
+  const routes = planRoutes(url, cfg, o.wait);
+  const run = await runRoutes(deps, rawUrl, routes, o.wait);
   if (run.status !== "ok" || run.page === null || run.via === null) {
-    const reason = isPdf(url) && routes.length === 0 ? "pdf-needs-firecrawl-or-tinyfish" : null;
-    return { url: rawUrl, status: run.status, via: null, tried: run.tried, chars: 0, total: 0, truncated: false, title: "", file: null, matches: null, text: "", reason };
+    const reason = routes.length > 0 ? null
+      : o.wait !== null ? "wait-needs-firecrawl-or-browser"
+      : isPdf(url) ? "pdf-needs-firecrawl-or-tinyfish" : null;
+    return { url: rawUrl, status: run.status, via: null, tried: run.tried, chars: 0, total: 0, truncated: false, title: "", file: null, wait: o.wait, matches: null, text: "", reason };
   }
   const redact = makeRedactor(deps);
   const page: Page = { text: redact(run.page.text), title: redact(run.page.title) };
   const total = page.text.length;
-  const header = `# web fetch status=ok url=${rawUrl} via=${run.via} tried=${triedText(run.tried)} chars=${total}/${total} truncated=no title="${cleanTitle(page.title)}" file=${file}`;
+  const header = `# web fetch status=ok url=${rawUrl} via=${run.via}${waitField(o.wait)} tried=${triedText(run.tried)} chars=${total}/${total} truncated=no title="${cleanTitle(page.title)}" file=${file}`;
   const written = writeCache(deps, file, `${header}\n${page.text}`);
-  return shape(rawUrl, "ok", run.via, run.tried, page, written ? file : null, o);
+  return shape(rawUrl, "ok", run.via, o.wait, run.tried, page, written ? file : null, o);
+}
+
+function waitField(wait: number | null): string {
+  return wait === null ? "" : ` wait=${wait}`;
 }
 
 export function headerLine(r: FetchResult): string {
   if (r.status !== "ok") {
-    return `# web fetch status=${r.status} url=${r.url} tried=${triedText(r.tried)}${r.reason ? ` reason=${r.reason}` : ""}`;
+    return `# web fetch status=${r.status} url=${r.url}${waitField(r.wait)} tried=${triedText(r.tried)}${r.reason ? ` reason=${r.reason}` : ""}`;
   }
   const matches = r.matches === null ? "" : ` matches=${r.matches}`;
   const file = r.file === null ? "" : ` file=${r.file}`;
-  return `# web fetch status=ok url=${r.url} via=${r.via} tried=${triedText(r.tried)} chars=${r.chars}/${r.total} truncated=${r.truncated ? "yes" : "no"}${matches} title="${r.title}"${file}`;
+  return `# web fetch status=ok url=${r.url} via=${r.via}${waitField(r.wait)} tried=${triedText(r.tried)} chars=${r.chars}/${r.total} truncated=${r.truncated ? "yes" : "no"}${matches} title="${r.title}"${file}`;
 }
 
 export function renderText(r: FetchResult): string {
