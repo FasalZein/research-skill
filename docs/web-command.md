@@ -192,6 +192,7 @@ Crawl, map, structured extract, Exa similar and answer, key health stored betwee
 - check rule d counts ticks, not answers: a ticked line whose answer is missing or wrong passes, and a brief item the agent never wrote into the Brief check is not seen. The check holds only as far as the list was written in full before the first search.
 - check rule c treats "not read end to end" as open work; a report that read a page in part by grep must say what it read, not that it did not read the page.
 - The wrapped --grep fallback joins the whole page into one line, so `^` and `$` in a pattern mean the start and end of the page there, and a pattern that needs a line break (`\n`) never matches in it.
+- A page that formats dates in the browser can show a date one day early through Firecrawl (`--wait`, stealth): the renderer runs in another time zone. Seen 2026-12-02 on the ADGM register entry of eToro (ME) Ltd: five "Effective Date" cells read 15 Oct 2023 through Firecrawl and 16 Oct 2023 through TinyFish and in the page's own HTML. Take a date from a read without `--wait` when that read shows the field.
 - Exa's `highlights.maxCharacters` is not a hard bound either (a 403-character highlight came back with `maxCharacters: 300`); the snippet is cut at 300 characters locally.
 
 ## Proof
