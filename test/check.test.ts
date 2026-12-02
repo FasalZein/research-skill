@@ -99,9 +99,10 @@ describe("rules", () => {
     expect(renderCheck("r.md", r).split("\n")[0]).toBe("# web check file=r.md open=1 brief=none rows=0");
   });
   test("rule b: empty, dash, none, n/a and route-not-taken phrases in the second route are open; other cells are not", () => {
-    const cells = ["", "-", "—", "None", "N/A", "**none**", "not opened", "Not Searched", "did not open", "didn't read", "couldn't fetch", "not yet checked", "not taken", "not attempted", "not tried"];
+    const cells = ["", "-", "—", "None", "N/A", "**none**", "not opened", "Not Searched", "did not open", "didn't read", "not yet checked", "not taken", "not attempted", "not tried"];
     for (const c of cells) expect([c, checkReport(TABLE + "| x | y | " + c + " | z |\n").open.length]).toEqual([c, 1]);
-    const fine = ["CNBC 2026-11-18", "page not readable, so the archive copy", "read the saved copy", "none found after a second search", "not found in the filing index"];
+    // Review 2026-12-02 finding 8: "couldn't fetch" names a route that was tried and failed, so it is not open.
+    const fine = ["couldn't fetch", "CNBC 2026-11-18", "page not readable, so the archive copy", "read the saved copy", "none found after a second search", "not found in the filing index"];
     for (const c of fine) expect([c, checkReport(TABLE + "| x | y | " + c + " | z |\n").open.length]).toEqual([c, 0]);
   });
   test("rule b looks at the Second route column only", () => {
@@ -158,5 +159,65 @@ describe("CLI", () => {
     const j = JSON.parse(r.out[0]!);
     expect(j.reports).toEqual([{ file: f, open: 1, brief: { ticked: 1, total: 1 }, rows: 2, items: [{ kind: "row", line: 6, text: "| a | b | none | c |" }], error: null }]);
     expect(j.message).toBe(CHECK_NUDGE);
+  });
+});
+
+// Repairs after the independent review of 2026-12-02 (findings numbered as in the repair brief).
+describe("review repairs", () => {
+  const H = "| Open item | First route | Second route | Outcome |\n|---|---|---|---|\n";
+  const kinds = (r: ReturnType<typeof checkReport>) => r.open.map((o) => [o.kind, o.line]);
+  test("2: two complete tables under one Gap pass heading: open=0, rows counts data rows only", () => {
+    const r = checkReport(BRIEF + "## Gap pass\n### Round 1\n" + H + "| a | search | fetched S-1/A | found |\n\n### Round 2\n" + H + "| b | fetch 403 | browser read, blocked | gap |\n");
+    expect(r).toEqual({ open: [], brief: { ticked: 1, total: 1 }, rows: 2 });
+  });
+  test("2: a second table with an empty second-route row lists exactly that row", () => {
+    const r = checkReport(BRIEF + "## Gap pass\n" + H + "| a | s | CNBC | x |\n\nRound 2:\n" + H + "| b | fetch |  | gap |\n");
+    expect(kinds(r)).toEqual([["row", 11]]);
+    expect(r.rows).toBe(2);
+  });
+  test("2: a second table with another column order is read by its own header", () => {
+    const r = checkReport(BRIEF + "## Gap pass\n| Open item | Second route | First route |\n|---|---|---|\n| a | browser | fetch |\n\n| Open item | First route | Second route |\n|---|---|---|\n| b | fetch | |\n");
+    expect(kinds(r)).toEqual([["row", 10]]);
+  });
+  test("3: '*none*.', '**n/a**' and '_None_.' count as empty", () => {
+    for (const c of ["*none*.", "**n/a**", "_None_.", "**N/A**."]) expect([c, checkReport(TABLE + "| x | y | " + c + " | z |\n").open.length]).toEqual([c, 1]);
+  });
+  test("4: a table with no separator row is read; its first row is the header", () => {
+    const r = checkReport(BRIEF + "## Gap pass\n| Open item | First route | Second route | Outcome |\n| a | b |  | c |\n| d | e | CNBC | f |\n");
+    expect(kinds(r)).toEqual([["row", 5]]);
+    expect(r.rows).toBe(2);
+  });
+  test("5: headings with a number or emphasis are recognised", () => {
+    expect(checkReport("## **Brief check**\n- [x] a\n").brief).toEqual({ ticked: 1, total: 1 });
+    expect(checkReport("## 7. Brief check\n- [ ] a\n").open.map((o) => o.kind)).toEqual(["brief-unticked"]);
+    expect(kinds(checkReport(BRIEF + "## 5. Gap pass\n" + H + "| a | b | none | c |\n"))).toEqual([["row", 6]]);
+    expect(kinds(checkReport(BRIEF + "### 3) Gaps / Uncertainty\n- the 8-K was not read\n"))).toEqual([["gaps-line", 4]]);
+  });
+  test("6: lines inside a fenced code block are read by no rule", () => {
+    const r = checkReport("## Brief check\n```\n- [ ] example\n```\n- [x] a\n## Gap pass\n~~~\n| a | b |  | c |\n~~~\n## Gaps\n````\n- the 8-K was not read\n```\nstill fenced: not read\n````\n");
+    expect(r).toEqual({ open: [], brief: { ticked: 1, total: 1 }, rows: 0 });
+    // A fenced task cannot stand in for a real one: the section still lists nothing.
+    expect(checkReport("## Brief check\n```\n- [x] example\n```\n").open.map((o) => o.kind)).toEqual(["brief-empty"]);
+  });
+  test("7: a row whose first cell says none is not a row", () => {
+    for (const first of ["None", "none", "**None**", "_none_."]) {
+      expect([first, checkReport(TABLE + "| " + first + " | — | — | — |\n")]).toEqual([first, { open: [], brief: { ticked: 1, total: 1 }, rows: 0 }]);
+    }
+  });
+  test("8: inability is not omission: can/could forms are not items in rule b or c; did/was/has forms and bare 'not read' are", () => {
+    const failed = ["The S-1/A could not be read on either route (403, then a browser block).", "couldn't fetch it", "cannot open the PDF", "unable to open the notice", "it can't be read", "could not open"];
+    for (const s of failed) {
+      expect([s, checkReport(BRIEF + "## Gaps\n- " + s + "\n").open.length]).toEqual([s, 0]);
+      expect([s, checkReport(TABLE + "| x | y | " + s + " | z |\n").open.length]).toEqual([s, 0]);
+    }
+    for (const s of ["did not open", "wasn't fetched", "have not read it", "were not read", "not opened", "hasn't been checked"]) {
+      expect([s, checkReport(BRIEF + "## Gaps\n- " + s + "\n").open.length]).toEqual([s, 1]);
+    }
+  });
+  test("9: a heading with a long run of spaces is parsed in linear time", () => {
+    const t0 = performance.now();
+    const r = checkReport("## Brief" + " ".repeat(8000) + "x\n## Brief check" + " ".repeat(8000) + "\n- [x] a\n");
+    expect(performance.now() - t0).toBeLessThan(500); // the old pattern took 62 s for 8,000 spaces
+    expect(r.brief).toEqual({ ticked: 1, total: 1 });
   });
 });

@@ -234,37 +234,64 @@ export const PLAIN_NOTE = "[no regular-expression match; the pattern was read as
 
 export const WRAPPED_NOTE = "[no line matched; these matches cross line breaks (whitespace joined to one space)]";
 
-/** The fallback when no line matches: re against the page with every whitespace run made one space. */
+/**
+ * Non-empty lines joined across a line break, for the cross-line pass. The pass is for a phrase cut by
+ * a hard wrap, with blank lines between the two halves (the SEC S-1/A writes "will be" / blank /
+ * "between $70.00"), so blank lines are skipped and a window holds WRAPPED_WINDOW non-empty lines: a
+ * match starts in the first and may run into the next two. With the median non-empty line at 51
+ * characters over 194 cached pages (104 in the SEC filing), that leaves room for about 100 characters
+ * (200 in the filing) past the starting line, more than a grep phrase needs. The window bounds what one
+ * regular-expression run can backtrack over, so the pass costs about the page length times the cost
+ * of one window, where running on the whole page joined into one line cost minutes for "a.*b.*c".
+ */
+export const WRAPPED_WINDOW = 3;
+
+/** The cross-line pass: re over each window of WRAPPED_WINDOW adjacent non-empty lines, whitespace runs made one space. */
 export function grepWrapped(text: string, re: RegExp): { out: string; matches: number } {
-  const flat = text.replace(/\s+/g, " ");
-  const g = new RegExp(re.source, re.flags.includes("g") ? re.flags : `${re.flags}g`);
+  const lines = text.split("\n").map((l) => l.replace(/\s+/g, " ").trim()).filter((l) => l !== "");
+  const flat = lines.join(" ");
+  const off: number[] = [];
+  let at = 0;
+  for (const l of lines) {
+    off.push(at);
+    at += l.length + 1;
+  }
+  const g = new RegExp(re.source, re.flags.includes("g") ? re.flags : re.flags + "g");
   const spans: Array<[number, number]> = [];
   let matches = 0;
-  for (let m = g.exec(flat); m !== null; m = g.exec(flat)) {
-    if (m[0].length === 0) {
-      g.lastIndex++; // an empty match would loop; it also says nothing a line grep would not
-      continue;
+  let lastEnd = 0; // in flat: matches do not overlap, as with one run over the joined page
+  for (let i = 0; i < lines.length; i++) {
+    const win = lines.slice(i, i + WRAPPED_WINDOW).join(" ");
+    const firstLen = lines[i]!.length; // a match must start in the first line (or the space after it)
+    g.lastIndex = Math.max(0, lastEnd - off[i]!);
+    for (let m = g.exec(win); m !== null && m.index <= firstLen; m = g.exec(win)) {
+      if (m[0].length === 0) {
+        g.lastIndex++; // an empty match would loop; it also says nothing a line grep would not
+        continue;
+      }
+      matches++;
+      const start = off[i]! + m.index;
+      lastEnd = start + m[0].length;
+      const s0 = Math.max(0, start - WRAPPED_CONTEXT);
+      const e0 = Math.min(flat.length, lastEnd + WRAPPED_CONTEXT);
+      const last = spans[spans.length - 1];
+      if (last && s0 <= last[1]) last[1] = Math.max(last[1], e0); // overlapping context: one group, as with lines
+      else spans.push([s0, e0]);
     }
-    matches++;
-    const s = Math.max(0, m.index - WRAPPED_CONTEXT);
-    const e = Math.min(flat.length, m.index + m[0].length + WRAPPED_CONTEXT);
-    const last = spans[spans.length - 1];
-    if (last && s <= last[1]) last[1] = Math.max(last[1], e); // overlapping context: one group, as with lines
-    else spans.push([s, e]);
   }
   if (matches === 0) return { out: "", matches: 0 };
-  return { out: [WRAPPED_NOTE, spans.map(([s, e]) => flat.slice(s, e).trim()).join("\n--\n")].join("\n"), matches };
+  return { out: [WRAPPED_NOTE, spans.map(([s0, e0]) => flat.slice(s0, e0).trim()).join("\n--\n")].join("\n"), matches };
 }
 
-/** Lines matching re, each with 2 lines of context; groups split by "--". No line match: grepWrapped. */
-export function grepLines(text: string, re: RegExp): { out: string; matches: number } {
+/** Lines matching re, each with 2 lines of context; groups split by "--". */
+export function grepByLine(text: string, re: RegExp): { out: string; matches: number } {
   const lines = text.split("\n");
   const hit: number[] = [];
   lines.forEach((l, i) => {
     re.lastIndex = 0;
     if (re.test(l)) hit.push(i);
   });
-  if (hit.length === 0) return grepWrapped(text, re);
+  if (hit.length === 0) return { out: "", matches: 0 };
   const keep = new Set<number>();
   for (const i of hit) for (let k = Math.max(0, i - 2); k <= Math.min(lines.length - 1, i + 2); k++) keep.add(k);
   const idx = [...keep].sort((a, b) => a - b);
@@ -278,20 +305,28 @@ export function grepLines(text: string, re: RegExp): { out: string; matches: num
   return { out: parts.join("\n"), matches: hit.length };
 }
 
+/** The line pass, then the cross-line pass when no line matches. */
+function grepBoth(text: string, re: RegExp): { out: string; matches: number } {
+  const r = grepByLine(text, re);
+  return r.matches > 0 ? r : grepWrapped(text, re);
+}
+
 /**
  * --grep on a page: the pattern as a regular expression (lines, then across line breaks). When that
  * finds nothing, or the pattern is not a valid regular expression, the pattern is read once more as
  * plain text, case-insensitive, in the same two steps, under PLAIN_NOTE: an agent that greps for
  * "between $70" or "Class A (common" means the characters, and matches=0 would tell it the page lacks them.
+ * A pattern with no special character reads the same both ways, so it is scanned once.
  */
 export function grepPage(text: string, g: { text: string; re: RegExp | null }): { out: string; matches: number } {
+  const escaped = g.text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   if (g.re !== null) {
-    const r = grepLines(text, g.re);
-    if (r.matches > 0) return r;
+    const r = grepBoth(text, g.re);
+    if (r.matches > 0 || escaped === g.text) return r;
   }
-  const plain = grepLines(text, new RegExp(g.text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i"));
+  const plain = grepBoth(text, new RegExp(escaped, "i"));
   if (plain.matches === 0) return plain;
-  return { out: `${PLAIN_NOTE}\n${plain.out}`, matches: plain.matches };
+  return { out: PLAIN_NOTE + "\n" + plain.out, matches: plain.matches };
 }
 
 /** Writes to a temp file in the cache folder, then renames it over the target. False when the cache cannot be written. */

@@ -4011,7 +4011,7 @@ var BASE_B = "open|read|fetch|search|extract|try|take|check|attempt";
 var PARTICIPLE_C = "opened|read|fetched|extracted|checked|searched";
 var BASE_C = "open|read|fetch|extract|check|search";
 function notTaken(participles, bases) {
-  return new RegExp(String.raw`(?:\bnot|n't)\s+(?:(?:yet|been|be)\s+){0,2}(?:${participles})\b|\b(?:did|do|does|could|can|would)(?:\s+not|n't)\s+(?:${bases})\b`, "i");
+  return new RegExp(String.raw`(?:(?<!\b(?:can|could)\s+)\bnot|(?<!\b(?:ca|could))n't)\s+(?:(?:yet|been|be)\s+){0,2}(?:${participles})\b|\b(?:did|do|does)(?:\s+not|n't)\s+(?:${bases})\b`, "i");
 }
 var ROUTE_NOT_TAKEN = notTaken(PARTICIPLE_B, BASE_B);
 var PAGE_NOT_READ = notTaken(PARTICIPLE_C, BASE_C);
@@ -4021,7 +4021,12 @@ function cut(s) {
   return one.length > QUOTE_MAX ? one.slice(0, QUOTE_MAX - 1) + "…" : one;
 }
 function cellValue(c) {
-  return c.trim().replace(/^[*_`]+|[*_`]+$/g, "").replace(/\.$/, "").trim();
+  let v = c.trim();
+  for (let prev = "";prev !== v; ) {
+    prev = v;
+    v = v.replace(/^[*_`]+|[*_`]+$/g, "").replace(/\.$/, "").trim();
+  }
+  return v;
 }
 function splitRow(line) {
   let s = line.trim();
@@ -4032,32 +4037,73 @@ function splitRow(line) {
   return s.split(/(?<!\\)\|/).map((c) => c.trim());
 }
 var SEPARATOR = /^\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*$/;
-function headings(lines) {
-  const out = [];
-  let fence = null;
+function fencedLines(lines) {
+  const out = new Set;
+  let open = null;
   lines.forEach((l, i) => {
-    const f = /^\s{0,3}(```+|~~~+)/.exec(l);
-    if (f) {
-      if (fence === null)
-        fence = f[1][0];
-      else if (f[1][0] === fence)
-        fence = null;
+    const f = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(l);
+    if (open === null) {
+      if (f && !(f[1][0] === "`" && f[2].includes("`"))) {
+        open = { ch: f[1][0], len: f[1].length };
+        out.add(i);
+      }
       return;
     }
-    if (fence !== null)
-      return;
-    const h = /^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$/.exec(l);
-    if (h)
-      out.push({ line: i, level: h[1].length, title: h[2] });
+    out.add(i);
+    if (f && f[1][0] === open.ch && f[1].length >= open.len && f[2].trim() === "")
+      open = null;
   });
   return out;
 }
-function body(lines, hs, k) {
+function atx(l) {
+  const m = /^ {0,3}(#{1,6})(?:[ \t]|$)/.exec(l);
+  if (!m)
+    return null;
+  let t = l.slice(m[0].length).trim();
+  let j = t.length;
+  while (j > 0 && t[j - 1] === "#")
+    j--;
+  if (j < t.length && (j === 0 || t[j - 1] === " " || t[j - 1] === "\t"))
+    t = t.slice(0, j).trim();
+  return { level: m[1].length, title: t };
+}
+function normTitle(t) {
+  return t.replace(/[*_]/g, "").trim().replace(/^\d{1,9}[.)]\s*/, "");
+}
+function headings(lines, fenced) {
+  const out = [];
+  lines.forEach((l, i) => {
+    if (fenced.has(i))
+      return;
+    const h = atx(l);
+    if (h)
+      out.push({ line: i, level: h.level, title: normTitle(h.title) });
+  });
+  return out;
+}
+function body(lines, fenced, hs, k) {
   const h = hs[k];
   const end = hs.slice(k + 1).find((n) => n.level <= h.level)?.line ?? lines.length;
   const out = [];
   for (let i = h.line + 1;i < end; i++)
-    out.push({ i, text: lines[i] });
+    if (!fenced.has(i))
+      out.push({ i, text: lines[i] });
+  return out;
+}
+function tables(b) {
+  const out = [];
+  let cur = null;
+  let prev = -2;
+  for (const x of b) {
+    const isRow = x.text.trim().startsWith("|");
+    if (isRow && cur !== null && x.i === prev + 1)
+      cur.push(x);
+    else if (isRow)
+      out.push(cur = [x]);
+    else
+      cur = null;
+    prev = x.i;
+  }
   return out;
 }
 var GAP_PASS = /^gap pass\b/i;
@@ -4066,7 +4112,8 @@ var TASK = /^\s*(?:[-*+]|\d{1,9}[.)])\s+\[([ xX])\](?:\s|$)/;
 var GAPS = /^gaps/i;
 function checkReport(report) {
   const lines = report.split(/\r?\n/);
-  const hs = headings(lines);
+  const fenced = fencedLines(lines);
+  const hs = headings(lines, fenced);
   const open = [];
   let rows = 0;
   let ticked = 0;
@@ -4076,7 +4123,7 @@ function checkReport(report) {
     open.push({ kind: "no-brief-check", line: null, text: "no Brief check section: add one unticked line for each thing the brief asks for" });
   }
   for (const k of briefIdx) {
-    const tasks = body(lines, hs, k).flatMap((x) => {
+    const tasks = body(lines, fenced, hs, k).flatMap((x) => {
       const m = TASK.exec(x.text);
       return m ? [{ ...x, ticked: m[1] !== " " }] : [];
     });
@@ -4090,30 +4137,25 @@ function checkReport(report) {
         open.push({ kind: "brief-unticked", line: t.i + 1, text: cut(t.text) });
   }
   for (const k of hs.flatMap((h, k) => GAP_PASS.test(h.title) ? [k] : [])) {
-    const tableLines = body(lines, hs, k).filter((x) => x.text.trim().startsWith("|"));
-    let col = 2;
-    let seenSep = false;
-    for (const x of tableLines) {
-      if (!seenSep) {
+    for (const table of tables(body(lines, fenced, hs, k))) {
+      const col = splitRow(table[0].text).findIndex((c) => /second route/i.test(c));
+      for (const x of table.slice(1)) {
         if (SEPARATOR.test(x.text))
-          seenSep = true;
-        else {
-          const h = splitRow(x.text).findIndex((c) => /second route/i.test(c));
-          if (h !== -1)
-            col = h;
-        }
-        continue;
+          continue;
+        const cells = splitRow(x.text);
+        if (/^none$/i.test(cellValue(cells[0] ?? "")))
+          continue;
+        rows++;
+        const cell = cellValue(cells[col === -1 ? 2 : col] ?? "");
+        if (EMPTY_CELL.test(cell) || ROUTE_NOT_TAKEN.test(cell))
+          open.push({ kind: "row", line: x.i + 1, text: cut(x.text) });
       }
-      rows++;
-      const cell = cellValue(splitRow(x.text)[col] ?? "");
-      if (EMPTY_CELL.test(cell) || ROUTE_NOT_TAKEN.test(cell))
-        open.push({ kind: "row", line: x.i + 1, text: cut(x.text) });
     }
   }
   hs.forEach((h, k) => {
     if (!GAPS.test(h.title))
       return;
-    for (const x of body(lines, hs, k)) {
+    for (const x of body(lines, fenced, hs, k)) {
       if (PAGE_NOT_READ.test(x.text))
         open.push({ kind: "gaps-line", line: x.i + 1, text: cut(x.text) });
     }
@@ -4802,33 +4844,50 @@ function triedText(tried) {
 var WRAPPED_CONTEXT = 100;
 var PLAIN_NOTE = "[no regular-expression match; the pattern was read as plain text]";
 var WRAPPED_NOTE = "[no line matched; these matches cross line breaks (whitespace joined to one space)]";
+var WRAPPED_WINDOW = 3;
 function grepWrapped(text, re) {
-  const flat = text.replace(/\s+/g, " ");
-  const g = new RegExp(re.source, re.flags.includes("g") ? re.flags : `${re.flags}g`);
+  const lines = text.split(`
+`).map((l) => l.replace(/\s+/g, " ").trim()).filter((l) => l !== "");
+  const flat = lines.join(" ");
+  const off = [];
+  let at = 0;
+  for (const l of lines) {
+    off.push(at);
+    at += l.length + 1;
+  }
+  const g = new RegExp(re.source, re.flags.includes("g") ? re.flags : re.flags + "g");
   const spans = [];
   let matches = 0;
-  for (let m = g.exec(flat);m !== null; m = g.exec(flat)) {
-    if (m[0].length === 0) {
-      g.lastIndex++;
-      continue;
+  let lastEnd = 0;
+  for (let i = 0;i < lines.length; i++) {
+    const win = lines.slice(i, i + WRAPPED_WINDOW).join(" ");
+    const firstLen = lines[i].length;
+    g.lastIndex = Math.max(0, lastEnd - off[i]);
+    for (let m = g.exec(win);m !== null && m.index <= firstLen; m = g.exec(win)) {
+      if (m[0].length === 0) {
+        g.lastIndex++;
+        continue;
+      }
+      matches++;
+      const start = off[i] + m.index;
+      lastEnd = start + m[0].length;
+      const s0 = Math.max(0, start - WRAPPED_CONTEXT);
+      const e0 = Math.min(flat.length, lastEnd + WRAPPED_CONTEXT);
+      const last = spans[spans.length - 1];
+      if (last && s0 <= last[1])
+        last[1] = Math.max(last[1], e0);
+      else
+        spans.push([s0, e0]);
     }
-    matches++;
-    const s = Math.max(0, m.index - WRAPPED_CONTEXT);
-    const e = Math.min(flat.length, m.index + m[0].length + WRAPPED_CONTEXT);
-    const last = spans[spans.length - 1];
-    if (last && s <= last[1])
-      last[1] = Math.max(last[1], e);
-    else
-      spans.push([s, e]);
   }
   if (matches === 0)
     return { out: "", matches: 0 };
-  return { out: [WRAPPED_NOTE, spans.map(([s, e]) => flat.slice(s, e).trim()).join(`
+  return { out: [WRAPPED_NOTE, spans.map(([s0, e0]) => flat.slice(s0, e0).trim()).join(`
 --
 `)].join(`
 `), matches };
 }
-function grepLines(text, re) {
+function grepByLine(text, re) {
   const lines = text.split(`
 `);
   const hit = [];
@@ -4838,7 +4897,7 @@ function grepLines(text, re) {
       hit.push(i);
   });
   if (hit.length === 0)
-    return grepWrapped(text, re);
+    return { out: "", matches: 0 };
   const keep = new Set;
   for (const i of hit)
     for (let k = Math.max(0, i - 2);k <= Math.min(lines.length - 1, i + 2); k++)
@@ -4855,17 +4914,22 @@ function grepLines(text, re) {
   return { out: parts.join(`
 `), matches: hit.length };
 }
+function grepBoth(text, re) {
+  const r = grepByLine(text, re);
+  return r.matches > 0 ? r : grepWrapped(text, re);
+}
 function grepPage(text, g) {
+  const escaped = g.text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   if (g.re !== null) {
-    const r = grepLines(text, g.re);
-    if (r.matches > 0)
+    const r = grepBoth(text, g.re);
+    if (r.matches > 0 || escaped === g.text)
       return r;
   }
-  const plain = grepLines(text, new RegExp(g.text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i"));
+  const plain = grepBoth(text, new RegExp(escaped, "i"));
   if (plain.matches === 0)
     return plain;
-  return { out: `${PLAIN_NOTE}
-${plain.out}`, matches: plain.matches };
+  return { out: PLAIN_NOTE + `
+` + plain.out, matches: plain.matches };
 }
 function writeCache(deps, file, content) {
   const tmp = `${file}.${deps.pid}.${Math.floor(deps.random() * 1e9)}.tmp`;
