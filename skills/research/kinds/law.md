@@ -5,9 +5,8 @@ Read before the first search when the brief asks what a law, regulation or offic
 **Primary source:** the text in the jurisdiction's official publication (for the EU: EUR-Lex and the Official Journal), and the issuing body's own pages. A law firm's or a tracker site's summary is a pointer, also for the wording of an article.
 
 **Routes**
-- EU text: `web fetch "https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=OJ:L_<year><number>"` or `https://eur-lex.europa.eu/eli/reg/<year>/<number>/oj/eng`, then `--grep "Article 53"`. The page is long: read articles from the saved file.
+- EU text: `web fetch "https://eur-lex.europa.eu/eli/reg/<year>/<number>/oj/eng"` (or `https://eur-lex.europa.eu/legal-content/EN/TXT/?uri=CELEX:<celex number>`), then `--grep "<words of the paragraph>"`. The page is long: read articles from the saved file. The `.../TXT/HTML/?uri=...` form of the same act loses nested points such as (b)(i) and (ii) on the way: use the forms above.
 - Start from the consolidated version in force today, then confirm each change against the amending act in the Official Journal.
-- A nested point the page drops ("(b)(i)"): read the saved file around the article, or the PDF, before you fall back to a pointer site.
 
 **Record one row per instrument** (act, amending act, delegated act, guideline, code): its document number, and the dates it was proposed, adopted, published, entered into force and applies from. A draft and its adopted version are two rows.
 
