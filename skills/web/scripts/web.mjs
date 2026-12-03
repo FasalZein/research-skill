@@ -3999,13 +3999,185 @@ var require_xstate_development_cjs = __commonJS(function(exports) {
 // src/web/main.ts
 import { spawn } from "node:child_process";
 import { accessSync, constants } from "node:fs";
-import { delimiter, join as join2 } from "node:path";
+import { delimiter, join as join3 } from "node:path";
 
 // src/web/cli.ts
-import { readFileSync as readFileSync2 } from "node:fs";
+import { closeSync, openSync, readdirSync, readFileSync as readFileSync2, readSync, statSync as statSync2 } from "node:fs";
+import { dirname, join as join2, resolve } from "node:path";
+
+// src/web/quotes.ts
+function normalise(s) {
+  return s.replace(/\[([^\]\n]*)\]\([^)\s]*\)/g, "$1").replace(/[\u00a0\u2007\u202f]/g, " ").replace(/["'\u2018\u2019\u201a\u201b\u201c\u201d\u201e\u201f\u2032\u2033\u00ab\u00bb]/g, "'").replace(/[\u2010\u2011\u2012\u2013\u2014\u2015\u2212]/g, "-").replace(/[*_]/g, "").replace(/\|/g, " ").replace(/\s+/g, " ").toLowerCase().trim();
+}
+function quoteIn(normPage, quote) {
+  const parts = quote.split(/\.\.\.|\u2026/).map(normalise).filter((p) => p !== "");
+  if (parts.length === 0)
+    return false;
+  let at = 0;
+  for (const p of parts) {
+    const k = normPage.indexOf(p, at);
+    if (k === -1)
+      return false;
+    at = k + p.length;
+  }
+  return true;
+}
+var QUOTE_MAX = 300;
+function cut(s, n = QUOTE_MAX) {
+  const one = s.replace(/\s+/g, " ").trim();
+  return one.length > n ? one.slice(0, n - 1) + "…" : one;
+}
+var LIST = /^(\s*)(?:[-*+]|\d{1,9}[.)])(?:\s|$)/;
+var ATX = /^ {0,3}#{1,6}(?:[ \t]|$)/;
+var FINDINGS = /^key (?:findings|claims)/i;
+function indentOf(ws) {
+  return ws.replace(/\t/g, "    ").length;
+}
+function units(lines, fenced, headings) {
+  const out = [];
+  let cur = null;
+  let findingsLevel = null;
+  let prevBlank = false;
+  const close = () => {
+    if (cur)
+      out.push({ start: cur.start, text: cur.parts.join(`
+`), finding: cur.finding });
+    cur = null;
+  };
+  lines.forEach((l, i) => {
+    if (fenced.has(i))
+      return;
+    const h = headings.get(i);
+    if (h || ATX.test(l)) {
+      close();
+      if (h) {
+        if (findingsLevel !== null && h.level <= findingsLevel)
+          findingsLevel = null;
+        if (FINDINGS.test(h.title))
+          findingsLevel = h.level;
+      }
+      prevBlank = false;
+      return;
+    }
+    const blank = l.trim() === "";
+    const m = LIST.exec(l);
+    if (m && (cur === null || indentOf(m[1]) <= cur.indent)) {
+      close();
+      cur = { start: i, text: "", finding: findingsLevel !== null, indent: indentOf(m[1]), parts: [l] };
+    } else if (cur !== null && !blank && (m || /^\s/.test(l) || !prevBlank)) {
+      cur.parts.push(l);
+    } else if (!blank) {
+      close();
+      out.push({ start: i, text: l, finding: false });
+    }
+    prevBlank = blank;
+  });
+  close();
+  return out;
+}
+var OPEN_MARK = /["\u201c]/;
+var CLOSE_MARK = /["\u201d]/g;
+function extractQuotes(text) {
+  const quotes = [];
+  let rest = "";
+  let pos = 0;
+  const re = /\bquote:\s*/gi;
+  const starts = [];
+  for (let m = re.exec(text);m !== null; m = re.exec(text)) {
+    if (OPEN_MARK.test(text[m.index + m[0].length] ?? ""))
+      starts.push({ at: m.index, body: m.index + m[0].length + 1 });
+  }
+  starts.forEach((s, k) => {
+    const limit = k + 1 < starts.length ? starts[k + 1].at : text.length;
+    const seg = text.slice(s.body, limit);
+    let end = -1;
+    for (let m = CLOSE_MARK.exec(seg);m !== null; m = CLOSE_MARK.exec(seg))
+      end = m.index;
+    CLOSE_MARK.lastIndex = 0;
+    const q = end === -1 ? seg : seg.slice(0, end);
+    quotes.push(q);
+    rest += text.slice(pos, s.at) + " ";
+    pos = s.body + (end === -1 ? seg.length : end + 1);
+  });
+  rest += text.slice(pos);
+  return { quotes, rest };
+}
+function isLocalPath(s) {
+  return /^(?:~|\.{1,2})?\/[^\s/]/.test(s);
+}
+function sourcesOf(rest) {
+  const out = [];
+  const add = (s) => {
+    let v = s.replace(/[.,;:!?]+$/, "");
+    while (v.endsWith(")") && (v.match(/\(/g)?.length ?? 0) < (v.match(/\)/g)?.length ?? 0))
+      v = v.slice(0, -1);
+    if (v !== "" && !out.includes(v))
+      out.push(v);
+  };
+  const withoutLinks = rest.replace(/\[[^\]\n]*\]\(\s*<?([^)\s>]+)>?(?:\s+"[^"]*")?\s*\)/g, (_, target) => {
+    if (/^https?:\/\//i.test(target) || isLocalPath(target))
+      add(target);
+    return " ";
+  });
+  for (const m of withoutLinks.matchAll(/https?:\/\/[^\s<>"'\]\[]+/gi))
+    add(m[0]);
+  const noUrls = withoutLinks.replace(/https?:\/\/[^\s<>"'\]\[]+/gi, " ");
+  for (const m of noUrls.matchAll(/(?:^|[\s(\x60])((?:~|\.{1,2})?\/[^\s)\x60"'\]]+)/g))
+    if (isLocalPath(m[1]))
+      add(m[1]);
+  return out;
+}
+var OWN = /(?:^|[\s(])own:/i;
+function checkQuotes(lines, fenced, headings, lookup) {
+  const items = [];
+  let found = 0;
+  let total = 0;
+  const pages = new Map;
+  const page = (src) => {
+    if (!pages.has(src)) {
+      const t = lookup(src);
+      pages.set(src, t === null ? null : normalise(t));
+    }
+    return pages.get(src);
+  };
+  for (const u of units(lines, fenced, headings)) {
+    const { quotes, rest } = extractQuotes(u.text);
+    const line = u.start + 1;
+    const first = u.text.split(`
+`)[0];
+    if (u.finding && quotes.length === 0 && !OWN.test(u.text)) {
+      items.push({ kind: "finding-no-quote", line, text: cut("finding without a quote or own: " + first) });
+    }
+    if (quotes.length === 0)
+      continue;
+    const sources = sourcesOf(rest);
+    for (const q of quotes) {
+      total++;
+      const qs = '"' + cut(q, 80) + '"';
+      if (sources.length === 0) {
+        items.push({ kind: "quote-no-source", line, text: "quote without a source in its item: " + qs });
+        continue;
+      }
+      const saved = sources.filter((s) => page(s) !== null);
+      const missing = sources.filter((s) => page(s) === null);
+      if (saved.some((s) => quoteIn(page(s), q))) {
+        found++;
+        continue;
+      }
+      const fix = missing.map((s) => /^https?:/i.test(s) ? "no saved copy of " + s + ": web fetch " + s : "file not found: " + s).join("; ");
+      if (saved.length === 0)
+        items.push({ kind: "quote-no-copy", line, text: cut(fix + " (for the quote " + qs + ")") });
+      else
+        items.push({ kind: "quote-not-found", line, text: cut("quote not in the saved copy of " + saved.join(", ") + ": " + qs + (fix ? "; " + fix : "")) });
+    }
+  }
+  return { items, found, total };
+}
+var QUOTE_NUDGE = 'For a quote the saved page does not hold: open the saved copy (web fetch <url> --grep "<two or three words of it>"), copy the sentence as the page has it, and correct the finding to what the page says. For a source with no saved copy: fetch it, then check again. A finding that is your own arithmetic or inference is marked own: with the inputs, not quoted.';
 
 // src/web/check.ts
-var QUOTE_MAX = 300;
+var NO_PAGES = () => null;
+var QUOTE_MAX2 = 300;
 var PARTICIPLE_B = "opened|read|fetched|searched|extracted|tried|taken|checked|attempted";
 var BASE_B = "open|read|fetch|search|extract|try|take|check|attempt";
 var PARTICIPLE_C = "opened|read|fetched|extracted|checked|searched";
@@ -4016,9 +4188,9 @@ function notTaken(participles, bases) {
 var ROUTE_NOT_TAKEN = notTaken(PARTICIPLE_B, BASE_B);
 var PAGE_NOT_READ = notTaken(PARTICIPLE_C, BASE_C);
 var EMPTY_CELL = /^(?:|-+|—+|–+|none|n\/a)$/i;
-function cut(s) {
+function cut2(s) {
   const one = s.replace(/\s+/g, " ").trim();
-  return one.length > QUOTE_MAX ? one.slice(0, QUOTE_MAX - 1) + "…" : one;
+  return one.length > QUOTE_MAX2 ? one.slice(0, QUOTE_MAX2 - 1) + "…" : one;
 }
 function cellValue(c) {
   let v = c.trim();
@@ -4110,7 +4282,7 @@ var GAP_PASS = /^gap pass\b/i;
 var BRIEF_CHECK = /^brief check/i;
 var TASK = /^\s*(?:[-*+]|\d{1,9}[.)])\s+\[([ xX])\](?:\s|$)/;
 var GAPS = /^gaps/i;
-function checkReport(report) {
+function checkReport(report, lookup = NO_PAGES) {
   const lines = report.split(/\r?\n/);
   const fenced = fencedLines(lines);
   const hs = headings(lines, fenced);
@@ -4130,11 +4302,11 @@ function checkReport(report) {
     ticked += tasks.filter((t) => t.ticked).length;
     total += tasks.length;
     if (tasks.length === 0) {
-      open.push({ kind: "brief-empty", line: hs[k].line + 1, text: cut(`${lines[hs[k].line]} lists nothing: add one unticked line for each thing the brief asks for`) });
+      open.push({ kind: "brief-empty", line: hs[k].line + 1, text: cut2(`${lines[hs[k].line]} lists nothing: add one unticked line for each thing the brief asks for`) });
     }
     for (const t of tasks)
       if (!t.ticked)
-        open.push({ kind: "brief-unticked", line: t.i + 1, text: cut(t.text) });
+        open.push({ kind: "brief-unticked", line: t.i + 1, text: cut2(t.text) });
   }
   for (const k of hs.flatMap((h, k) => GAP_PASS.test(h.title) ? [k] : [])) {
     for (const table of tables(body(lines, fenced, hs, k))) {
@@ -4148,7 +4320,7 @@ function checkReport(report) {
         rows++;
         const cell = cellValue(cells[col === -1 ? 2 : col] ?? "");
         if (EMPTY_CELL.test(cell) || ROUTE_NOT_TAKEN.test(cell))
-          open.push({ kind: "row", line: x.i + 1, text: cut(x.text) });
+          open.push({ kind: "row", line: x.i + 1, text: cut2(x.text) });
       }
     }
   }
@@ -4157,15 +4329,27 @@ function checkReport(report) {
       return;
     for (const x of body(lines, fenced, hs, k)) {
       if (PAGE_NOT_READ.test(x.text))
-        open.push({ kind: "gaps-line", line: x.i + 1, text: cut(x.text) });
+        open.push({ kind: "gaps-line", line: x.i + 1, text: cut2(x.text) });
     }
   });
+  const q = checkQuotes(lines, fenced, new Map(hs.map((h) => [h.line, { level: h.level, title: h.title }])), lookup);
+  open.push(...q.items);
   open.sort((a, b) => (a.line ?? 0) - (b.line ?? 0));
-  return { open, brief: briefIdx.length === 0 ? null : { ticked, total }, rows };
+  return { open, brief: briefIdx.length === 0 ? null : { ticked, total }, rows, quotes: { found: q.found, total: q.total } };
 }
 var CHECK_NUDGE = 'Each line above is work this run can still do. Take each by a route not used yet for it: the primary page, the saved copy (web fetch <url> --grep "<words>"), a second search, or a browser read (web fetch <url> --wait 6000). When a route answers the item, put the finding in the report and tick its Brief check line. When the second route fails too, add a row under Gap pass that names both routes and what each returned, and tick the line as a gap. Then run web check again: the report is done when it prints open=0.';
+var QUOTE_KINDS = new Set(["finding-no-quote", "quote-no-source", "quote-no-copy", "quote-not-found"]);
+function closingText(items) {
+  const blocks = [];
+  if (items.some((o) => !QUOTE_KINDS.has(o.kind)))
+    blocks.push(CHECK_NUDGE);
+  if (items.some((o) => QUOTE_KINDS.has(o.kind)))
+    blocks.push(QUOTE_NUDGE);
+  return blocks.length === 0 ? null : blocks.join(`
+`);
+}
 function renderCheck(file, r) {
-  const lines = [`# web check file=${file} open=${r.open.length} brief=${r.brief === null ? "none" : `${r.brief.ticked}/${r.brief.total}`} rows=${r.rows}`];
+  const lines = [`# web check file=${file} open=${r.open.length} brief=${r.brief === null ? "none" : `${r.brief.ticked}/${r.brief.total}`} quotes=${r.quotes.found}/${r.quotes.total} rows=${r.rows}`];
   for (const o of r.open)
     lines.push(o.line === null ? `- ${o.text}` : `- line ${o.line}: ${o.text}`);
   return lines.join(`
@@ -5301,7 +5485,69 @@ function cmdProviders(deps, io, args) {
   io.out(`fetch order: ${fOrder.join(" > ")}`);
   return 0;
 }
-function cmdCheck(io, args) {
+function readText(file) {
+  try {
+    return readFileSync2(file, "utf8");
+  } catch {
+    return null;
+  }
+}
+function head(file) {
+  const fd = openSync(file, "r");
+  try {
+    const buf = Buffer.alloc(8192);
+    const n = readSync(fd, buf, 0, buf.length, 0);
+    return buf.subarray(0, n).toString("utf8");
+  } finally {
+    closeSync(fd);
+  }
+}
+function savedPages(env, reportFile) {
+  let index = null;
+  const noFrag = (u) => u.replace(/#.*$/, "");
+  const fromIndex = (u) => {
+    if (index === null) {
+      index = new Map;
+      let names = [];
+      try {
+        names = readdirSync(cacheDir(env)).filter((n) => n.endsWith(".md"));
+      } catch {
+        names = [];
+      }
+      for (const n of names) {
+        const file = join2(cacheDir(env), n);
+        try {
+          const url = /^# web fetch \S+ url=(\S+)/.exec(head(file))?.[1];
+          if (!url)
+            continue;
+          const mtime = statSync2(file).mtimeMs;
+          const k = noFrag(url);
+          const had = index.get(k);
+          if (!had || had.mtime < mtime)
+            index.set(k, { file, mtime });
+        } catch {}
+      }
+    }
+    return index.get(u)?.file ?? null;
+  };
+  const stripHeader = (t) => t.startsWith("# web fetch ") ? t.slice(t.indexOf(`
+`) + 1) : t;
+  return (src) => {
+    if (/^https?:\/\//i.test(src)) {
+      for (const u of [src, noFrag(src)]) {
+        const t = readText(cachePath(env, u));
+        if (t !== null)
+          return stripHeader(t);
+      }
+      const f = fromIndex(noFrag(src));
+      const t = f === null ? null : readText(f);
+      return t === null ? null : stripHeader(t);
+    }
+    const path = src.startsWith("~/") ? join2(env.HOME ?? "~", src.slice(2)) : resolve(dirname(resolve(reportFile)), src);
+    return readText(path);
+  };
+}
+function cmdCheck(deps, io, args) {
   const p = parse("check", args);
   if (p.positional.length === 0)
     throw new UsageError("web check: give at least one report file");
@@ -5313,21 +5559,21 @@ function cmdCheck(io, args) {
       text = readFileSync2(file, "utf8");
     } catch (e) {
       const reason = e instanceof Error ? e.message : String(e);
-      reports.push({ file, open: 0, brief: null, rows: 0, items: [], error: reason });
+      reports.push({ file, open: 0, brief: null, rows: 0, quotes: { found: 0, total: 0 }, items: [], error: reason });
       if (!json)
         io.out(`# web check file=${file} error="${reason.replace(/"/g, "'")}"`);
       continue;
     }
-    const r = checkReport(text);
-    reports.push({ file, open: r.open.length, brief: r.brief, rows: r.rows, items: r.open, error: null });
+    const r = checkReport(text, savedPages(deps.env, file));
+    reports.push({ file, open: r.open.length, brief: r.brief, rows: r.rows, quotes: r.quotes, items: r.open, error: null });
     if (!json)
       io.out(renderCheck(file, r));
   }
-  const anyOpen = reports.some((r) => r.open > 0);
+  const message = closingText(reports.flatMap((r) => r.items));
   if (json)
-    io.out(JSON.stringify({ reports, message: anyOpen ? CHECK_NUDGE : null }));
-  else if (anyOpen)
-    io.out(CHECK_NUDGE);
+    io.out(JSON.stringify({ reports, message }));
+  else if (message !== null)
+    io.out(message);
   return reports.every((r) => r.error === null && r.open === 0) ? 0 : 1;
 }
 async function main(deps, argv, rawIo) {
@@ -5343,7 +5589,7 @@ async function main(deps, argv, rawIo) {
       case "providers":
         return cmdProviders(deps, io, rest);
       case "check":
-        return cmdCheck(io, rest);
+        return cmdCheck(deps, io, rest);
       default:
         throw new UsageError(sub === undefined ? "web: give a subcommand. Accepted: search fetch providers check" : `web: unknown subcommand "${sub}". Accepted: search fetch providers check`);
     }
@@ -5365,7 +5611,7 @@ function which(program) {
     if (!dir)
       continue;
     try {
-      accessSync(join2(dir, program), constants.X_OK);
+      accessSync(join3(dir, program), constants.X_OK);
       return true;
     } catch {}
   }

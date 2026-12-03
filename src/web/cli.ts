@@ -1,6 +1,9 @@
 // Argument parsing and the four subcommands.
-import { readFileSync } from "node:fs";
-import { CHECK_NUDGE, checkReport, renderCheck } from "./check.ts";
+import { closeSync, openSync, readdirSync, readFileSync, readSync, statSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { type CheckResult, checkReport, closingText, type OpenItem, renderCheck } from "./check.ts";
+import type { Lookup } from "./quotes.ts";
+import { cacheDir, cachePath } from "./fetch.ts";
 import { fetchAll, type FetchOptions, renderText } from "./fetch.ts";
 import { detect, keysOf, makeRedactor } from "./providers.ts";
 import { lastLine, NO_PROVIDER_MESSAGE, renderSearch, runSearch, searchOrder, shapeHit } from "./search.ts";
@@ -220,29 +223,107 @@ function cmdProviders(deps: Deps, io: Io, args: string[]): number {
   return 0;
 }
 
-/** Reads each report (the only I/O) and lists its open items; an unreadable file is a failed input (exit 1), like a failed URL. */
-function cmdCheck(io: Io, args: string[]): number {
+function readText(file: string): string | null {
+  try {
+    return readFileSync(file, "utf8");
+  } catch {
+    return null;
+  }
+}
+
+/** The first bytes of a file, enough for a cache header line. */
+function head(file: string): string {
+  const fd = openSync(file, "r");
+  try {
+    const buf = Buffer.alloc(8192);
+    const n = readSync(fd, buf, 0, buf.length, 0);
+    return buf.subarray(0, n).toString("utf8");
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/**
+ * Saved pages for the quote check (spec "check", rule g). A URL's saved copy is its cache file, whatever
+ * its age: the file named by the sha1 of the URL as written, else of the URL without its #fragment, else
+ * the newest cache file whose header names the URL without fragment (a page fetched with a fragment and
+ * cited without, or the other way round). A local path ("/", "~/", "./", "../") is read as the file
+ * itself, relative paths from the report's folder. The page text is the cache file without its header line.
+ */
+function savedPages(env: Record<string, string | undefined>, reportFile: string): Lookup {
+  let index: Map<string, { file: string; mtime: number }> | null = null;
+  const noFrag = (u: string) => u.replace(/#.*$/, "");
+  const fromIndex = (u: string): string | null => {
+    if (index === null) {
+      index = new Map();
+      let names: string[] = [];
+      try {
+        names = readdirSync(cacheDir(env)).filter((n) => n.endsWith(".md"));
+      } catch {
+        names = [];
+      }
+      for (const n of names) {
+        const file = join(cacheDir(env), n);
+        try {
+          const url = /^# web fetch \S+ url=(\S+)/.exec(head(file))?.[1];
+          if (!url) continue;
+          const mtime = statSync(file).mtimeMs;
+          const k = noFrag(url);
+          const had = index.get(k);
+          if (!had || had.mtime < mtime) index.set(k, { file, mtime });
+        } catch {
+          // a file that went away or cannot be read is no saved copy
+        }
+      }
+    }
+    return index.get(u)?.file ?? null;
+  };
+  const stripHeader = (t: string) => (t.startsWith("# web fetch ") ? t.slice(t.indexOf("\n") + 1) : t);
+  return (src) => {
+    if (/^https?:\/\//i.test(src)) {
+      for (const u of [src, noFrag(src)]) {
+        const t = readText(cachePath(env, u));
+        if (t !== null) return stripHeader(t);
+      }
+      const f = fromIndex(noFrag(src));
+      const t = f === null ? null : readText(f);
+      return t === null ? null : stripHeader(t);
+    }
+    const path = src.startsWith("~/") ? join(env.HOME ?? "~", src.slice(2)) : resolve(dirname(resolve(reportFile)), src);
+    return readText(path);
+  };
+}
+
+interface CheckReport extends Omit<CheckResult, "open"> {
+  file: string;
+  open: number;
+  items: OpenItem[];
+  error: string | null;
+}
+
+/** Reads each report and the saved pages its quotes name (the only I/O) and lists its open items; an unreadable report is a failed input (exit 1), like a failed URL. */
+function cmdCheck(deps: Deps, io: Io, args: string[]): number {
   const p = parse("check", args);
   if (p.positional.length === 0) throw new UsageError("web check: give at least one report file");
   const json = p.opts.has("--json");
-  const reports: Array<{ file: string; open: number; brief: { ticked: number; total: number } | null; rows: number; items: Array<{ kind: string; line: number | null; text: string }>; error: string | null }> = [];
+  const reports: CheckReport[] = [];
   for (const file of p.positional) {
     let text: string;
     try {
       text = readFileSync(file, "utf8");
     } catch (e) {
       const reason = e instanceof Error ? e.message : String(e);
-      reports.push({ file, open: 0, brief: null, rows: 0, items: [], error: reason });
+      reports.push({ file, open: 0, brief: null, rows: 0, quotes: { found: 0, total: 0 }, items: [], error: reason });
       if (!json) io.out(`# web check file=${file} error="${reason.replace(/"/g, "'")}"`);
       continue;
     }
-    const r = checkReport(text);
-    reports.push({ file, open: r.open.length, brief: r.brief, rows: r.rows, items: r.open, error: null });
+    const r = checkReport(text, savedPages(deps.env, file));
+    reports.push({ file, open: r.open.length, brief: r.brief, rows: r.rows, quotes: r.quotes, items: r.open, error: null });
     if (!json) io.out(renderCheck(file, r));
   }
-  const anyOpen = reports.some((r) => r.open > 0);
-  if (json) io.out(JSON.stringify({ reports, message: anyOpen ? CHECK_NUDGE : null }));
-  else if (anyOpen) io.out(CHECK_NUDGE);
+  const message = closingText(reports.flatMap((r) => r.items));
+  if (json) io.out(JSON.stringify({ reports, message }));
+  else if (message !== null) io.out(message);
   return reports.every((r) => r.error === null && r.open === 0) ? 0 : 1;
 }
 
@@ -255,7 +336,7 @@ export async function main(deps: Deps, argv: string[], rawIo: Io): Promise<numbe
       case "search": return await cmdSearch(deps, io, rest);
       case "fetch": return await cmdFetch(deps, io, rest);
       case "providers": return cmdProviders(deps, io, rest);
-      case "check": return cmdCheck(io, rest);
+      case "check": return cmdCheck(deps, io, rest);
       default:
         throw new UsageError(sub === undefined ? "web: give a subcommand. Accepted: search fetch providers check" : `web: unknown subcommand "${sub}". Accepted: search fetch providers check`);
     }

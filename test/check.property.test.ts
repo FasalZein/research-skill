@@ -19,7 +19,8 @@ const WORDS = ["CNBC", "filing", "index", "grep", "second", "search", "archive",
 const OPEN_CELLS = ["", "-", "none", "N/A", "not opened", "Not searched", "didn't read", "did not fetch", "not checked"];
 // Noise may hold every trigger: phrases, a table with an empty second route, a "none".
 const NOISE_LINES = ["- [ ] a task elsewhere", "1. [x] done elsewhere", "- the 8-K was not read", "| a | b | none | c |", "|---|---|---|---|", "none", "plain prose", "- not opened", "| x | y |  | z |"];
-const NOISE_TITLES = ["Evidence Trail", "Key Findings", "Table", "Recommendations"];
+// "Key Findings" left the list on 2026-12-03: rules e to h read that section now.
+const NOISE_TITLES = ["Evidence Trail", "Background", "Table", "Recommendations"];
 
 const BRIEF = "## Brief check\n- [x] item";
 const HEAD = "| Open item | First route | Second route | Outcome |\n|---|---|---|---|";

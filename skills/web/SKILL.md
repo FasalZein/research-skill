@@ -12,6 +12,7 @@ Use `scripts/web` for every search and page read. It falls back across providers
 - Slow or script-heavy page (a regulator register): `scripts/web fetch "https://register.fca.org.uk/s/firm?id=001b000000MfF1EAAV" --wait 6000` (only Firecrawl and the browser can wait; the header shows `wait=6000`)
 - What is configured: `scripts/web providers`
 - Before you call a report done: `scripts/web check report.md` (counts unticked `## Brief check` lines, gap pass rows with no second route, Gaps lines that say "not read"; "could not be read" records a failed route and is not counted; fenced code is ignored); each listed line is open work; done at `open=0`.
+- Each finding under `## Key Findings` names its source and copies words from it: `[424B4](<url>) quote: "words as the page has them"` (or `own:` with the inputs for your own arithmetic); `web check` confirms the quote is in the saved copy of that source (`quotes=found/total`).
 
 Read the header line before the text:
 
