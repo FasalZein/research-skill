@@ -13,6 +13,7 @@ Read before the first search when the brief asks what the medical or nutrition e
 **Record one row per trial dataset** (a trial published twice is one row): population, dose and duration, outcome type, primary or subgroup or exploratory, result with its interval.
 
 **Traps seen in runs**
+- A trial's dose was taken from a review's table of trials and came out ten times too high. Take a trial's dose, size and duration from its own abstract or registry record.
 - A superseded estimate was quoted as current. Quote the corrected figure and name the correction.
 - A scientific opinion and a legal decision were merged (the agency assessed; the Commission refused the claim). Name each body with its own document.
 - A subgroup effect was reported as a finding. Say whether the protocol named the subgroup in advance, from the registry record.
