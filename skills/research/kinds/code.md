@@ -1,0 +1,19 @@
+# Code, libraries and tools
+
+Read before the first search when the brief asks how a library, API, runtime or tool behaves, which one to choose, or why code has its shape.
+
+**Primary source:** the source code at a named tag or commit, the project's own docs and changelog, the registry entry, and a run on this machine.
+
+**Routes**
+- Source: `web fetch https://raw.githubusercontent.com/<owner>/<repo>/<tag>/<path>`, or a shallow clone into a temporary folder that you remove when the report exists.
+- Current API and version changes: the project docs for the version in question; with Context7 installed, its library docs. An ambiguous library match goes to the gap pass with the candidates.
+- Versions and licences: the registry (`npm view <pkg> version license`) and the repository's licence file; when they disagree, report both.
+- Why code is the way it is: `git log`, `git blame`, the linked pull requests and issues.
+- Does it work: a short script run on this machine. Keep the script and its log beside the report and cite them by path.
+
+**Record for every claim about behaviour:** the version, tag or commit it holds for, and whether you read it in the source, ran it, or took it from docs.
+
+**Traps seen in runs**
+- A computed prediction was presented as what the user will see. Say "computed from the source" or "observed in a run".
+- The brief reported an observation that the source did not explain, and the report explained it away. Report the conflict and name the test that would settle it.
+- A table cell about a second tool was filled from memory after its docs page came back empty. Fetch it by another route or leave it to the gap pass.
