@@ -15,6 +15,7 @@ Read before the first search when the brief asks how a library, API, runtime or 
 **Record for every claim about behaviour:** the version, tag or commit it holds for, and whether you read it in the source, ran it, or took it from docs.
 
 **Traps seen in runs**
+- A test log showed that the steps ran and stopped before the outcome the claim was about. The log's last lines hold that outcome (the final state after the restart), and the report quotes them.
 - A computed prediction was presented as what the user will see. Say "computed from the source" or "observed in a run".
 - The brief reported an observation that the source did not explain, and the report explained it away. Report the conflict and name the test that would settle it.
 - A table cell about a second tool was filled from memory after its docs page came back empty. Fetch it by another route or leave it to the gap pass.
