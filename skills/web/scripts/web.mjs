@@ -4037,11 +4037,12 @@ function units(lines, fenced, headings) {
   const out = [];
   let cur = null;
   let findingsLevel = null;
+  let section = null;
   let prevBlank = false;
   const close = () => {
     if (cur)
       out.push({ start: cur.start, text: cur.parts.join(`
-`), finding: cur.finding });
+`), finding: cur.finding, section: cur.section });
     cur = null;
   };
   lines.forEach((l, i) => {
@@ -4052,9 +4053,11 @@ function units(lines, fenced, headings) {
       close();
       if (h) {
         if (findingsLevel !== null && h.level <= findingsLevel)
-          findingsLevel = null;
-        if (FINDINGS.test(h.title))
+          findingsLevel = section = null;
+        if (FINDINGS.test(h.title)) {
           findingsLevel = h.level;
+          section = i;
+        }
       }
       prevBlank = false;
       return;
@@ -4063,12 +4066,12 @@ function units(lines, fenced, headings) {
     const m = LIST.exec(l);
     if (m && (cur === null || indentOf(m[1]) <= cur.indent)) {
       close();
-      cur = { start: i, text: "", finding: findingsLevel !== null, indent: indentOf(m[1]), parts: [l] };
+      cur = { start: i, text: "", finding: findingsLevel !== null, section, indent: indentOf(m[1]), parts: [l] };
     } else if (cur !== null && !blank && (m || /^\s/.test(l) || !prevBlank)) {
       cur.parts.push(l);
     } else if (!blank) {
       close();
-      out.push({ start: i, text: l, finding: false });
+      out.push({ start: i, text: l, finding: false, section });
     }
     prevBlank = blank;
   });
@@ -4140,7 +4143,14 @@ function checkQuotes(lines, fenced, headings, lookup) {
     }
     return pages.get(src);
   };
-  for (const u of units(lines, fenced, headings)) {
+  const all = units(lines, fenced, headings);
+  for (const s of new Set(all.flatMap((u) => u.section === null ? [] : [u.section]))) {
+    const inSec = all.filter((u) => u.section === s);
+    if (!inSec.some((u) => u.finding) && !inSec.some((u) => extractQuotes(u.text).quotes.length > 0 || OWN.test(u.text))) {
+      items.push({ kind: "findings-no-quote", line: s + 1, text: "Key Findings carries no quote: give each finding its source and a quote, or mark it own:" });
+    }
+  }
+  for (const u of all) {
     const { quotes, rest } = extractQuotes(u.text);
     const line = u.start + 1;
     const first = u.text.split(`
@@ -4338,7 +4348,7 @@ function checkReport(report, lookup = NO_PAGES) {
   return { open, brief: briefIdx.length === 0 ? null : { ticked, total }, rows, quotes: { found: q.found, total: q.total } };
 }
 var CHECK_NUDGE = 'Each line above is work this run can still do. Take each by a route not used yet for it: the primary page, the saved copy (web fetch <url> --grep "<words>"), a second search, or a browser read (web fetch <url> --wait 6000). When a route answers the item, put the finding in the report and tick its Brief check line. When the second route fails too, add a row under Gap pass that names both routes and what each returned, and tick the line as a gap. Then run web check again: the report is done when it prints open=0.';
-var QUOTE_KINDS = new Set(["finding-no-quote", "quote-no-source", "quote-no-copy", "quote-not-found"]);
+var QUOTE_KINDS = new Set(["finding-no-quote", "findings-no-quote", "quote-no-source", "quote-no-copy", "quote-not-found"]);
 function closingText(items) {
   const blocks = [];
   if (items.some((o) => !QUOTE_KINDS.has(o.kind)))
@@ -4853,10 +4863,13 @@ function fetchBrowser(deps, url, wait) {
   });
   return p;
 }
-async function fetchBird(deps, url) {
-  const r = await deps.exec("bird", ["--backend", "fxtwitter", "read", url, "--plain"], deps.fetchTimeoutMs, deps.signal);
+async function fetchBird(deps, url, handle = null) {
+  const args = handle === null ? ["--backend", "fxtwitter", "read", url, "--plain"] : ["--backend", "fxtwitter", "user-tweets", handle, "--plain"];
+  const r = await deps.exec("bird", args, deps.fetchTimeoutMs, deps.signal);
   if (r.timedOut)
     return { kind: "timeout" };
+  if (r.code !== 0 && handle !== null)
+    return { kind: "error", detail: "bird-error" };
   if (r.code !== 0) {
     if (/not found|404|does not exist/i.test(r.stderr + r.stdout))
       return { kind: "page", status: 404, text: "", title: "" };
@@ -4882,6 +4895,19 @@ function isXStatus(url) {
     return false;
   return /^\/[^/]+\/status(es)?\/\d+/.test(url.pathname);
 }
+var X_RESERVED = new Set(["home", "explore", "search", "notifications", "messages", "settings", "i", "compose"]);
+function isXHost(url) {
+  const host = url.hostname.replace(/^(www\.|mobile\.)/, "");
+  return host === "x.com" || host === "twitter.com";
+}
+function xProfileHandle(url) {
+  if (!isXHost(url))
+    return null;
+  const m = /^\/([A-Za-z0-9_]{1,15})\/?$/.exec(url.pathname);
+  if (!m || X_RESERVED.has(m[1].toLowerCase()))
+    return null;
+  return m[1];
+}
 function planRoutes(url, cfg, wait) {
   if (wait !== null) {
     const r = [];
@@ -4900,7 +4926,7 @@ function planRoutes(url, cfg, wait) {
     return r;
   }
   const r = [];
-  if (cfg.bird && isXStatus(url))
+  if (cfg.bird && (isXStatus(url) || xProfileHandle(url) !== null))
     r.push("bird");
   if (isTextLike(url))
     r.push("plain");
@@ -4918,7 +4944,7 @@ function planRoutes(url, cfg, wait) {
 function runRoute(deps, route, url, wait) {
   switch (route) {
     case "bird":
-      return fetchBird(deps, url);
+      return fetchBird(deps, url, xProfileHandle(new URL(url)));
     case "plain":
       return fetchPlainText(deps, url);
     case "tinyfish":
@@ -4937,6 +4963,12 @@ function runRoute(deps, route, url, wait) {
 }
 function minCharsFor(route) {
   return route === "plain" || route === "bird" ? 1 : MIN_PAGE_CHARS;
+}
+function judgeRoute(answer, route, url) {
+  const j = judge(answer, minCharsFor(route));
+  if (route === "plain-html" && j.outcome === "ok" && isXHost(new URL(url)))
+    return { outcome: "blocked", detail: "x-shell", timedOut: false };
+  return j;
 }
 async function safeRunRoute(deps, route, url, wait) {
   try {
@@ -4978,7 +5010,7 @@ async function runRoutes(deps, url, routes, wait = null) {
       actor.send({ type: "DEADLINE" });
       continue;
     }
-    const j = judge(answer, minCharsFor(route));
+    const j = judgeRoute(answer, route, url);
     if (j.outcome === "ok" && answer.kind === "page")
       page = { text: answer.text, title: answer.title };
     actor.send({ type: "OUTCOME", outcome: j.outcome, detail: j.detail, timedOut: j.timedOut });
@@ -5224,24 +5256,33 @@ async function runSearch(deps, q, forced, onWarn) {
   const order = forced ? [forced] : searchOrder(deps);
   const tried = [];
   const warnings = [];
+  const answered = (p, hits) => ({
+    provider: p,
+    tried,
+    results: hits.slice(0, q.n),
+    requested: q.n,
+    sinceIgnored: q.since !== null && p !== "exa",
+    untilIgnored: q.until !== null && p !== "exa",
+    warnings
+  });
   for (let i = 0;i < order.length; i++) {
     const p = order[i];
     const r = await searchWith(deps, p, q);
-    if (r.kind === "hits") {
-      return {
-        provider: p,
-        tried,
-        results: r.hits.slice(0, q.n),
-        requested: q.n,
-        sinceIgnored: q.since !== null && p !== "exa",
-        untilIgnored: q.until !== null && p !== "exa",
-        warnings
-      };
+    if (r.kind === "hits" && (r.hits.length > 0 || forced !== null))
+      return answered(p, r.hits);
+    const http = r.kind === "hits" ? "0" : r.http;
+    tried.push({ provider: p, http });
+    const line = `WARN provider=${p} ${http === "0" ? "results=0" : `http=${http}`} trying=${order[i + 1] ?? "none"}`;
+    if (i + 1 < order.length || http !== "0") {
+      warnings.push(line);
+      onWarn(line);
     }
-    tried.push({ provider: p, http: r.http });
-    const line = `WARN provider=${p} http=${r.http} trying=${order[i + 1] ?? "none"}`;
-    warnings.push(line);
-    onWarn(line);
+  }
+  const z = tried.map((t) => t.http).lastIndexOf("0");
+  if (z !== -1) {
+    const p = tried[z].provider;
+    tried.splice(z, 1);
+    return answered(p, []);
   }
   return { provider: null, tried, results: [], requested: q.n, sinceIgnored: false, untilIgnored: false, warnings };
 }
@@ -5470,10 +5511,10 @@ function cmdProviders(deps, io, args) {
     { name: "firecrawl", ...keyLine("firecrawl"), serves: "search, fetch (also stealth proxy after a block)" },
     { name: "plain", configured: true, why: "always", serves: "fetch" },
     { name: "browser", configured: cfg.browser, why: cfg.browser ? "agent-browser on PATH" : "agent-browser not on PATH", serves: "fetch" },
-    { name: "bird", configured: cfg.bird, why: cfg.bird ? "bird on PATH" : "bird not on PATH", serves: "fetch of x.com/twitter.com status links (--backend fxtwitter)" }
+    { name: "bird", configured: cfg.bird, why: cfg.bird ? "bird on PATH" : "bird not on PATH", serves: "fetch of x.com/twitter.com status and profile links (--backend fxtwitter)" }
   ];
   const sOrder = searchOrder(deps);
-  const fOrder = ["cache", ...planRoutes(new URL("https://x.com/a/status/1.md"), cfg, null).map((r) => r === "plain" ? "plain(text-like URL)" : r === "bird" ? "bird(X status link)" : r === "firecrawl-stealth" ? "firecrawl-stealth(after a block)" : r)];
+  const fOrder = ["cache", ...planRoutes(new URL("https://x.com/a/status/1.md"), cfg, null).map((r) => r === "plain" ? "plain(text-like URL)" : r === "bird" ? "bird(X status or profile link)" : r === "firecrawl-stealth" ? "firecrawl-stealth(after a block)" : r)];
   if (p.opts.has("--json")) {
     io.out(JSON.stringify({ providers: rows, searchOrder: sOrder, fetchOrder: fOrder }));
     return 0;

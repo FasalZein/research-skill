@@ -86,6 +86,15 @@ describe("rules e, f, g", () => {
   test("Key Claims, numbered and bold headings open the findings section; it ends at the next heading of its level", () => {
     expect(kinds(checkReport(BRIEF + "## 2. **Key Claims**\n- bare\n### Sub\n- bare too\n## Recommendations\n- not a finding\n", lookup))).toEqual(["finding-no-quote", "finding-no-quote"]);
   });
+  // Amendment 2026-12-03: a findings section of tables or paragraphs with no quote at all is one item.
+  test("e: a register-style Key Findings (tables, no quotes) is one item; one quoted row clears it", () => {
+    const reg = BRIEF + "## Key Findings\n### 1. Revolut Ltd\n| Field | Value |\n|---|---|\n| Status | Authorised |\n| FRN | 900562 |\nThe firm is listed as authorised.\n## Recommendations\n- not a finding\n";
+    expect(checkReport(reg, lookup).open).toEqual([{ kind: "findings-no-quote", line: 3, text: "Key Findings carries no quote: give each finding its source and a quote, or mark it own:" }]);
+    const quoted = reg.replace("| Status | Authorised |", "| Status | Authorised [FCA](" + UFCA + ') quote: "Authorised" |');
+    expect(checkReport(quoted, lookup)).toMatchObject({ open: [], quotes: { found: 1, total: 1 } });
+    // An empty findings section holds no text: nothing to quote.
+    expect(checkReport(BRIEF + "## Key Findings\n\n## Next\n", lookup).open).toEqual([]);
+  });
   test("a fenced example is not read", () => {
     expect(checkReport(BRIEF + "## Key Findings\n```\n- example quote: \"x\"\n```\n", lookup).open).toEqual([]);
   });

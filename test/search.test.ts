@@ -47,6 +47,38 @@ describe("search", () => {
     expect(r.code).toBe(1);
     expect(lines(r).at(-1)).toBe("# web search provider=none results=0/5 tried=exa:401,tinyfish:502,firecrawl:402");
   });
+  // Measured 2026-12-03: exa answered results=0 for three --domain reddit.com searches that tinyfish and
+  // firecrawl answered with five threads each; the agent reported Reddit as unsearchable.
+  describe("zero results go on to the next provider", () => {
+    const empty = (h: string) => new Response(h === "api.exa.ai" ? JSON.stringify({ results: [] }) : h === "api.search.tinyfish.ai" ? JSON.stringify({ results: [] }) : JSON.stringify({ success: true, data: { web: [] } }), { status: 200, headers: { "content-type": "application/json" } });
+    test("zero from exa, then tinyfish answers: tried=exa:0", async () => {
+      const f = fakeDeps({ env: KEYS, on: (c) => (host(c.url) === "api.exa.ai" ? empty("api.exa.ai") : fixture("tinyfish-search")) });
+      const r = await run(f, ["bun memory leak", "--domain", "reddit.com", "-n", "2"]);
+      expect(r.code).toBe(0);
+      expect(r.out[0]).toBe("WARN provider=exa results=0 trying=tinyfish");
+      expect(lines(r).at(-1)).toBe("# web search provider=tinyfish results=2/2 tried=exa:0");
+      expect(f.calls.map((c) => host(c.url))).toEqual(["api.exa.ai", "api.search.tinyfish.ai"]);
+    });
+    test("zero from every provider: results=0, exit 0, the last provider answered and the others are in tried", async () => {
+      const f = fakeDeps({ env: KEYS, on: (c) => empty(host(c.url)) });
+      const r = await run(f, ["q"]);
+      expect(r.code).toBe(0);
+      expect(lines(r).at(-1)).toBe("# web search provider=firecrawl results=0/5 tried=exa:0,tinyfish:0");
+      expect(f.calls.length).toBe(3);
+    });
+    test("a forced provider with zero results does not fall through", async () => {
+      const f = fakeDeps({ env: KEYS, on: (c) => empty(host(c.url)) });
+      const r = await run(f, ["q", "--provider", "exa"]);
+      expect(r.code).toBe(0);
+      expect(f.calls.map((c) => host(c.url))).toEqual(["api.exa.ai"]);
+      expect(lines(r).at(-1)).toBe("# web search provider=exa results=0/5 tried=-");
+    });
+    test("a provider with results is not followed by another call", async () => {
+      const f = fakeDeps({ env: KEYS, on: () => fixture("exa-search") });
+      await run(f, ["q"]);
+      expect(f.calls.length).toBe(1);
+    });
+  });
   test("--provider forces one provider and turns the fallback off", async () => {
     const f = fakeDeps({ env: KEYS, on: () => new Response("", { status: 500 }) });
     const r = await run(f, ["q", "--provider", "tinyfish"]);

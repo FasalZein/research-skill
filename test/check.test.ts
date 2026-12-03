@@ -32,7 +32,7 @@ const TABLE = BRIEF + "## Gap pass\n| Open item | First route | Second route | O
 // real reports has a Brief check section, so each now carries the rule a item on top of its row and Gaps items.
 // Amendment 2026-12-03 (quote check): the real reports were written before rules e to h, so their Key
 // Findings items are "finding without a quote" items; the tests of rules a to d look at items a to d only.
-const QUOTE_KINDS = new Set(["finding-no-quote", "quote-no-source", "quote-no-copy", "quote-not-found"]);
+const QUOTE_KINDS = new Set(["finding-no-quote", "findings-no-quote", "quote-no-source", "quote-no-copy", "quote-not-found"]);
 const ad = (r: ReturnType<typeof checkReport>) => ({ ...r, open: r.open.filter((o) => !QUOTE_KINDS.has(o.kind)) });
 const NO_QUOTES = { found: 0, total: 0 };
 const NO_BRIEF: OpenItem = { kind: "no-brief-check", line: null, text: "no Brief check section: add one unticked line for each thing the brief asks for" };

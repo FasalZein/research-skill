@@ -5,7 +5,8 @@
 export type Lookup = (source: string) => string | null;
 
 export type QuoteKind =
-  | "finding-no-quote" // rule e
+  | "finding-no-quote" // rule e: a list item
+  | "findings-no-quote" // rule e: a findings section of tables or paragraphs with no quote at all
   | "quote-no-source" // rule f
   | "quote-no-copy" // rule g
   | "quote-not-found"; // rule h
@@ -71,6 +72,8 @@ interface Unit {
   text: string;
   /** A top-level list item under a Key Findings or Key Claims heading. */
   finding: boolean;
+  /** 0-based line of the Key Findings or Key Claims heading whose section holds this unit, or null. */
+  section: number | null;
 }
 
 function indentOf(ws: string): number {
@@ -82,9 +85,10 @@ function units(lines: string[], fenced: Set<number>, headings: Map<number, { lev
   const out: Unit[] = [];
   let cur: (Unit & { indent: number; parts: string[] }) | null = null;
   let findingsLevel: number | null = null; // level of the Key Findings heading whose section we are in
+  let section: number | null = null;
   let prevBlank = false;
   const close = () => {
-    if (cur) out.push({ start: cur.start, text: cur.parts.join("\n"), finding: cur.finding });
+    if (cur) out.push({ start: cur.start, text: cur.parts.join("\n"), finding: cur.finding, section: cur.section });
     cur = null;
   };
   lines.forEach((l, i) => {
@@ -93,8 +97,11 @@ function units(lines: string[], fenced: Set<number>, headings: Map<number, { lev
     if (h || ATX.test(l)) {
       close();
       if (h) {
-        if (findingsLevel !== null && h.level <= findingsLevel) findingsLevel = null;
-        if (FINDINGS.test(h.title)) findingsLevel = h.level;
+        if (findingsLevel !== null && h.level <= findingsLevel) findingsLevel = section = null;
+        if (FINDINGS.test(h.title)) {
+          findingsLevel = h.level;
+          section = i;
+        }
       }
       prevBlank = false;
       return;
@@ -103,12 +110,12 @@ function units(lines: string[], fenced: Set<number>, headings: Map<number, { lev
     const m = LIST.exec(l);
     if (m && (cur === null || indentOf(m[1]!) <= cur.indent)) {
       close();
-      cur = { start: i, text: "", finding: findingsLevel !== null, indent: indentOf(m[1]!), parts: [l] };
+      cur = { start: i, text: "", finding: findingsLevel !== null, section, indent: indentOf(m[1]!), parts: [l] };
     } else if (cur !== null && !blank && (m || /^\s/.test(l) || !prevBlank)) {
       cur.parts.push(l); // nested item, indented continuation, or a lazy continuation line
     } else if (!blank) {
       close();
-      out.push({ start: i, text: l, finding: false });
+      out.push({ start: i, text: l, finding: false, section });
     }
     prevBlank = blank;
   });
@@ -185,7 +192,16 @@ export function checkQuotes(lines: string[], fenced: Set<number>, headings: Map<
     }
     return pages.get(src)!;
   };
-  for (const u of units(lines, fenced, headings)) {
+  const all = units(lines, fenced, headings);
+  // Rule e, section case: a findings section that holds text but no list item and no quote anywhere (its
+  // findings are tables or paragraphs) is one item. A section with list items is covered item by item.
+  for (const s of new Set(all.flatMap((u) => (u.section === null ? [] : [u.section])))) {
+    const inSec = all.filter((u) => u.section === s);
+    if (!inSec.some((u) => u.finding) && !inSec.some((u) => extractQuotes(u.text).quotes.length > 0 || OWN.test(u.text))) {
+      items.push({ kind: "findings-no-quote", line: s + 1, text: "Key Findings carries no quote: give each finding its source and a quote, or mark it own:" });
+    }
+  }
+  for (const u of all) {
     const { quotes, rest } = extractQuotes(u.text);
     const line = u.start + 1;
     const first = u.text.split("\n")[0]!;

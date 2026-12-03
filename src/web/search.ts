@@ -28,24 +28,35 @@ export async function runSearch(
   const order = forced ? [forced] : searchOrder(deps);
   const tried: SearchResult["tried"] = [];
   const warnings: string[] = [];
+  const answered = (p: SearchProvider, hits: SearchHit[]): SearchResult => ({
+    provider: p,
+    tried,
+    results: hits.slice(0, q.n),
+    requested: q.n,
+    sinceIgnored: q.since !== null && p !== "exa",
+    untilIgnored: q.until !== null && p !== "exa",
+    warnings,
+  });
   for (let i = 0; i < order.length; i++) {
     const p = order[i]!;
     const r = await searchWith(deps, p, q);
-    if (r.kind === "hits") {
-      return {
-        provider: p,
-        tried,
-        results: r.hits.slice(0, q.n),
-        requested: q.n,
-        sinceIgnored: q.since !== null && p !== "exa",
-        untilIgnored: q.until !== null && p !== "exa",
-        warnings,
-      };
+    if (r.kind === "hits" && (r.hits.length > 0 || forced !== null)) return answered(p, r.hits);
+    // Zero results go on to the next provider unless --provider forced this one: one provider's index can
+    // miss a site another has (exa answered 0 for --domain reddit.com where tinyfish found five threads).
+    const http = r.kind === "hits" ? "0" : r.http;
+    tried.push({ provider: p, http });
+    const line = `WARN provider=${p} ${http === "0" ? "results=0" : `http=${http}`} trying=${order[i + 1] ?? "none"}`;
+    if (i + 1 < order.length || http !== "0") {
+      warnings.push(line);
+      onWarn(line);
     }
-    tried.push({ provider: p, http: r.http });
-    const line = `WARN provider=${p} http=${r.http} trying=${order[i + 1] ?? "none"}`;
-    warnings.push(line);
-    onWarn(line);
+  }
+  // No provider had results: the last one that answered with zero results answers the search (exit 0, results=0).
+  const z = tried.map((t) => t.http).lastIndexOf("0");
+  if (z !== -1) {
+    const p = tried[z]!.provider;
+    tried.splice(z, 1);
+    return answered(p, []);
   }
   return { provider: null, tried, results: [], requested: q.n, sinceIgnored: false, untilIgnored: false, warnings };
 }

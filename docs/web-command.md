@@ -37,7 +37,7 @@ A provider is **configured** when its condition holds. Detection makes no networ
 | firecrawl | `FIRECRAWL_API_KEY` set | POST `https://api.firecrawl.dev/v2/search` | POST `/v2/scrape`, and again with `"proxy":"stealth"` |
 | plain | always | no | HTTP GET |
 | browser | `agent-browser` on PATH | no | a plain HTTP status probe first (404 or 410 there ends the URL as `missing`), then `agent-browser --session web-<pid> open <url>`, `get title` (own 10 s timeout), `get text body`, `close` |
-| bird | `bird` on PATH | no | x.com and twitter.com status links only (a t.co link takes the normal routes), always with `--backend fxtwitter` |
+| bird | `bird` on PATH | no | x.com and twitter.com status links (`bird read`) and profile links (`bird user-tweets <handle>`, the recent posts) only (a t.co link takes the normal routes), always with `--backend fxtwitter` |
 
 bird and agent-browser run without `EXA_API_KEY`, `TINYFISH_API_KEY` and `FIRECRAWL_API_KEY` in their environment.
 
@@ -64,7 +64,8 @@ Never call `monid`. Never run bird without `--backend fxtwitter`: its default us
 
 - Last line: `# web search provider=exa results=5/5 tried=-` (`tried=exa:429` after a fallback).
 - No provider configured: exit 1 with one line that names the three key variables and says that TinyFish search is free.
-- Zero results is exit 0 with `results=0/5`.
+- A provider that answers with zero results is skipped too, unless `--provider` was given: `WARN provider=exa results=0 trying=tinyfish`, and `tried=exa:0` in the last line (one provider's index can miss a site another has: Exa answered 0 for `--domain reddit.com` where TinyFish found five threads). A provider with results ends the search; no other provider is called.
+- Zero results from every provider is exit 0 with `results=0/5`: the last provider that answered names `provider=`, the others are in `tried=` (`provider=firecrawl results=0/5 tried=exa:0,tinyfish:0`). With `--provider`, zero results end the search there.
 
 ## fetch
 
@@ -73,7 +74,7 @@ Each URL is handled alone; several URLs run in parallel, at most 5 at a time, an
 ### Route order for one URL
 
 1. **Cache.** A page read less than 60 minutes ago is served from the cache file. `--no-cache` skips this step.
-2. **bird**, only for an X status link, when configured.
+2. **bird**, only for an X status link or an X profile link, when configured. A profile link is `x.com/<handle>` or `twitter.com/<handle>` (one path segment of 1 to 15 letters, digits or `_`, any query), except the first segments bird itself treats as pages, not profiles: `home`, `explore`, `search`, `notifications`, `messages`, `settings`, `i`, `compose`. bird failing on a profile is `failed` (FxTwitter sometimes says 'no profile' for an account that exists), so the other routes still run.
 3. **plain**, first, when the URL looks like text already (path ends in `.md`, `.txt`, `.json`, `.xml`, `.csv`, `.yaml`, `.yml`, or the host is `raw.githubusercontent.com`). The request sends `Accept: text/markdown, text/plain;q=0.9, */*;q=0.5`. When the answer's content type is markdown, plain text or JSON, it is the page and no other route runs.
 4. **tinyfish** fetch.
 5. **exa** contents.
@@ -101,7 +102,7 @@ Cache with --wait: a saved page answers a `--wait MS` call only when it was read
 
 | Outcome | When | Next |
 |---|---|---|
-| ok | 2xx and at least 500 characters of text, or at least 1 character for a text-like URL from step 3 | stop, print |
+| ok | 2xx and at least 500 characters of text, or at least 1 character for a text-like URL from step 3 or for bird; never for plain (step 9) on x.com or twitter.com, which serves plain HTTP only a script shell: that answer is `blocked` with detail `x-shell` | stop, print |
 | blocked | 401, 403, 429, a challenge page (the text holds "Just a moment", "cf-chl", "Enable JavaScript and cookies", "Access denied" or "captcha" and is under 3,000 characters), or 2xx with under 500 characters of text | next route |
 | missing | 404 or 410 | stop: the page does not exist. Print status `missing`. No other route runs |
 | failed | 5xx, 402, a timeout, a network error, a provider error, an error thrown inside the route (`route-exception`), a 2xx answer whose content type is not text, markdown, JSON, XML or HTML (`not-text`; a PDF keeps its own route) | next route |
@@ -162,7 +163,7 @@ Open items, per report:
 - **b.** Each data row of a gap pass table (each table read on its own: a table is a run of adjacent lines that start with `|`; its first row is the header, a separator row is skipped and not required; a row whose first cell says "none" is not a row) whose second-route cell (the column headed "Second route", else the third column) is empty, a dash, "none" or "n/a" (emphasis and a final full stop ignored, in either order), or says a route was not taken: "not" or "n't" before opened, read, fetched, searched, extracted, tried, taken, checked or attempted (optionally with "yet" or "been" between: "not yet read", "hasn't been checked"), or did, do or does with "not"/"n't" before the base form ("did not open", "didn't read"). Any case.
 - **c.** Each line in a section whose heading starts with "Gaps" that says something was not read, opened, fetched, extracted, checked or searched, by the same phrase rule.
 - **d.** Each unticked task-list line in the Brief check section. A task-list line is a GitHub Flavored Markdown task item: a list marker (`-`, `*`, `+`, or a number with `.` or `)`), then `[ ]` (unticked) or `[x]`/`[X]` (ticked), then a space or the line end. A Brief check section with no task-list line is one item. Task-list lines under other headings are not read.
-- **e.** Each top-level list item under a heading that starts with "Key Findings" or "Key Claims" (same heading forms as above; the section runs to the next heading of its level, subheadings included) that holds neither a quote nor `own:`. A report with no such heading has no findings for rule e; its quotes elsewhere are still checked.
+- **e.** Each top-level list item under a heading that starts with "Key Findings" or "Key Claims" (same heading forms as above; the section runs to the next heading of its level, subheadings included) that holds neither a quote nor `own:`. A report with no such heading has no findings for rule e; its quotes elsewhere are still checked. A findings section that holds text but no list item (its findings are tables or paragraphs) and no quote or `own:` anywhere is one item, `Key Findings carries no quote: give each finding its source and a quote, or mark it own:`; one quote in a table row or paragraph clears it (rules f to h still check that quote). A section with list items gets the item-by-item rule instead.
 - **f.** Each quote, anywhere in the report outside code fences, whose unit names no source.
 - **g.** Each quote none of whose sources has a saved copy. The item names each source and the command that fixes it (`web fetch <url>`, or `file not found: <path>`).
 - **h.** Each quote that is in none of the saved copies of the sources its unit names. The item shows the start of the quote (80 characters) and the sources searched.
@@ -207,7 +208,7 @@ Crawl, map, structured extract, Exa similar and answer, key health stored betwee
 - Inability is not omission: "could not be read", "couldn't fetch", "can't be opened", "cannot open" and "unable to open" say a route was tried and failed, so neither rule b nor rule c counts them; "did not open", "wasn't fetched" and a bare "not read" still count.
 - check rule b reads only the second-route cell: "S-1/A not opened" in the first-route cell or "not extracted" in the outcome cell is not an item.
 - check rule d counts ticks, not answers: a ticked line whose answer is missing or wrong passes, and a brief item the agent never wrote into the Brief check is not seen. The check holds only as far as the list was written in full before the first search.
-- The quote check (rules e to h) proves that the quoted words are in a page the agent saved, not that the finding follows from them: a wrong conclusion from a right quote passes. A finding written as a paragraph or a table row instead of a list item is not seen by rule e (its quotes are still checked by f to h). A quote from a page read by another tool than `web fetch` has no saved copy until the page is fetched or saved to a local file and cited by its path. A page that changed since it was saved, or that a provider rendered differently (a table flattened, a footnote moved), can hold the words in another order: copy them from the saved copy.
+- The quote check (rules e to h) proves that the quoted words are in a page the agent saved, not that the finding follows from them: a wrong conclusion from a right quote passes. A finding written as a paragraph or a table row instead of a list item is not checked one by one: one quote anywhere in the section clears rule e for all of them (their quotes are still checked by f to h). A quote from a page read by another tool than `web fetch` has no saved copy until the page is fetched or saved to a local file and cited by its path. A page that changed since it was saved, or that a provider rendered differently (a table flattened, a footnote moved), can hold the words in another order: copy them from the saved copy.
 - check rule c treats "not read end to end" as open work; a report that read a page in part by grep must say what it read, not that it did not read the page.
 - The cross-line --grep pass runs on 3 adjacent non-empty lines at a time, so `^` and `$` mean the start and end of that stretch, a match must start in its first line and end within it (a phrase longer than about two lines is not found), and a pattern that needs a line break (`\n`) never matches. A page whose single lines are huge (minified text) still costs as much as the line pass does on those lines.
 - A page that formats dates in the browser can show a date one day early through Firecrawl (`--wait`, stealth): the renderer runs in another time zone. Seen 2026-12-02 on the ADGM register entry of eToro (ME) Ltd: five "Effective Date" cells read 15 Oct 2023 through Firecrawl and 16 Oct 2023 through TinyFish and in the page's own HTML. Take a date from a read without `--wait` when that read shows the field.
