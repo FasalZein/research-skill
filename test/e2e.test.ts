@@ -71,21 +71,24 @@ test("fetch: a 403 on the first route, the page from the second; then a cache hi
 
 // web check through the bundle: unticked Brief check lines and the closing text, exit 1; all ticked, exit 0.
 test("check: open items and the closing text, exit 1; a closed report, exit 0", async () => {
-  const fx = join(import.meta.dir, "fixtures", "reports");
+  // The gate report with its Key Findings quoted (fixtures/quotes): exactly the two unticked lines are open.
+  const fx = join(import.meta.dir, "fixtures", "quotes");
   const a = await web("check", join(fx, "gate-brief-two-open.md"));
   expect(a.code).toBe(1);
   const al = a.out.trimEnd().split("\n");
-  // Amendment 2026-12-03: the report's Key Findings items have no quotes, so rule e items follow the two unticked lines.
-  expect(al[0]).toMatch(new RegExp(`^# web check file=${join(fx, "gate-brief-two-open.md").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} open=\\d+ brief=13/15 quotes=0/0 rows=10$`));
-  expect(al.slice(1, 3)).toEqual(["- line 25: - [ ] lock-ups", "- line 28: - [ ] risk factors that stand out"]);
-  expect(al[3]).toMatch(/^- line \d+: finding without a quote or own: /);
-  // The closing texts the owner wrote, word for word: the route block, then the quote block.
-  expect(al[al.length - 1]).toBe('For a quote the saved page does not hold: open the saved copy (web fetch <url> --grep "<two or three words of it>"), copy the sentence as the page has it, and correct the finding to what the page says. For a source with no saved copy: fetch it, then check again. A finding that is your own arithmetic or inference is marked own: with the inputs, not quoted.');
-  expect(al[al.length - 2]).toBe('Each line above is work this run can still do. Take each by a route not used yet for it: the primary page, the saved copy (web fetch <url> --grep "<words>"), a second search, or a browser read (web fetch <url> --wait 6000). When a route answers the item, put the finding in the report and tick its Brief check line. When the second route fails too, add a row under Gap pass that names both routes and what each returned, and tick the line as a gap. Then run web check again: the report is done when it prints open=0.');
-  const closed = join(import.meta.dir, "fixtures", "quotes", "closed.md");
+  expect(al.slice(0, 3)).toEqual([`# web check file=${join(fx, "gate-brief-two-open.md")} open=2 brief=13/15 quotes=5/5 rows=10`, "- line 26: - [ ] lock-ups", "- line 29: - [ ] risk factors that stand out"]);
+  expect(al.length).toBe(4);
+  // The closing text the owner wrote for the Brief check amendment, word for word; no quote item, so no quote block.
+  const quoteBlock = ('For a quote the saved page does not hold: open the saved copy (web fetch <url> --grep "<two or three words of it>"), copy the sentence as the page has it, and correct the finding to what the page says. For a source with no saved copy: fetch it, then check again. A finding that is your own arithmetic or inference is marked own: with the inputs, not quoted.');
+  expect(al).not.toContain(quoteBlock);
+  expect(al[3]).toBe('Each line above is work this run can still do. Take each by a route not used yet for it: the primary page, the saved copy (web fetch <url> --grep "<words>"), a second search, or a browser read (web fetch <url> --wait 6000). When a route answers the item, put the finding in the report and tick its Brief check line. When the second route fails too, add a row under Gap pass that names both routes and what each returned, and tick the line as a gap. Then run web check again: the report is done when it prints open=0.');
+  // The closed case with gap rows, restored: Brief check all ticked, 10 gap rows, every finding quoted.
+  const closed = join(fx, "gate-brief-closed.md");
   const b = await web("check", closed);
   expect(b.code).toBe(0);
-  expect(b.out).toBe(`# web check file=${closed} open=0 brief=2/2 quotes=3/3 rows=0\n`);
+  expect(b.out).toBe(`# web check file=${closed} open=0 brief=15/15 quotes=5/5 rows=10\n`);
+  const c = await web("check", join(fx, "closed.md"));
+  expect(c.out).toBe(`# web check file=${join(fx, "closed.md")} open=0 brief=2/2 quotes=3/3 rows=0\n`);
 });
 
 test("an unknown option exits 2 and prints the accepted list", async () => {

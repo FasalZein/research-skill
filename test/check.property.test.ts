@@ -19,8 +19,9 @@ const WORDS = ["CNBC", "filing", "index", "grep", "second", "search", "archive",
 const OPEN_CELLS = ["", "-", "none", "N/A", "not opened", "Not searched", "didn't read", "did not fetch", "not checked"];
 // Noise may hold every trigger: phrases, a table with an empty second route, a "none".
 const NOISE_LINES = ["- [ ] a task elsewhere", "1. [x] done elsewhere", "- the 8-K was not read", "| a | b | none | c |", "|---|---|---|---|", "none", "plain prose", "- not opened", "| x | y |  | z |"];
-// "Key Findings" left the list on 2026-12-03: rules e to h read that section now.
-const NOISE_TITLES = ["Evidence Trail", "Background", "Table", "Recommendations"];
+// "Key Findings" is read by rules e to h, so its noise lines carry own: (review 2026-12-03: keep the title
+// in the generator, so rules a to d and e to h are generated together).
+const NOISE_TITLES = ["Evidence Trail", "Background", "Table", "Recommendations", "Key Findings"];
 
 const BRIEF = "## Brief check\n- [x] item";
 const HEAD = "| Open item | First route | Second route | Outcome |\n|---|---|---|---|";
@@ -34,7 +35,7 @@ function noiseGen() {
   return gs.arrays(
     gs.tuples(gs.sampledFrom(NOISE_TITLES), gs.arrays(gs.sampledFrom(NOISE_LINES), { maxSize: 5 })),
     { maxSize: 3 },
-  ).map((secs) => secs.map(([t, ls]) => ["## " + t, ...ls].join("\n")).join("\n"));
+  ).map((secs) => secs.map(([t, ls]) => ["## " + t, ...ls.map((l) => (t === "Key Findings" ? l + " own: noise" : l))].join("\n")).join("\n"));
 }
 
 test("check: non-empty second routes outside the phrase list give no row items; one open row adds exactly one", () =>
@@ -116,7 +117,12 @@ const PHRASE_CELLS = ["not opened", "didn't read", "wasn't fetched", "could not 
 const CELL = gs.oneOf(cellGen, gs.sampledFrom([...OPEN_CELLS, ...PHRASE_CELLS, "a \\| b"]));
 const GAPS_LINES = ["- the 8-K was not read.", "- undated pages", "- the S-1/A could not be read on either route", "- did not open the notice", "- not readable PDF"];
 
+// Findings in every form rules e to h read: a bare item (e), own:, a quote with and without a source (g, f),
+// a too-short quote, and a quoted table row; no saved page exists for these sources in the tests.
+const FINDING_LINES = ["- a bare claim", "- a claim own: 2 times 3", '- a quoted claim [s](https://example.com/f) quote: "more than 11,900 customers"', '- a claim quote: "with no source given"', '- a claim [s](https://example.com/f) quote: "yes"', '| row | [s](https://example.com/f) quote: "Revenue | $21.9 billion" |', "plain paragraph of findings"];
+
 interface Doc {
+  findings: string[];
   brief: Array<[string, boolean]>;
   briefTitle: string;
   levels: [number, number, number];
@@ -129,12 +135,14 @@ const docGen = gs.tuples(
   gs.tuples(gs.integers({ minValue: 2, maxValue: 4 }), gs.integers({ minValue: 2, maxValue: 4 }), gs.integers({ minValue: 2, maxValue: 4 })),
   gs.arrays(gs.tuples(gs.booleans(), gs.arrays(gs.tuples(gs.sampledFrom(["item", "None", "price"]), CELL, CELL), { minSize: 1, maxSize: 4 })), { maxSize: 3 }),
   gs.arrays(gs.sampledFrom(GAPS_LINES), { maxSize: 3 }),
-).map(([brief, briefTitle, levels, tables, gaps]): Doc => ({ brief, briefTitle, levels, tables: tables.map(([sep, rows]) => ({ sep, rows })), gaps }));
+  gs.arrays(gs.sampledFrom(FINDING_LINES), { maxSize: 4 }),
+).map(([brief, briefTitle, levels, tables, gaps, findings]): Doc => ({ brief, briefTitle, levels, tables: tables.map(([sep, rows]) => ({ sep, rows })), gaps, findings }));
 
 /** The report as lines; tables are separated by a non-table line, so they stay separate tables. */
 function render(d: Doc, between = ""): string[] {
   const h = (n: number) => "#".repeat(n) + " ";
   const out = [h(d.levels[0]) + d.briefTitle, ...d.brief.map(([m, t], i) => m + "[" + (t ? "x" : " ") + "] field " + i)];
+  out.push(h(d.levels[1]) + "Key Findings", ...d.findings);
   out.push(h(d.levels[1]) + "Gap pass");
   d.tables.forEach((tb, k) => {
     if (k > 0) out.push(between);
@@ -191,7 +199,7 @@ test("check CLI: exit 0 exactly when every report prints open=0", async () => {
   hegel.test((tc) => {
     // Closed reports are rare in random drafts, so some cases close every drawn report.
     const closed = tc.draw(gs.booleans(), "closed");
-    const docs = tc.draw(gs.arrays(docGen, { minSize: 1, maxSize: 3 }), "docs").map((d) => (closed ? { ...d, brief: [["- ", true] as [string, boolean]], tables: [], gaps: [] } : d));
+    const docs = tc.draw(gs.arrays(docGen, { minSize: 1, maxSize: 3 }), "docs").map((d) => (closed ? { ...d, brief: [["- ", true] as [string, boolean]], tables: [], gaps: [], findings: ["- closed own: 2 times 3"] } : d));
     const eol = tc.draw(gs.sampledFrom(["\n", "\r\n"]), "eol");
     cases.push(docs.map((d) => render(d).join(eol)));
   });

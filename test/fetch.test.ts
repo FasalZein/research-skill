@@ -56,7 +56,8 @@ describe("route order", () => {
       expect(f.calls).toEqual([]);
     });
     test("reserved first segments and non-handles do not use the profile route", async () => {
-      for (const u of ["https://x.com/home", "https://x.com/search?q=bun", "https://x.com/i/flow/login", "https://twitter.com/explore", "https://x.com/settings", "https://x.com/jarred/likes", "https://x.com/a-b"]) {
+      // Review 2026-12-03: X pages beyond bird's list (tos, privacy, login, ...) are not profiles either.
+      for (const u of ["https://x.com/tos", "https://x.com/privacy", "https://x.com/login", "https://x.com/logout", "https://x.com/signup", "https://twitter.com/about", "https://x.com/jobs", "https://x.com/download", "https://x.com/bookmarks", "https://x.com/lists", "https://x.com/communities", "https://x.com/premium", "https://x.com/hashtag", "https://x.com/intent", "https://x.com/home", "https://x.com/search?q=bun", "https://x.com/i/flow/login", "https://twitter.com/explore", "https://x.com/settings", "https://x.com/jarred/likes", "https://x.com/a-b"]) {
         const f = fakeDeps({ programs: ["bird"], on: () => text(LONG_HTML) });
         await run(f, [u]);
         expect([u, f.execs.length]).toEqual([u, 0]);

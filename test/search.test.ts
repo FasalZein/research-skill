@@ -66,12 +66,24 @@ describe("search", () => {
       expect(lines(r).at(-1)).toBe("# web search provider=firecrawl results=0/5 tried=exa:0,tinyfish:0");
       expect(f.calls.length).toBe(3);
     });
+    test("a zero answer stands when the providers after it fail", async () => {
+      const f = fakeDeps({ env: KEYS, on: (c) => (host(c.url) === "api.exa.ai" ? empty("api.exa.ai") : new Response("", { status: 502 })) });
+      const r = await run(f, ["q"]);
+      expect(r.code).toBe(0);
+      expect(lines(r).at(-1)).toBe("# web search provider=exa results=0/5 tried=tinyfish:502,firecrawl:502");
+    });
     test("a forced provider with zero results does not fall through", async () => {
       const f = fakeDeps({ env: KEYS, on: (c) => empty(host(c.url)) });
       const r = await run(f, ["q", "--provider", "exa"]);
       expect(r.code).toBe(0);
       expect(f.calls.map((c) => host(c.url))).toEqual(["api.exa.ai"]);
       expect(lines(r).at(-1)).toBe("# web search provider=exa results=0/5 tried=-");
+    });
+    // Review 2026-12-03: after exa's zero, an answering provider that does not filter by date says so.
+    test("--since and --until after a zero: the last line says the answering provider ignored them", async () => {
+      const f = fakeDeps({ env: KEYS, on: (c) => (host(c.url) === "api.exa.ai" ? empty("api.exa.ai") : fixture("tinyfish-search")) });
+      const r = await run(f, ["q", "--since", "2026-01-01", "--until", "2026-06-30", "-n", "2"]);
+      expect(lines(r).at(-1)).toBe("# web search provider=tinyfish results=2/2 tried=exa:0 since=ignored until=ignored");
     });
     test("a provider with results is not followed by another call", async () => {
       const f = fakeDeps({ env: KEYS, on: () => fixture("exa-search") });

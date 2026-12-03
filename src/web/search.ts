@@ -37,26 +37,27 @@ export async function runSearch(
     untilIgnored: q.until !== null && p !== "exa",
     warnings,
   });
+  // Index in tried of the last provider that answered with zero results: when no provider has results it
+  // answers the search (results=0, exit 0), also after later providers failed.
+  let zeroAt = -1;
   for (let i = 0; i < order.length; i++) {
     const p = order[i]!;
     const r = await searchWith(deps, p, q);
     if (r.kind === "hits" && (r.hits.length > 0 || forced !== null)) return answered(p, r.hits);
     // Zero results go on to the next provider unless --provider forced this one: one provider's index can
     // miss a site another has (exa answered 0 for --domain reddit.com where tinyfish found five threads).
-    const http = r.kind === "hits" ? "0" : r.http;
-    tried.push({ provider: p, http });
-    const line = `WARN provider=${p} ${http === "0" ? "results=0" : `http=${http}`} trying=${order[i + 1] ?? "none"}`;
-    if (i + 1 < order.length || http !== "0") {
+    const zero = r.kind === "hits";
+    tried.push({ provider: p, http: zero ? "0" : r.http });
+    if (zero) zeroAt = tried.length - 1;
+    if (i + 1 < order.length || !zero) {
+      const line = `WARN provider=${p} ${zero ? "results=0" : `http=${r.http}`} trying=${order[i + 1] ?? "none"}`;
       warnings.push(line);
       onWarn(line);
     }
   }
-  // No provider had results: the last one that answered with zero results answers the search (exit 0, results=0).
-  const z = tried.map((t) => t.http).lastIndexOf("0");
-  if (z !== -1) {
-    const p = tried[z]!.provider;
-    tried.splice(z, 1);
-    return answered(p, []);
+  if (zeroAt !== -1) {
+    const [z] = tried.splice(zeroAt, 1);
+    return answered(z!.provider, []);
   }
   return { provider: null, tried, results: [], requested: q.n, sinceIgnored: false, untilIgnored: false, warnings };
 }
