@@ -4002,25 +4002,52 @@ import { accessSync, constants } from "node:fs";
 import { delimiter, join as join3 } from "node:path";
 
 // src/web/cli.ts
-import { closeSync, openSync, readdirSync, readFileSync as readFileSync2, readSync, statSync as statSync2 } from "node:fs";
+import { readFileSync as readFileSync2 } from "node:fs";
 import { dirname, join as join2, resolve } from "node:path";
 
 // src/web/quotes.ts
 function normalise(s) {
-  return s.replace(/\[([^\]\n]*)\]\([^)\s]*\)/g, "$1").replace(/[\u00a0\u2007\u202f]/g, " ").replace(/["'\u2018\u2019\u201a\u201b\u201c\u201d\u201e\u201f\u2032\u2033\u00ab\u00bb]/g, "'").replace(/[\u2010\u2011\u2012\u2013\u2014\u2015\u2212]/g, "-").replace(/[*_]/g, "").replace(/\|/g, " ").replace(/\s+/g, " ").toLowerCase().trim();
+  return s.replace(/\\([!-/:-@[-`{-~])/g, "$1").replace(/\[([^\]\n]*)\]\([^)\s]*\)/g, "$1").replace(/[\u00a0\u2007\u202f]/g, " ").replace(/["'\u2018\u2019\u201a\u201b\u201c\u201d\u201e\u201f\u2032\u2033\u00ab\u00bb]/g, "'").replace(/[\u2010\u2011\u2012\u2013\u2014\u2015\u2212]/g, "-").replace(/[*_]/g, "").replace(/\|/g, " ").replace(/\s+/g, " ").toLowerCase().trim();
+}
+function partsOf(quote) {
+  return quote.split(/\.\.\.|\u2026/).map(normalise).filter((p) => p !== "");
+}
+var WORD = /[\p{L}\p{N}]/u;
+var NO_SPACE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u;
+var DIGIT = /\d/;
+function bounded(page, k, p) {
+  const first = p[0];
+  const last = p[p.length - 1];
+  const e = k + p.length;
+  const before = page[k - 1] ?? " ";
+  const after = page[e] ?? " ";
+  const joins = (a, b) => WORD.test(a) && WORD.test(b) && !NO_SPACE.test(a) && !NO_SPACE.test(b);
+  if (joins(before, first) || joins(last, after))
+    return false;
+  if (DIGIT.test(first) && /[.,]/.test(before) && DIGIT.test(page[k - 2] ?? ""))
+    return false;
+  if (DIGIT.test(last) && /[.,]/.test(after) && DIGIT.test(page[e + 1] ?? ""))
+    return false;
+  return true;
 }
 function quoteIn(normPage, quote) {
-  const parts = quote.split(/\.\.\.|\u2026/).map(normalise).filter((p) => p !== "");
+  const parts = partsOf(quote);
   if (parts.length === 0)
     return false;
   let at = 0;
   for (const p of parts) {
-    const k = normPage.indexOf(p, at);
+    let k = normPage.indexOf(p, at);
+    while (k !== -1 && !bounded(normPage, k, p))
+      k = normPage.indexOf(p, k + 1);
     if (k === -1)
       return false;
     at = k + p.length;
   }
   return true;
+}
+function tooShort(quote) {
+  const parts = partsOf(quote);
+  return parts.length === 0 || parts.some((p) => p.split(" ").filter((w) => WORD.test(w)).length < 2 && p.replace(/ /g, "").length < 8);
 }
 var QUOTE_MAX = 300;
 function cut(s, n = QUOTE_MAX) {
@@ -4108,26 +4135,90 @@ function extractQuotes(text) {
 function isLocalPath(s) {
   return /^(?:~|\.{1,2})?\/[^\s/]/.test(s);
 }
+var isUrl = (s) => /^https?:\/\//i.test(s);
+function trimBare(v, before) {
+  for (let prev = "";prev !== v; ) {
+    prev = v;
+    v = v.replace(/[.,;:!?|*~]+$/, "");
+    if (before === "_")
+      v = v.replace(/_+$/, "");
+    if (v.endsWith(")") && (v.match(/\(/g)?.length ?? 0) < (v.match(/\)/g)?.length ?? 0))
+      v = v.slice(0, -1);
+  }
+  return v;
+}
 function sourcesOf(rest) {
   const out = [];
-  const add = (s) => {
-    let v = s.replace(/[.,;:!?]+$/, "");
-    while (v.endsWith(")") && (v.match(/\(/g)?.length ?? 0) < (v.match(/\)/g)?.length ?? 0))
-      v = v.slice(0, -1);
+  const add = (v) => {
     if (v !== "" && !out.includes(v))
       out.push(v);
   };
-  const withoutLinks = rest.replace(/\[[^\]\n]*\]\(\s*<?([^)\s>]+)>?(?:\s+"[^"]*")?\s*\)/g, (_, target) => {
-    if (/^https?:\/\//i.test(target) || isLocalPath(target))
-      add(target);
-    return " ";
-  });
-  for (const m of withoutLinks.matchAll(/https?:\/\/[^\s<>"'\]\[]+/gi))
-    add(m[0]);
-  const noUrls = withoutLinks.replace(/https?:\/\/[^\s<>"'\]\[]+/gi, " ");
-  for (const m of noUrls.matchAll(/(?:^|[\s(\x60])((?:~|\.{1,2})?\/[^\s)\x60"'\]]+)/g))
-    if (isLocalPath(m[1]))
-      add(m[1]);
+  let left = "";
+  let i = 0;
+  while (i < rest.length) {
+    const j = rest.indexOf("](", i);
+    if (j === -1) {
+      left += rest.slice(i);
+      break;
+    }
+    let k = j + 2;
+    while (rest[k] === " ")
+      k++;
+    let target = null;
+    let m = k;
+    if (rest[k] === "<") {
+      const e = rest.indexOf(">", k);
+      if (e !== -1 && !rest.slice(k, e).includes(`
+`)) {
+        target = rest.slice(k + 1, e);
+        m = e + 1;
+      }
+    } else {
+      let depth = 0;
+      for (;m < rest.length; m++) {
+        const c = rest[m];
+        if (/\s/.test(c))
+          break;
+        if (c === "(")
+          depth++;
+        else if (c === ")") {
+          if (depth === 0)
+            break;
+          depth--;
+        }
+      }
+      target = rest.slice(k, m);
+    }
+    if (target !== null) {
+      while (rest[m] === " ")
+        m++;
+      if (rest[m] === '"') {
+        const e = rest.indexOf('"', m + 1);
+        if (e !== -1)
+          m = e + 1;
+        while (rest[m] === " ")
+          m++;
+      }
+      if (rest[m] === ")") {
+        if (isUrl(target) || isLocalPath(target))
+          add(target);
+        left += rest.slice(i, j + 1) + " ";
+        i = m + 1;
+        continue;
+      }
+    }
+    left += rest.slice(i, j + 2);
+    i = j + 2;
+  }
+  const URL_RE = /https?:\/\/[^\s<>"'\]\[\x60]+/gi;
+  for (const u of left.matchAll(URL_RE))
+    add(trimBare(u[0], left[u.index - 1] ?? ""));
+  const noUrls = left.replace(URL_RE, " ");
+  for (const p of noUrls.matchAll(/(^|[\s(\x60*_])((?:~|\.{1,2})?\/[^\s\x60"'\]]+)/g)) {
+    const v = trimBare(p[2], p[1]);
+    if (isLocalPath(v))
+      add(v);
+  }
   return out;
 }
 var OWN = /(?:^|[\s(])own:/i;
@@ -4136,12 +4227,22 @@ function checkQuotes(lines, fenced, headings, lookup) {
   let found = 0;
   let total = 0;
   const pages = new Map;
-  const page = (src) => {
+  const saved = (src) => {
     if (!pages.has(src)) {
       const t = lookup(src);
-      pages.set(src, t === null ? null : normalise(t));
+      pages.set(src, typeof t === "string" ? normalise(t) : t);
     }
     return pages.get(src);
+  };
+  const page = (src) => {
+    const t = saved(src);
+    return typeof t === "string" ? t : null;
+  };
+  const why = (src) => {
+    const t = saved(src);
+    if (t !== null && typeof t === "object")
+      return src + ": " + t.refused;
+    return isUrl(src) ? "no saved copy of " + src + ": web fetch " + src : "file not found: " + src;
   };
   const all = units(lines, fenced, headings);
   for (const s of new Set(all.flatMap((u) => u.section === null ? [] : [u.section]))) {
@@ -4168,13 +4269,17 @@ function checkQuotes(lines, fenced, headings, lookup) {
         items.push({ kind: "quote-no-source", line, text: "quote without a source in its item: " + qs });
         continue;
       }
+      if (tooShort(q)) {
+        items.push({ kind: "quote-too-short", line, text: "quote too short to check: " + qs + "; copy the sentence from the page, at least two words" });
+        continue;
+      }
       const saved = sources.filter((s) => page(s) !== null);
       const missing = sources.filter((s) => page(s) === null);
       if (saved.some((s) => quoteIn(page(s), q))) {
         found++;
         continue;
       }
-      const fix = missing.map((s) => /^https?:/i.test(s) ? "no saved copy of " + s + ": web fetch " + s : "file not found: " + s).join("; ");
+      const fix = missing.map(why).join("; ");
       if (saved.length === 0)
         items.push({ kind: "quote-no-copy", line, text: cut(fix + " (for the quote " + qs + ")") });
       else
@@ -4348,7 +4453,7 @@ function checkReport(report, lookup = NO_PAGES) {
   return { open, brief: briefIdx.length === 0 ? null : { ticked, total }, rows, quotes: { found: q.found, total: q.total } };
 }
 var CHECK_NUDGE = 'Each line above is work this run can still do. Take each by a route not used yet for it: the primary page, the saved copy (web fetch <url> --grep "<words>"), a second search, or a browser read (web fetch <url> --wait 6000). When a route answers the item, put the finding in the report and tick its Brief check line. When the second route fails too, add a row under Gap pass that names both routes and what each returned, and tick the line as a gap. Then run web check again: the report is done when it prints open=0.';
-var QUOTE_KINDS = new Set(["finding-no-quote", "findings-no-quote", "quote-no-source", "quote-no-copy", "quote-not-found"]);
+var QUOTE_KINDS = new Set(["finding-no-quote", "findings-no-quote", "quote-no-source", "quote-too-short", "quote-no-copy", "quote-not-found"]);
 function closingText(items) {
   const blocks = [];
   if (items.some((o) => !QUOTE_KINDS.has(o.kind)))
@@ -4368,7 +4473,7 @@ function renderCheck(file, r) {
 
 // src/web/fetch.ts
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { closeSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 // node_modules/xstate/dist/xstate.development.cjs.mjs
@@ -4895,7 +5000,30 @@ function isXStatus(url) {
     return false;
   return /^\/[^/]+\/status(es)?\/\d+/.test(url.pathname);
 }
-var X_RESERVED = new Set(["home", "explore", "search", "notifications", "messages", "settings", "i", "compose"]);
+var X_RESERVED = new Set([
+  "home",
+  "explore",
+  "search",
+  "notifications",
+  "messages",
+  "settings",
+  "i",
+  "compose",
+  "tos",
+  "privacy",
+  "login",
+  "logout",
+  "signup",
+  "about",
+  "jobs",
+  "download",
+  "bookmarks",
+  "lists",
+  "communities",
+  "premium",
+  "hashtag",
+  "intent"
+]);
 function isXHost(url) {
   const host = url.hostname.replace(/^(www\.|mobile\.)/, "");
   return host === "x.com" || host === "twitter.com";
@@ -5031,6 +5159,22 @@ function cachePath(env, url) {
   return join(cacheDir(env), `${createHash("sha1").update(url).digest("hex")}.md`);
 }
 var CACHE_TTL_MS = 60 * 60 * 1000;
+function parseCacheHeader(line) {
+  if (!line.startsWith("# web fetch "))
+    return null;
+  const url = /\burl=(\S+)/.exec(line)?.[1];
+  const via = /\bvia=(\S+)/.exec(line)?.[1];
+  if (!url || !via)
+    return null;
+  const w = /\bwait=(\d+)\b/.exec(line)?.[1];
+  return { url, via, title: /\btitle="([^"]*)"/.exec(line)?.[1] ?? "", wait: w === undefined ? null : Number(w) };
+}
+function parseCacheFile(raw) {
+  const nl = raw.indexOf(`
+`);
+  const header = parseCacheHeader(nl === -1 ? raw : raw.slice(0, nl));
+  return header === null ? null : { header, text: nl === -1 ? "" : raw.slice(nl + 1) };
+}
 function readCache(deps, file) {
   let raw;
   try {
@@ -5041,15 +5185,68 @@ function readCache(deps, file) {
   } catch {
     return null;
   }
-  const nl = raw.indexOf(`
-`);
-  const header = nl === -1 ? raw : raw.slice(0, nl);
-  const via = /\bvia=(\S+)/.exec(header)?.[1];
-  if (!via)
+  const c = parseCacheFile(raw);
+  if (c === null)
     return null;
-  const title = /\btitle="([^"]*)"/.exec(header)?.[1] ?? "";
-  const w = /\bwait=(\d+)\b/.exec(header)?.[1];
-  return { via: via.replace(/^cache\((.*)\)$/, "$1"), wait: w === undefined ? null : Number(w), title, text: nl === -1 ? "" : raw.slice(nl + 1) };
+  return { via: c.header.via.replace(/^cache\((.*)\)$/, "$1"), wait: c.header.wait, title: c.header.title, text: c.text };
+}
+function readPage(file) {
+  try {
+    return parseCacheFile(readFileSync(file, "utf8"))?.text ?? null;
+  } catch {
+    return null;
+  }
+}
+function firstLine(file) {
+  const fd = openSync(file, "r");
+  try {
+    const buf = Buffer.alloc(8192);
+    const n = readSync(fd, buf, 0, buf.length, 0);
+    const s = buf.subarray(0, n).toString("utf8");
+    const nl = s.indexOf(`
+`);
+    return nl === -1 ? s : s.slice(0, nl);
+  } finally {
+    closeSync(fd);
+  }
+}
+function makeSavedCopy(env) {
+  let index = null;
+  const noFrag = (u) => u.replace(/#.*$/, "");
+  const fromIndex = (u) => {
+    if (index === null) {
+      index = new Map;
+      let names = [];
+      try {
+        names = readdirSync(cacheDir(env)).filter((n) => n.endsWith(".md"));
+      } catch {
+        names = [];
+      }
+      for (const n of names) {
+        const file = join(cacheDir(env), n);
+        try {
+          const h = parseCacheHeader(firstLine(file));
+          if (h === null)
+            continue;
+          const mtime = statSync(file).mtimeMs;
+          const k = noFrag(h.url);
+          const had = index.get(k);
+          if (!had || had.mtime < mtime)
+            index.set(k, { file, mtime });
+        } catch {}
+      }
+    }
+    return index.get(u)?.file ?? null;
+  };
+  return (url) => {
+    for (const u of [url, noFrag(url)]) {
+      const t = readPage(cachePath(env, u));
+      if (t !== null)
+        return t;
+    }
+    const file = fromIndex(noFrag(url));
+    return file === null ? null : readPage(file);
+  };
 }
 function cleanTitle(t) {
   return t.replace(/\s+/g, " ").replace(/"/g, "'").trim().slice(0, 200);
@@ -5265,24 +5462,25 @@ async function runSearch(deps, q, forced, onWarn) {
     untilIgnored: q.until !== null && p !== "exa",
     warnings
   });
+  let zeroAt = -1;
   for (let i = 0;i < order.length; i++) {
     const p = order[i];
     const r = await searchWith(deps, p, q);
     if (r.kind === "hits" && (r.hits.length > 0 || forced !== null))
       return answered(p, r.hits);
-    const http = r.kind === "hits" ? "0" : r.http;
-    tried.push({ provider: p, http });
-    const line = `WARN provider=${p} ${http === "0" ? "results=0" : `http=${http}`} trying=${order[i + 1] ?? "none"}`;
-    if (i + 1 < order.length || http !== "0") {
+    const zero = r.kind === "hits";
+    tried.push({ provider: p, http: zero ? "0" : r.http });
+    if (zero)
+      zeroAt = tried.length - 1;
+    if (i + 1 < order.length || !zero) {
+      const line = `WARN provider=${p} ${zero ? "results=0" : `http=${r.http}`} trying=${order[i + 1] ?? "none"}`;
       warnings.push(line);
       onWarn(line);
     }
   }
-  const z = tried.map((t) => t.http).lastIndexOf("0");
-  if (z !== -1) {
-    const p = tried[z].provider;
-    tried.splice(z, 1);
-    return answered(p, []);
+  if (zeroAt !== -1) {
+    const [z] = tried.splice(zeroAt, 1);
+    return answered(z.provider, []);
   }
   return { provider: null, tried, results: [], requested: q.n, sinceIgnored: false, untilIgnored: false, warnings };
 }
@@ -5533,59 +5731,23 @@ function readText(file) {
     return null;
   }
 }
-function head(file) {
-  const fd = openSync(file, "r");
-  try {
-    const buf = Buffer.alloc(8192);
-    const n = readSync(fd, buf, 0, buf.length, 0);
-    return buf.subarray(0, n).toString("utf8");
-  } finally {
-    closeSync(fd);
-  }
-}
 function savedPages(env, reportFile) {
-  let index = null;
-  const noFrag = (u) => u.replace(/#.*$/, "");
-  const fromIndex = (u) => {
-    if (index === null) {
-      index = new Map;
-      let names = [];
-      try {
-        names = readdirSync(cacheDir(env)).filter((n) => n.endsWith(".md"));
-      } catch {
-        names = [];
-      }
-      for (const n of names) {
-        const file = join2(cacheDir(env), n);
-        try {
-          const url = /^# web fetch \S+ url=(\S+)/.exec(head(file))?.[1];
-          if (!url)
-            continue;
-          const mtime = statSync2(file).mtimeMs;
-          const k = noFrag(url);
-          const had = index.get(k);
-          if (!had || had.mtime < mtime)
-            index.set(k, { file, mtime });
-        } catch {}
-      }
-    }
-    return index.get(u)?.file ?? null;
-  };
-  const stripHeader = (t) => t.startsWith("# web fetch ") ? t.slice(t.indexOf(`
-`) + 1) : t;
+  const urls = makeSavedCopy(env);
+  const self2 = resolve(reportFile);
   return (src) => {
-    if (/^https?:\/\//i.test(src)) {
-      for (const u of [src, noFrag(src)]) {
-        const t = readText(cachePath(env, u));
-        if (t !== null)
-          return stripHeader(t);
-      }
-      const f = fromIndex(noFrag(src));
-      const t = f === null ? null : readText(f);
-      return t === null ? null : stripHeader(t);
+    if (/^https?:\/\//i.test(src))
+      return urls(src);
+    const path = src.startsWith("~/") ? join2(env.HOME ?? "~", src.slice(2)) : resolve(dirname(self2), src);
+    if (path === self2)
+      return { refused: "a report cannot be its own source" };
+    const t = readText(path);
+    if (t !== null || !/%[0-9a-f]{2}/i.test(path))
+      return t;
+    try {
+      return readText(decodeURIComponent(path));
+    } catch {
+      return null;
     }
-    const path = src.startsWith("~/") ? join2(env.HOME ?? "~", src.slice(2)) : resolve(dirname(resolve(reportFile)), src);
-    return readText(path);
   };
 }
 function cmdCheck(deps, io, args) {

@@ -1,13 +1,18 @@
 // web check, rules e to h: each finding carries a quote from its source, and the quote is in the saved copy
 // of that source (spec "check"). Pure: report lines plus a lookup "source -> saved text or null" in, items out.
 
-/** Saved text of a source as written in the report (a URL or a local path), or null when there is none. */
-export type Lookup = (source: string) => string | null;
+/**
+ * Saved text of a source as written in the report (a URL or a local path); null when there is none;
+ * { refused } when the file exists but may not serve as a source (the report itself), with the reason.
+ */
+export type Saved = string | null | { refused: string };
+export type Lookup = (source: string) => Saved;
 
 export type QuoteKind =
   | "finding-no-quote" // rule e: a list item
   | "findings-no-quote" // rule e: a findings section of tables or paragraphs with no quote at all
   | "quote-no-source" // rule f
+  | "quote-too-short" // rule h: too short to prove anything
   | "quote-no-copy" // rule g
   | "quote-not-found"; // rule h
 
@@ -31,6 +36,7 @@ export interface QuoteResult {
  */
 export function normalise(s: string): string {
   return s
+    .replace(/\\([!-/:-@[-`{-~])/g, "$1") // a Markdown backslash escape reads as its character
     .replace(/\[([^\]\n]*)\]\([^)\s]*\)/g, "$1")
     .replace(/[\u00a0\u2007\u202f]/g, " ")
     .replace(/["'\u2018\u2019\u201a\u201b\u201c\u201d\u201e\u201f\u2032\u2033\u00ab\u00bb]/g, "'")
@@ -42,17 +48,56 @@ export function normalise(s: string): string {
     .trim();
 }
 
-/** True when every part of the quote between ellipses ("..." or "…") is in the normalised page, in order. */
+/** The parts of a quote between ellipses ("..." or "…"), normalised, empty parts dropped. */
+function partsOf(quote: string): string[] {
+  return quote.split(/\.\.\.|\u2026/).map(normalise).filter((p) => p !== "");
+}
+
+const WORD = /[\p{L}\p{N}]/u;
+// Scripts written without spaces between words: a match may start or end next to their characters.
+const NO_SPACE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u;
+const DIGIT = /\d/;
+
+/**
+ * True when a match of part p at index k of the page is not a piece of a longer word or number: where p
+ * starts or ends with a letter or digit, the page character beyond it is no letter or digit (unless one
+ * of the two is Han or kana, written without spaces), and a number does not run on with ",digit" or
+ * ".digit" ("$100,000" is not found in "$100,000,000").
+ */
+function bounded(page: string, k: number, p: string): boolean {
+  const first = p[0]!;
+  const last = p[p.length - 1]!;
+  const e = k + p.length;
+  const before = page[k - 1] ?? " ";
+  const after = page[e] ?? " ";
+  const joins = (a: string, b: string) => WORD.test(a) && WORD.test(b) && !NO_SPACE.test(a) && !NO_SPACE.test(b);
+  if (joins(before, first) || joins(last, after)) return false;
+  if (DIGIT.test(first) && /[.,]/.test(before) && DIGIT.test(page[k - 2] ?? "")) return false;
+  if (DIGIT.test(last) && /[.,]/.test(after) && DIGIT.test(page[e + 1] ?? "")) return false;
+  return true;
+}
+
+/** True when every part of the quote between ellipses is in the normalised page as whole words, in order. */
 export function quoteIn(normPage: string, quote: string): boolean {
-  const parts = quote.split(/\.\.\.|\u2026/).map(normalise).filter((p) => p !== "");
+  const parts = partsOf(quote);
   if (parts.length === 0) return false; // an empty quote quotes nothing
   let at = 0;
   for (const p of parts) {
-    const k = normPage.indexOf(p, at);
+    let k = normPage.indexOf(p, at);
+    while (k !== -1 && !bounded(normPage, k, p)) k = normPage.indexOf(p, k + 1);
     if (k === -1) return false;
     at = k + p.length;
   }
   return true;
+}
+
+/**
+ * True when the quote, or one of its ellipsis parts, is too short to prove anything: fewer than two words
+ * and fewer than 8 characters that are not spaces ("yes", "5" and "d" are; "5 g/day" and "$0.09 per GB" are not).
+ */
+export function tooShort(quote: string): boolean {
+  const parts = partsOf(quote);
+  return parts.length === 0 || parts.some((p) => p.split(" ").filter((w) => WORD.test(w)).length < 2 && p.replace(/ /g, "").length < 8);
 }
 
 const QUOTE_MAX = 300;
@@ -160,21 +205,88 @@ export function isLocalPath(s: string): boolean {
   return /^(?:~|\.{1,2})?\/[^\s/]/.test(s);
 }
 
-/** The sources a unit names: Markdown link targets (URL or local path), bare URLs and bare local paths. */
+const isUrl = (s: string) => /^https?:\/\//i.test(s);
+
+/**
+ * A bare URL or path as matched, without what Markdown or prose puts after it: closing punctuation, a
+ * table pipe, emphasis marks (an "_" only when one comes before it too) and an unbalanced ")".
+ */
+function trimBare(v: string, before: string): string {
+  for (let prev = ""; prev !== v; ) {
+    prev = v;
+    v = v.replace(/[.,;:!?|*~]+$/, "");
+    if (before === "_") v = v.replace(/_+$/, "");
+    if (v.endsWith(")") && (v.match(/\(/g)?.length ?? 0) < (v.match(/\)/g)?.length ?? 0)) v = v.slice(0, -1);
+  }
+  return v;
+}
+
+/**
+ * The sources a unit names, each exactly as written: Markdown link targets (a URL or a local path; a
+ * target may hold balanced parentheses, or be written <...> to hold spaces, and may carry a "title"),
+ * bare URLs and bare local paths (in backticks, bold or parentheses, or followed by punctuation).
+ */
 export function sourcesOf(rest: string): string[] {
   const out: string[] = [];
-  const add = (s: string) => {
-    let v = s.replace(/[.,;:!?]+$/, "");
-    while (v.endsWith(")") && (v.match(/\(/g)?.length ?? 0) < (v.match(/\)/g)?.length ?? 0)) v = v.slice(0, -1);
+  const add = (v: string) => {
     if (v !== "" && !out.includes(v)) out.push(v);
   };
-  const withoutLinks = rest.replace(/\[[^\]\n]*\]\(\s*<?([^)\s>]+)>?(?:\s+"[^"]*")?\s*\)/g, (_, target: string) => {
-    if (/^https?:\/\//i.test(target) || isLocalPath(target)) add(target);
-    return " ";
-  });
-  for (const m of withoutLinks.matchAll(/https?:\/\/[^\s<>"'\]\[]+/gi)) add(m[0]);
-  const noUrls = withoutLinks.replace(/https?:\/\/[^\s<>"'\]\[]+/gi, " ");
-  for (const m of noUrls.matchAll(/(?:^|[\s(\x60])((?:~|\.{1,2})?\/[^\s)\x60"'\]]+)/g)) if (isLocalPath(m[1]!)) add(m[1]!);
+  // Link targets first; the text left over is searched for bare URLs and paths.
+  let left = "";
+  let i = 0;
+  while (i < rest.length) {
+    const j = rest.indexOf("](", i);
+    if (j === -1) {
+      left += rest.slice(i);
+      break;
+    }
+    let k = j + 2;
+    while (rest[k] === " ") k++;
+    let target: string | null = null;
+    let m = k;
+    if (rest[k] === "<") {
+      const e = rest.indexOf(">", k);
+      if (e !== -1 && !rest.slice(k, e).includes("\n")) {
+        target = rest.slice(k + 1, e);
+        m = e + 1;
+      }
+    } else {
+      let depth = 0;
+      for (; m < rest.length; m++) {
+        const c = rest[m]!;
+        if (/\s/.test(c)) break;
+        if (c === "(") depth++;
+        else if (c === ")") {
+          if (depth === 0) break;
+          depth--;
+        }
+      }
+      target = rest.slice(k, m);
+    }
+    if (target !== null) {
+      while (rest[m] === " ") m++;
+      if (rest[m] === '"') {
+        const e = rest.indexOf('"', m + 1);
+        if (e !== -1) m = e + 1;
+        while (rest[m] === " ") m++;
+      }
+      if (rest[m] === ")") {
+        if (isUrl(target) || isLocalPath(target)) add(target);
+        left += rest.slice(i, j + 1) + " ";
+        i = m + 1;
+        continue;
+      }
+    }
+    left += rest.slice(i, j + 2);
+    i = j + 2;
+  }
+  const URL_RE = /https?:\/\/[^\s<>"'\]\[\x60]+/gi;
+  for (const u of left.matchAll(URL_RE)) add(trimBare(u[0], left[u.index! - 1] ?? ""));
+  const noUrls = left.replace(URL_RE, " ");
+  for (const p of noUrls.matchAll(/(^|[\s(\x60*_])((?:~|\.{1,2})?\/[^\s\x60"'\]]+)/g)) {
+    const v = trimBare(p[2]!, p[1]!);
+    if (isLocalPath(v)) add(v);
+  }
   return out;
 }
 
@@ -184,13 +296,22 @@ export function checkQuotes(lines: string[], fenced: Set<number>, headings: Map<
   const items: QuoteItem[] = [];
   let found = 0;
   let total = 0;
-  const pages = new Map<string, string | null>();
-  const page = (src: string): string | null => {
+  const pages = new Map<string, Saved>();
+  const saved = (src: string): Saved => {
     if (!pages.has(src)) {
       const t = lookup(src);
-      pages.set(src, t === null ? null : normalise(t));
+      pages.set(src, typeof t === "string" ? normalise(t) : t);
     }
     return pages.get(src)!;
+  };
+  const page = (src: string): string | null => {
+    const t = saved(src);
+    return typeof t === "string" ? t : null;
+  };
+  const why = (src: string): string => {
+    const t = saved(src);
+    if (t !== null && typeof t === "object") return src + ": " + t.refused;
+    return isUrl(src) ? "no saved copy of " + src + ": web fetch " + src : "file not found: " + src;
   };
   const all = units(lines, fenced, headings);
   // Rule e, section case: a findings section that holds text but no list item and no quote anywhere (its
@@ -217,13 +338,17 @@ export function checkQuotes(lines: string[], fenced: Set<number>, headings: Map<
         items.push({ kind: "quote-no-source", line, text: "quote without a source in its item: " + qs });
         continue;
       }
+      if (tooShort(q)) {
+        items.push({ kind: "quote-too-short", line, text: "quote too short to check: " + qs + "; copy the sentence from the page, at least two words" });
+        continue;
+      }
       const saved = sources.filter((s) => page(s) !== null);
       const missing = sources.filter((s) => page(s) === null);
       if (saved.some((s) => quoteIn(page(s)!, q))) {
         found++;
         continue;
       }
-      const fix = missing.map((s) => (/^https?:/i.test(s) ? "no saved copy of " + s + ": web fetch " + s : "file not found: " + s)).join("; ");
+      const fix = missing.map(why).join("; ");
       if (saved.length === 0) items.push({ kind: "quote-no-copy", line, text: cut(fix + " (for the quote " + qs + ")") });
       else items.push({ kind: "quote-not-found", line, text: cut("quote not in the saved copy of " + saved.join(", ") + ": " + qs + (fix ? "; " + fix : "")) });
     }

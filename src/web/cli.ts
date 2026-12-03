@@ -1,9 +1,9 @@
 // Argument parsing and the four subcommands.
-import { closeSync, openSync, readdirSync, readFileSync, readSync, statSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { type CheckResult, checkReport, closingText, type OpenItem, renderCheck } from "./check.ts";
 import type { Lookup } from "./quotes.ts";
-import { cacheDir, cachePath } from "./fetch.ts";
+import { makeSavedCopy } from "./fetch.ts";
 import { fetchAll, type FetchOptions, renderText } from "./fetch.ts";
 import { detect, keysOf, makeRedactor } from "./providers.ts";
 import { lastLine, NO_PROVIDER_MESSAGE, renderSearch, runSearch, searchOrder, shapeHit } from "./search.ts";
@@ -231,66 +231,26 @@ function readText(file: string): string | null {
   }
 }
 
-/** The first bytes of a file, enough for a cache header line. */
-function head(file: string): string {
-  const fd = openSync(file, "r");
-  try {
-    const buf = Buffer.alloc(8192);
-    const n = readSync(fd, buf, 0, buf.length, 0);
-    return buf.subarray(0, n).toString("utf8");
-  } finally {
-    closeSync(fd);
-  }
-}
-
 /**
- * Saved pages for the quote check (spec "check", rule g). A URL's saved copy is its cache file, whatever
- * its age: the file named by the sha1 of the URL as written, else of the URL without its #fragment, else
- * the newest cache file whose header names the URL without fragment (a page fetched with a fragment and
- * cited without, or the other way round). A local path ("/", "~/", "./", "../") is read as the file
- * itself, relative paths from the report's folder. The page text is the cache file without its header line.
+ * Saved pages for the quote check (spec "check", rule g). A URL: its saved copy in the web cache
+ * (fetch.ts makeSavedCopy). A local path ("/", "~/", "./", "../") is read as the file itself, relative
+ * paths from the report's folder, percent-escapes decoded when the literal path is not there. The report
+ * itself is refused: a report cannot be its own source.
  */
 function savedPages(env: Record<string, string | undefined>, reportFile: string): Lookup {
-  let index: Map<string, { file: string; mtime: number }> | null = null;
-  const noFrag = (u: string) => u.replace(/#.*$/, "");
-  const fromIndex = (u: string): string | null => {
-    if (index === null) {
-      index = new Map();
-      let names: string[] = [];
-      try {
-        names = readdirSync(cacheDir(env)).filter((n) => n.endsWith(".md"));
-      } catch {
-        names = [];
-      }
-      for (const n of names) {
-        const file = join(cacheDir(env), n);
-        try {
-          const url = /^# web fetch \S+ url=(\S+)/.exec(head(file))?.[1];
-          if (!url) continue;
-          const mtime = statSync(file).mtimeMs;
-          const k = noFrag(url);
-          const had = index.get(k);
-          if (!had || had.mtime < mtime) index.set(k, { file, mtime });
-        } catch {
-          // a file that went away or cannot be read is no saved copy
-        }
-      }
-    }
-    return index.get(u)?.file ?? null;
-  };
-  const stripHeader = (t: string) => (t.startsWith("# web fetch ") ? t.slice(t.indexOf("\n") + 1) : t);
+  const urls = makeSavedCopy(env);
+  const self = resolve(reportFile);
   return (src) => {
-    if (/^https?:\/\//i.test(src)) {
-      for (const u of [src, noFrag(src)]) {
-        const t = readText(cachePath(env, u));
-        if (t !== null) return stripHeader(t);
-      }
-      const f = fromIndex(noFrag(src));
-      const t = f === null ? null : readText(f);
-      return t === null ? null : stripHeader(t);
+    if (/^https?:\/\//i.test(src)) return urls(src);
+    const path = src.startsWith("~/") ? join(env.HOME ?? "~", src.slice(2)) : resolve(dirname(self), src);
+    if (path === self) return { refused: "a report cannot be its own source" };
+    const t = readText(path);
+    if (t !== null || !/%[0-9a-f]{2}/i.test(path)) return t;
+    try {
+      return readText(decodeURIComponent(path));
+    } catch {
+      return null;
     }
-    const path = src.startsWith("~/") ? join(env.HOME ?? "~", src.slice(2)) : resolve(dirname(resolve(reportFile)), src);
-    return readText(path);
   };
 }
 

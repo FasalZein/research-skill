@@ -13,7 +13,7 @@ Use `scripts/web` for every search and page read. It falls back across providers
 - What is configured: `scripts/web providers`
 - X: a status link or a profile link (`https://x.com/<handle>`, recent posts) is read through bird without a login. A search with zero results from one provider tries the next (`tried=exa:0`).
 - Before you call a report done: `scripts/web check report.md` (counts unticked `## Brief check` lines, gap pass rows with no second route, Gaps lines that say "not read"; "could not be read" records a failed route and is not counted; fenced code is ignored); each listed line is open work; done at `open=0`.
-- Each finding under `## Key Findings` names its source and copies words from it: `[424B4](<url>) quote: "words as the page has them"` (or `own:` with the inputs for your own arithmetic); `web check` confirms the quote is in the saved copy of that source (`quotes=found/total`).
+- Each finding under `## Key Findings` names its source and copies words from it: `[424B4](<url>) quote: "words as the page has them"` (or `own:` with the inputs for your own arithmetic); `web check` confirms the quote is in the saved copy of that source as whole words (`quotes=found/total`); quote at least two words, a path with spaces as `[t](<path>)`.
 
 Read the header line before the text:
 

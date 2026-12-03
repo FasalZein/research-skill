@@ -1,6 +1,6 @@
 // web fetch: route planning, the route runner, cache and output.
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { closeSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createActor } from "xstate";
 import { fetchMachine } from "./fetch-machine.ts";
@@ -34,8 +34,14 @@ export function isXStatus(url: URL): boolean {
   return /^\/[^/]+\/status(es)?\/\d+/.test(url.pathname);
 }
 
-/** First path segments of x.com pages that are not profiles: the list in bird's src/lib/normalize-handle.ts. */
-const X_RESERVED = new Set(["home", "explore", "search", "notifications", "messages", "settings", "i", "compose"]);
+/**
+ * First path segments of x.com pages that are not profiles: the list in bird's src/lib/normalize-handle.ts,
+ * plus the site pages the review of 2026-12-03 found that bird does not list.
+ */
+const X_RESERVED = new Set([
+  "home", "explore", "search", "notifications", "messages", "settings", "i", "compose",
+  "tos", "privacy", "login", "logout", "signup", "about", "jobs", "download", "bookmarks", "lists", "communities", "premium", "hashtag", "intent",
+]);
 
 function isXHost(url: URL): boolean {
   const host = url.hostname.replace(/^(www\.|mobile\.)/, "");
@@ -194,6 +200,32 @@ interface CacheHit {
   text: string;
 }
 
+/** The header line of a cache file: what fetchOne wrote when it saved the page. */
+export interface CacheHeader {
+  url: string;
+  via: string;
+  title: string;
+  /** The --wait the page was read with, or null. */
+  wait: number | null;
+}
+
+/** The one parser of the cache-file header line (fetch's cache and check's saved copies both use it). */
+export function parseCacheHeader(line: string): CacheHeader | null {
+  if (!line.startsWith("# web fetch ")) return null;
+  const url = /\burl=(\S+)/.exec(line)?.[1];
+  const via = /\bvia=(\S+)/.exec(line)?.[1];
+  if (!url || !via) return null;
+  const w = /\bwait=(\d+)\b/.exec(line)?.[1];
+  return { url, via, title: /\btitle="([^"]*)"/.exec(line)?.[1] ?? "", wait: w === undefined ? null : Number(w) };
+}
+
+/** A cache file split into its header and the page text, or null when it is not one. */
+export function parseCacheFile(raw: string): { header: CacheHeader; text: string } | null {
+  const nl = raw.indexOf("\n");
+  const header = parseCacheHeader(nl === -1 ? raw : raw.slice(0, nl));
+  return header === null ? null : { header, text: nl === -1 ? "" : raw.slice(nl + 1) };
+}
+
 function readCache(deps: Deps, file: string): CacheHit | null {
   let raw: string;
   try {
@@ -203,13 +235,78 @@ function readCache(deps: Deps, file: string): CacheHit | null {
   } catch {
     return null;
   }
-  const nl = raw.indexOf("\n");
-  const header = nl === -1 ? raw : raw.slice(0, nl);
-  const via = /\bvia=(\S+)/.exec(header)?.[1];
-  if (!via) return null;
-  const title = /\btitle="([^"]*)"/.exec(header)?.[1] ?? "";
-  const w = /\bwait=(\d+)\b/.exec(header)?.[1];
-  return { via: via.replace(/^cache\((.*)\)$/, "$1"), wait: w === undefined ? null : Number(w), title, text: nl === -1 ? "" : raw.slice(nl + 1) };
+  const c = parseCacheFile(raw);
+  if (c === null) return null;
+  return { via: c.header.via.replace(/^cache\((.*)\)$/, "$1"), wait: c.header.wait, title: c.header.title, text: c.text };
+}
+
+function readPage(file: string): string | null {
+  try {
+    return parseCacheFile(readFileSync(file, "utf8"))?.text ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** The first line of a file, read from its first 8 KB. */
+function firstLine(file: string): string {
+  const fd = openSync(file, "r");
+  try {
+    const buf = Buffer.alloc(8192);
+    const n = readSync(fd, buf, 0, buf.length, 0);
+    const s = buf.subarray(0, n).toString("utf8");
+    const nl = s.indexOf("\n");
+    return nl === -1 ? s : s.slice(0, nl);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/**
+ * Saved copies of pages, whatever their age (spec "check", rule g): for a URL, the cache file of the URL
+ * as written, else of the URL without its #fragment, else the newest cache file whose header names the
+ * URL without fragment. Gives the page text, or null. The header index is read once per lookup function.
+ */
+export function makeSavedCopy(env: Record<string, string | undefined>): (url: string) => string | null {
+  let index: Map<string, { file: string; mtime: number }> | null = null;
+  const noFrag = (u: string) => u.replace(/#.*$/, "");
+  const fromIndex = (u: string): string | null => {
+    if (index === null) {
+      index = new Map();
+      let names: string[] = [];
+      try {
+        names = readdirSync(cacheDir(env)).filter((n) => n.endsWith(".md"));
+      } catch {
+        names = [];
+      }
+      for (const n of names) {
+        const file = join(cacheDir(env), n);
+        try {
+          const h = parseCacheHeader(firstLine(file));
+          if (h === null) continue;
+          const mtime = statSync(file).mtimeMs;
+          const k = noFrag(h.url);
+          const had = index.get(k);
+          if (!had || had.mtime < mtime) index.set(k, { file, mtime });
+        } catch {
+          // a file that went away or cannot be read is no saved copy
+        }
+      }
+    }
+    return index.get(u)?.file ?? null;
+  };
+  return (url) => {
+    for (const u of [url, noFrag(url)]) {
+      const t = readPage(cachePath(env, u));
+      if (t !== null) return t;
+    }
+    const file = fromIndex(noFrag(url));
+    return file === null ? null : readPage(file);
+  };
+}
+
+export function savedCopy(env: Record<string, string | undefined>, url: string): string | null {
+  return makeSavedCopy(env)(url);
 }
 
 // ---------- one URL ----------
