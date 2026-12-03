@@ -13,7 +13,9 @@ Built on top of the excellent Exa, TinyFish, and Firecrawl superlight skills by 
 - **Every search result visible**: results come back as title, URL, date and a short snippet, so five results cost about 2 KB of context.
 - **No repeat fetches**: each page is saved to a file and reused for an hour; `--grep` reads the saved copy.
 - **Agent-agnostic**: works across Claude Code, Pi Agent, Codex, OpenCode, Cursor and other agents that load skills.
-- **Gap pass**: a subagent takes each open item by a second route before it may call it a gap.
+- **Any kind of question**: nine short pages (code, companies, registers, law, papers, health, products, news, what people say online) hold the sources, routes and traps of one kind of research each. A subagent reads only the pages that fit its angle.
+- **Checked quotes**: every claim carries words copied from its source, and `web check` confirms they are in the saved page. A number the page does not contain, or a source nobody opened, is listed as open work.
+- **A run ends at `open=0`**: a subagent lists what its angle must answer before it searches, and works until `web check` finds nothing open. An item it cannot answer by two routes goes into a gap pass table with both routes.
 - **Optional extras**: similar-page trails (Exa), site maps, batch scrape and structured extraction (Firecrawl), arXiv overviews (AlphaXiv), public X posts without login (bird).
 
 ## Supported Harnesses
@@ -154,6 +156,7 @@ deep-research-skill/
 ├── skills/
 │   ├── research/
 │   │   ├── SKILL.md              # The research protocol
+│   │   ├── kinds/                # One page per kind of research, read on demand
 │   │   └── scripts/alphaxiv.sh   # AlphaXiv paper lookup (no API key needed)
 │   └── web/
 │       ├── SKILL.md              # How to call web and read its header line
