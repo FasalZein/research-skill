@@ -58,7 +58,7 @@ export EXA_API_KEY="key1,key2,key3"
 
 Run `skills/web/scripts/web providers` to see what is configured and the order that results. With no key at all, page fetch still works through plain HTTP and, when installed, [agent-browser](https://github.com/vercel-labs/agent-browser); search needs one key. AlphaXiv requires no key.
 
-Optional: [bird](https://github.com/edxeth/bird) on PATH lets `web fetch` read public X posts without a login.
+Optional: [bird](https://github.com/edxeth/bird) on PATH lets `web fetch` read public X posts and a profile's recent posts without a login.
 
 ### Research Artifacts
 
@@ -110,10 +110,10 @@ Every search and page read goes through one command, `web`:
 
 | Call | What it does |
 |------|--------------|
-| `web search` | Exa, then TinyFish, then Firecrawl, whichever is configured. Prints title, URL, date and a short snippet for every result. |
+| `web search` | Exa, then TinyFish, then Firecrawl, whichever is configured; a provider that fails or finds nothing hands over to the next. Prints title, URL, date and a short snippet for every result. |
 | `web fetch` | Tries routes in order until one returns the page: cache, bird (X posts), plain HTTP for text files, TinyFish, Exa, Firecrawl, Firecrawl's stealth proxy after a block, a browser, plain HTTP. Saves the whole page to a file and prints the first 12,000 characters. |
 | `web providers` | Shows what is configured. |
-| `web check` | Reads a finished report and lists what it still leaves open: a missing Brief check section, unticked Brief check lines, gap pass rows with no second route, Gaps lines that say a page was not read. No network. Exit 0 when it prints open=0. |
+| `web check` | Reads a finished report and lists what it still leaves open: a missing Brief check section, unticked Brief check lines, gap pass rows with no second route, Gaps lines that say a page was not read, findings without a quote, and quotes that are not in the saved copy of their source. No network. Exit 0 when it prints open=0. |
 
 Each result starts with a line that names the provider that answered and the routes that failed before it, so a blocked source is reported as blocked and not silently dropped. The contract is in [docs/web-command.md](docs/web-command.md).
 

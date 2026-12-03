@@ -1,0 +1,13 @@
+# Prospectus summary (excerpt made for the tests from the shape of the Anthropic 424B4)
+
+As of September 30, 2026, we had more than 11,900 customers that each contributed over $100,000 in revenue
+over the trailing twelve months, and more than 1,400 customers that each contributed over $1,000,000.
+
+| Metric | Nine months ended September 30, 2026 |
+|---|---|
+| Revenue | $21.9 billion |
+| Net loss | $(104.0) billion |
+
+The initial public offering price is $83.00 per share. Our Class A common stock has been approved for listing on the Nasdaq Global Select Market under the symbol “ANT.”
+
+We, our officers and directors have agreed, subject to certain exceptions, not to sell shares for 180 days after the date of this prospectus.

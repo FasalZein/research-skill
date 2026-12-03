@@ -357,10 +357,16 @@ export function fetchBrowser(deps: Deps, url: string, wait: number | null): Prom
   return p;
 }
 
-/** bird, always with --backend fxtwitter (never the owner's X login). */
-export async function fetchBird(deps: Deps, url: string): Promise<RouteAnswer> {
-  const r = await deps.exec("bird", ["--backend", "fxtwitter", "read", url, "--plain"], deps.fetchTimeoutMs, deps.signal);
+/**
+ * bird, always with --backend fxtwitter (never the owner's X login): read for a status link, user-tweets
+ * for a profile (handle given). A profile that bird cannot read is a failure, not missing: FxTwitter
+ * sometimes answers "no profile" for an account that exists, so the other routes still run.
+ */
+export async function fetchBird(deps: Deps, url: string, handle: string | null = null): Promise<RouteAnswer> {
+  const args = handle === null ? ["--backend", "fxtwitter", "read", url, "--plain"] : ["--backend", "fxtwitter", "user-tweets", handle, "--plain"];
+  const r = await deps.exec("bird", args, deps.fetchTimeoutMs, deps.signal);
   if (r.timedOut) return { kind: "timeout" };
+  if (r.code !== 0 && handle !== null) return { kind: "error", detail: "bird-error" };
   if (r.code !== 0) {
     if (/not found|404|does not exist/i.test(r.stderr + r.stdout)) return { kind: "page", status: 404, text: "", title: "" };
     return { kind: "error", detail: "bird-error" };

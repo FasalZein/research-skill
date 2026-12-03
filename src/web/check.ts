@@ -1,4 +1,5 @@
-// web check: what a research report still leaves open (spec "check"). Pure: report text in, open items out.
+// web check: what a research report still leaves open (spec "check"). Pure: report text and a lookup of saved pages in, open items out.
+import { checkQuotes, type Lookup, QUOTE_NUDGE, type QuoteKind } from "./quotes.ts";
 
 /** Why a line of the report is open work. */
 export type OpenKind =
@@ -6,7 +7,8 @@ export type OpenKind =
   | "brief-empty" // rule d: a Brief check section with no task-list line
   | "brief-unticked" // rule d: an unticked task-list line under Brief check
   | "row" // rule b: a gap pass row whose second route is empty or was not taken
-  | "gaps-line"; // rule c: a line under a "Gaps" heading that says something was not read
+  | "gaps-line" // rule c: a line under a "Gaps" heading that says something was not read
+  | QuoteKind; // rules e to h (quotes.ts)
 
 export interface OpenItem {
   kind: OpenKind;
@@ -22,7 +24,12 @@ export interface CheckResult {
   brief: { ticked: number; total: number } | null;
   /** Data rows in the gap pass table(s). */
   rows: number;
+  /** Quotes found in the saved copy of a source of their item, and all quotes in the report. */
+  quotes: { found: number; total: number };
 }
+
+/** The lookup for a caller with no saved pages: every quote with a source is then a quote-no-copy item. */
+export const NO_PAGES: Lookup = () => null;
 
 /** Same cut as a search snippet (spec "search": at most 300 characters, one line). */
 export const QUOTE_MAX = 300;
@@ -162,7 +169,7 @@ const BRIEF_CHECK = /^brief check/i;
 const TASK = /^\s*(?:[-*+]|\d{1,9}[.)])\s+\[([ xX])\](?:\s|$)/;
 const GAPS = /^gaps/i;
 
-export function checkReport(report: string): CheckResult {
+export function checkReport(report: string, lookup: Lookup = NO_PAGES): CheckResult {
   const lines = report.split(/\r?\n/);
   const fenced = fencedLines(lines);
   const hs = headings(lines, fenced);
@@ -211,15 +218,27 @@ export function checkReport(report: string): CheckResult {
       if (PAGE_NOT_READ.test(x.text)) open.push({ kind: "gaps-line", line: x.i + 1, text: cut(x.text) });
     }
   });
+  const q = checkQuotes(lines, fenced, new Map(hs.map((h) => [h.line, { level: h.level, title: h.title }])), lookup);
+  open.push(...q.items);
   open.sort((a, b) => (a.line ?? 0) - (b.line ?? 0));
-  return { open, brief: briefIdx.length === 0 ? null : { ticked, total }, rows };
+  return { open, brief: briefIdx.length === 0 ? null : { ticked, total }, rows, quotes: { found: q.found, total: q.total } };
 }
 
 export const CHECK_NUDGE =
   'Each line above is work this run can still do. Take each by a route not used yet for it: the primary page, the saved copy (web fetch <url> --grep "<words>"), a second search, or a browser read (web fetch <url> --wait 6000). When a route answers the item, put the finding in the report and tick its Brief check line. When the second route fails too, add a row under Gap pass that names both routes and what each returned, and tick the line as a gap. Then run web check again: the report is done when it prints open=0.';
 
+const QUOTE_KINDS: ReadonlySet<OpenKind> = new Set<OpenKind>(["finding-no-quote", "findings-no-quote", "quote-no-source", "quote-no-copy", "quote-not-found"]);
+
+/** The closing text for the items listed: the route block for items a to d, the quote block for items e to h, each only when present. */
+export function closingText(items: OpenItem[]): string | null {
+  const blocks: string[] = [];
+  if (items.some((o) => !QUOTE_KINDS.has(o.kind))) blocks.push(CHECK_NUDGE);
+  if (items.some((o) => QUOTE_KINDS.has(o.kind))) blocks.push(QUOTE_NUDGE);
+  return blocks.length === 0 ? null : blocks.join("\n");
+}
+
 export function renderCheck(file: string, r: CheckResult): string {
-  const lines = [`# web check file=${file} open=${r.open.length} brief=${r.brief === null ? "none" : `${r.brief.ticked}/${r.brief.total}`} rows=${r.rows}`];
+  const lines = [`# web check file=${file} open=${r.open.length} brief=${r.brief === null ? "none" : `${r.brief.ticked}/${r.brief.total}`} quotes=${r.quotes.found}/${r.quotes.total} rows=${r.rows}`];
   for (const o of r.open) lines.push(o.line === null ? `- ${o.text}` : `- line ${o.line}: ${o.text}`);
   return lines.join("\n");
 }

@@ -16,7 +16,7 @@ import {
   fetchTinyfish,
   makeRedactor,
 } from "./providers.ts";
-import type { Deps, FinalStatus, RouteAnswer, RouteName, TriedEntry } from "./types.ts";
+import type { Deps, FinalStatus, Judged, RouteAnswer, RouteName, TriedEntry } from "./types.ts";
 
 const TEXT_EXT = /\.(md|txt|json|xml|csv|yaml|yml)$/i;
 
@@ -32,6 +32,22 @@ export function isXStatus(url: URL): boolean {
   const host = url.hostname.replace(/^(www\.|mobile\.)/, "");
   if (host !== "x.com" && host !== "twitter.com") return false;
   return /^\/[^/]+\/status(es)?\/\d+/.test(url.pathname);
+}
+
+/** First path segments of x.com pages that are not profiles: the list in bird's src/lib/normalize-handle.ts. */
+const X_RESERVED = new Set(["home", "explore", "search", "notifications", "messages", "settings", "i", "compose"]);
+
+function isXHost(url: URL): boolean {
+  const host = url.hostname.replace(/^(www\.|mobile\.)/, "");
+  return host === "x.com" || host === "twitter.com";
+}
+
+/** The handle of an x.com or twitter.com profile link (one path segment that is a handle, any query), or null. */
+export function xProfileHandle(url: URL): string | null {
+  if (!isXHost(url)) return null;
+  const m = /^\/([A-Za-z0-9_]{1,15})\/?$/.exec(url.pathname);
+  if (!m || X_RESERVED.has(m[1]!.toLowerCase())) return null;
+  return m[1]!;
 }
 
 /**
@@ -52,7 +68,7 @@ export function planRoutes(url: URL, cfg: Config, wait: number | null): RouteNam
     return r;
   }
   const r: RouteName[] = [];
-  if (cfg.bird && isXStatus(url)) r.push("bird");
+  if (cfg.bird && (isXStatus(url) || xProfileHandle(url) !== null)) r.push("bird");
   if (isTextLike(url)) r.push("plain");
   if (cfg.tinyfish) r.push("tinyfish");
   if (cfg.exa) r.push("exa");
@@ -64,7 +80,7 @@ export function planRoutes(url: URL, cfg: Config, wait: number | null): RouteNam
 
 function runRoute(deps: Deps, route: RouteName, url: string, wait: number | null): Promise<RouteAnswer> {
   switch (route) {
-    case "bird": return fetchBird(deps, url);
+    case "bird": return fetchBird(deps, url, xProfileHandle(new URL(url)));
     case "plain": return fetchPlainText(deps, url);
     case "tinyfish": return fetchTinyfish(deps, url);
     case "exa": return fetchExa(deps, url);
@@ -78,6 +94,18 @@ function runRoute(deps: Deps, route: RouteName, url: string, wait: number | null
 /** bird answers a single post, and step 3 a text file: both may be short. */
 function minCharsFor(route: RouteName): number {
   return route === "plain" || route === "bird" ? 1 : MIN_PAGE_CHARS;
+}
+
+/**
+ * The judge, plus one rule for plain-html on x.com and twitter.com: X serves plain HTTP only a script
+ * shell (a profile page came back as a few hundred characters of "JavaScript is not available" and was
+ * judged ok), so an answer that would be ok there is blocked with detail x-shell. Other routes render
+ * the page (or are bird) and keep the plain judge.
+ */
+export function judgeRoute(answer: RouteAnswer, route: RouteName, url: string): Judged {
+  const j = judge(answer, minCharsFor(route));
+  if (route === "plain-html" && j.outcome === "ok" && isXHost(new URL(url))) return { outcome: "blocked", detail: "x-shell", timedOut: false };
+  return j;
 }
 
 export interface Page {
@@ -133,7 +161,7 @@ export async function runRoutes(deps: Deps, url: string, routes: RouteName[], wa
       actor.send({ type: "DEADLINE" });
       continue;
     }
-    const j = judge(answer, minCharsFor(route));
+    const j = judgeRoute(answer, route, url);
     if (j.outcome === "ok" && answer.kind === "page") page = { text: answer.text, title: answer.title };
     actor.send({ type: "OUTCOME", outcome: j.outcome, detail: j.detail, timedOut: j.timedOut });
   }

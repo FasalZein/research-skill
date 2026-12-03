@@ -37,7 +37,7 @@ A provider is **configured** when its condition holds. Detection makes no networ
 | firecrawl | `FIRECRAWL_API_KEY` set | POST `https://api.firecrawl.dev/v2/search` | POST `/v2/scrape`, and again with `"proxy":"stealth"` |
 | plain | always | no | HTTP GET |
 | browser | `agent-browser` on PATH | no | a plain HTTP status probe first (404 or 410 there ends the URL as `missing`), then `agent-browser --session web-<pid> open <url>`, `get title` (own 10 s timeout), `get text body`, `close` |
-| bird | `bird` on PATH | no | x.com and twitter.com status links only (a t.co link takes the normal routes), always with `--backend fxtwitter` |
+| bird | `bird` on PATH | no | x.com and twitter.com status links (`bird read`) and profile links (`bird user-tweets <handle>`, the recent posts) only (a t.co link takes the normal routes), always with `--backend fxtwitter` |
 
 bird and agent-browser run without `EXA_API_KEY`, `TINYFISH_API_KEY` and `FIRECRAWL_API_KEY` in their environment.
 
@@ -64,7 +64,8 @@ Never call `monid`. Never run bird without `--backend fxtwitter`: its default us
 
 - Last line: `# web search provider=exa results=5/5 tried=-` (`tried=exa:429` after a fallback).
 - No provider configured: exit 1 with one line that names the three key variables and says that TinyFish search is free.
-- Zero results is exit 0 with `results=0/5`.
+- A provider that answers with zero results is skipped too, unless `--provider` was given: `WARN provider=exa results=0 trying=tinyfish`, and `tried=exa:0` in the last line (one provider's index can miss a site another has: Exa answered 0 for `--domain reddit.com` where TinyFish found five threads). A provider with results ends the search; no other provider is called.
+- Zero results from every provider is exit 0 with `results=0/5`: the last provider that answered names `provider=`, the others are in `tried=` (`provider=firecrawl results=0/5 tried=exa:0,tinyfish:0`). With `--provider`, zero results end the search there.
 
 ## fetch
 
@@ -73,7 +74,7 @@ Each URL is handled alone; several URLs run in parallel, at most 5 at a time, an
 ### Route order for one URL
 
 1. **Cache.** A page read less than 60 minutes ago is served from the cache file. `--no-cache` skips this step.
-2. **bird**, only for an X status link, when configured.
+2. **bird**, only for an X status link or an X profile link, when configured. A profile link is `x.com/<handle>` or `twitter.com/<handle>` (one path segment of 1 to 15 letters, digits or `_`, any query), except the first segments bird itself treats as pages, not profiles: `home`, `explore`, `search`, `notifications`, `messages`, `settings`, `i`, `compose`. bird failing on a profile is `failed` (FxTwitter sometimes says 'no profile' for an account that exists), so the other routes still run.
 3. **plain**, first, when the URL looks like text already (path ends in `.md`, `.txt`, `.json`, `.xml`, `.csv`, `.yaml`, `.yml`, or the host is `raw.githubusercontent.com`). The request sends `Accept: text/markdown, text/plain;q=0.9, */*;q=0.5`. When the answer's content type is markdown, plain text or JSON, it is the page and no other route runs.
 4. **tinyfish** fetch.
 5. **exa** contents.
@@ -101,7 +102,7 @@ Cache with --wait: a saved page answers a `--wait MS` call only when it was read
 
 | Outcome | When | Next |
 |---|---|---|
-| ok | 2xx and at least 500 characters of text, or at least 1 character for a text-like URL from step 3 | stop, print |
+| ok | 2xx and at least 500 characters of text, or at least 1 character for a text-like URL from step 3 or for bird; never for plain (step 9) on x.com or twitter.com, which serves plain HTTP only a script shell: that answer is `blocked` with detail `x-shell` | stop, print |
 | blocked | 401, 403, 429, a challenge page (the text holds "Just a moment", "cf-chl", "Enable JavaScript and cookies", "Access denied" or "captcha" and is under 3,000 characters), or 2xx with under 500 characters of text | next route |
 | missing | 404 or 410 | stop: the page does not exist. Print status `missing`. No other route runs |
 | failed | 5xx, 402, a timeout, a network error, a provider error, an error thrown inside the route (`route-exception`), a 2xx answer whose content type is not text, markdown, JSON, XML or HTML (`not-text`; a PDF keeps its own route) | next route |
@@ -162,13 +163,29 @@ Open items, per report:
 - **b.** Each data row of a gap pass table (each table read on its own: a table is a run of adjacent lines that start with `|`; its first row is the header, a separator row is skipped and not required; a row whose first cell says "none" is not a row) whose second-route cell (the column headed "Second route", else the third column) is empty, a dash, "none" or "n/a" (emphasis and a final full stop ignored, in either order), or says a route was not taken: "not" or "n't" before opened, read, fetched, searched, extracted, tried, taken, checked or attempted (optionally with "yet" or "been" between: "not yet read", "hasn't been checked"), or did, do or does with "not"/"n't" before the base form ("did not open", "didn't read"). Any case.
 - **c.** Each line in a section whose heading starts with "Gaps" that says something was not read, opened, fetched, extracted, checked or searched, by the same phrase rule.
 - **d.** Each unticked task-list line in the Brief check section. A task-list line is a GitHub Flavored Markdown task item: a list marker (`-`, `*`, `+`, or a number with `.` or `)`), then `[ ]` (unticked) or `[x]`/`[X]` (ticked), then a space or the line end. A Brief check section with no task-list line is one item. Task-list lines under other headings are not read.
+- **e.** Each top-level list item under a heading that starts with "Key Findings" or "Key Claims" (same heading forms as above; the section runs to the next heading of its level, subheadings included) that holds neither a quote nor `own:`. A report with no such heading has no findings for rule e; its quotes elsewhere are still checked. A findings section that holds text but no list item (its findings are tables or paragraphs) and no quote or `own:` anywhere is one item, `Key Findings carries no quote: give each finding its source and a quote, or mark it own:`; one quote in a table row or paragraph clears it (rules f to h still check that quote). A section with list items gets the item-by-item rule instead.
+- **f.** Each quote, anywhere in the report outside code fences, whose unit names no source.
+- **g.** Each quote none of whose sources has a saved copy. The item names each source and the command that fixes it (`web fetch <url>`, or `file not found: <path>`).
+- **h.** Each quote that is in none of the saved copies of the sources its unit names. The item shows the start of the quote (80 characters) and the sources searched.
+
+Quotes and sources. A quote is `quote:` followed by a straight or curly double quotation mark; it ends at the last straight or curly double quotation mark before the next `quote:` or the end of its unit, so it may hold double quotation marks (a quote with prose after it that holds double quotation marks is cut wrong: write inner marks as single ones, which match double ones). `quote:` without a quotation mark is no quote. `own:` marks the agent's own arithmetic or inference. A unit is a list item with its continuation lines and nested items, or a single line outside any list item (a paragraph line, a table row). A source is a Markdown link target or a bare URL (`http://`, `https://`) or a local path (starting with `/`, `~/`, `./` or `../`, bare or as a link target) in the quote's unit, outside the quote itself; a relative path is read from the report's folder. A quote passes when it is in the saved copy of any one of its unit's sources.
+
+Saved copy of a URL: the cache file of that URL, whatever its age (the 60 minutes are about a fresh fetch, not about what was read): the file named by the sha1 of the URL as written, else of the URL without its `#fragment`, else the newest cache file whose header line names the URL without fragment. The page is the cache file without its header line. A local path's saved copy is the file itself.
+
+Matching: the quote and the page are put in the same normal form, then the page must contain the quote. The normal form reads `[text](url)` as its text; makes case, non-breaking spaces and whitespace runs one form; makes straight and curly quotation marks and apostrophes one character, and hyphens and dashes one character; and drops Markdown emphasis marks (`*`, `_`) and table pipes. An ellipsis (`...` or `…`) in a quote splits it into parts that must all be in the page, in that order. An empty quote is never found.
 
 A section runs to the next heading of the same or a higher level, so a subheading inside Brief check is still part of it; lines inside fenced code blocks (headings, task lines, table rows, Gaps lines) are read by no rule. Several Brief check sections are counted together.
 
-Output, per report: `# web check file=<path> open=<n> brief=<ticked>/<lines> rows=<gap pass rows>` (`brief=none` when there is no Brief check heading), then one line per item, `- line <n>: <the row or line>` (the rule a item has no line number), cut at 300 characters like a search snippet. When any report has an open item, this text follows once, after all reports:
+Output, per report: `# web check file=<path> open=<n> brief=<ticked>/<lines> quotes=<found>/<total> rows=<gap pass rows>` (`brief=none` when there is no Brief check heading), then one line per item, `- line <n>: <the row or line>` (the rule a item has no line number), cut at 300 characters like a search snippet. When any report has an open item, this text follows once, after all reports:
 
 ```
 Each line above is work this run can still do. Take each by a route not used yet for it: the primary page, the saved copy (web fetch <url> --grep "<words>"), a second search, or a browser read (web fetch <url> --wait 6000). When a route answers the item, put the finding in the report and tick its Brief check line. When the second route fails too, add a row under Gap pass that names both routes and what each returned, and tick the line as a gap. Then run web check again: the report is done when it prints open=0.
+```
+
+When any item of rules e to h is listed, this block follows (the block above prints only when an item of rules a to d is listed):
+
+```
+For a quote the saved page does not hold: open the saved copy (web fetch <url> --grep "<two or three words of it>"), copy the sentence as the page has it, and correct the finding to what the page says. For a source with no saved copy: fetch it, then check again. A finding that is your own arithmetic or inference is marked own: with the inputs, not quoted.
 ```
 
 A report that cannot be read is a failed input, as a failed URL is for fetch: its line is `# web check file=<path> error="<the system's reason>"`, the other reports still print, and the exit code is 1.
@@ -177,7 +194,7 @@ Exit code: 0 when every report was read and has `open=0`; 1 when any report has 
 
 ## --json
 
-One JSON document on stdout with the same facts as the text form (for search: provider, tried, results; for fetch: one object per URL with status, via, tried, chars, total, truncated, title, file, matches, text; for check: one object per report with file, open, brief ({ticked, total}, or null with no Brief check), rows, items (kind, line, text) and error, and the closing text as message, or null at open=0).
+One JSON document on stdout with the same facts as the text form (for search: provider, tried, results; for fetch: one object per URL with status, via, tried, chars, total, truncated, title, file, matches, text; for check: one object per report with file, open, brief ({ticked, total}, or null with no Brief check), quotes ({found, total}), rows, items (kind, line, text) and error, and the closing text as message, or null at open=0).
 
 ## Out of scope
 
@@ -191,6 +208,7 @@ Crawl, map, structured extract, Exa similar and answer, key health stored betwee
 - Inability is not omission: "could not be read", "couldn't fetch", "can't be opened", "cannot open" and "unable to open" say a route was tried and failed, so neither rule b nor rule c counts them; "did not open", "wasn't fetched" and a bare "not read" still count.
 - check rule b reads only the second-route cell: "S-1/A not opened" in the first-route cell or "not extracted" in the outcome cell is not an item.
 - check rule d counts ticks, not answers: a ticked line whose answer is missing or wrong passes, and a brief item the agent never wrote into the Brief check is not seen. The check holds only as far as the list was written in full before the first search.
+- The quote check (rules e to h) proves that the quoted words are in a page the agent saved, not that the finding follows from them: a wrong conclusion from a right quote passes. A finding written as a paragraph or a table row instead of a list item is not checked one by one: one quote anywhere in the section clears rule e for all of them (their quotes are still checked by f to h). A quote from a page read by another tool than `web fetch` has no saved copy until the page is fetched or saved to a local file and cited by its path. A page that changed since it was saved, or that a provider rendered differently (a table flattened, a footnote moved), can hold the words in another order: copy them from the saved copy.
 - check rule c treats "not read end to end" as open work; a report that read a page in part by grep must say what it read, not that it did not read the page.
 - The cross-line --grep pass runs on 3 adjacent non-empty lines at a time, so `^` and `$` mean the start and end of that stretch, a match must start in its first line and end within it (a phrase longer than about two lines is not found), and a pattern that needs a line break (`\n`) never matches. A page whose single lines are huge (minified text) still costs as much as the line pass does on those lines.
 - A page that formats dates in the browser can show a date one day early through Firecrawl (`--wait`, stealth): the renderer runs in another time zone. Seen 2026-12-02 on the ADGM register entry of eToro (ME) Ltd: five "Effective Date" cells read 15 Oct 2023 through Firecrawl and 16 Oct 2023 through TinyFish and in the page's own HTML. Take a date from a read without `--wait` when that read shows the field.

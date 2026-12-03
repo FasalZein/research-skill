@@ -43,11 +43,44 @@ describe("route order", () => {
     expect(f.execs[0]).toMatchObject({ program: "bird", args: ["--backend", "fxtwitter", "read", "https://x.com/jack/status/20", "--plain"] });
     expect(f.calls.length).toBe(0);
   });
-  test("step 2: bird is not used for a non-status link", async () => {
+  // Measured 2026-12-03: https://x.com/<handle> ended status=ok via=plain-html with a page shell after every
+  // other route gave up. bird reads a profile's recent posts without a login.
+  describe("X profile links", () => {
+    const POSTS = "@jarredsumner (Jarred Sumner):\nfor Bun AoT (a compiler, not ML), I run\ndate: Sat Nov 28 18:29:44 +0000 2026\nurl: https://x.com/jarredsumner/status/2126745370910982561\n";
+    test("a profile link is read through bird user-tweets with --backend fxtwitter: via=bird and the posts", async () => {
+      const f = fakeDeps({ env: KEYS, programs: ["bird"], exec: () => ({ code: 0, stdout: POSTS, stderr: "[info] Looking up @jarredsumner...", timedOut: false }) });
+      const r = await run(f, ["https://x.com/jarredsumner?lang=en"]);
+      expect(r.header).toContain("via=bird");
+      expect(r.out[0]).toContain("for Bun AoT");
+      expect(f.execs[0]).toMatchObject({ program: "bird", args: ["--backend", "fxtwitter", "user-tweets", "jarredsumner", "--plain"] });
+      expect(f.calls).toEqual([]);
+    });
+    test("reserved first segments and non-handles do not use the profile route", async () => {
+      for (const u of ["https://x.com/home", "https://x.com/search?q=bun", "https://x.com/i/flow/login", "https://twitter.com/explore", "https://x.com/settings", "https://x.com/jarred/likes", "https://x.com/a-b"]) {
+        const f = fakeDeps({ programs: ["bird"], on: () => text(LONG_HTML) });
+        await run(f, [u]);
+        expect([u, f.execs.length]).toEqual([u, 0]);
+      }
+    });
+    test("without bird the route is skipped; an x.com page shell from plain-html is not ok", async () => {
+      const shell = "<html><head><title>X</title></head><body>" + "JavaScript is not available. We’ve detected that JavaScript is disabled in this browser. ".repeat(8) + "</body></html>";
+      const f = fakeDeps({ on: () => text(shell) });
+      const r = await run(f, ["https://x.com/jarredsumner"]);
+      expect(f.execs).toEqual([]);
+      expect(r.header).toMatch(/^# web fetch status=blocked url=https:\/\/x\.com\/jarredsumner tried=plain-html:x-shell$/);
+      expect(r.code).toBe(1);
+      // The same page on another host is still judged by length.
+      const g = fakeDeps({ on: () => text(shell) });
+      expect((await run(g, ["https://example.com/jarredsumner"])).header).toContain("status=ok");
+    });
+  });
+  // Amendment 2026-12-03: x.com/jack is now a profile link (bird user-tweets), and plain-html on x.com is
+  // judged x-shell; this test keeps its point with a link that is neither a status nor a profile.
+  test("step 2: bird is not used for a link that is neither a status nor a profile", async () => {
     const f = fakeDeps({ programs: ["bird"], on: () => text(LONG_HTML) });
-    const r = await run(f, ["https://x.com/jack"]);
+    const r = await run(f, ["https://x.com/jack/likes"]);
     expect(f.execs.length).toBe(0);
-    expect(r.header).toContain("via=plain-html");
+    expect(r.header).toContain("tried=plain-html:x-shell");
   });
   test("step 3: a text-like URL is read plainly first with the markdown Accept header; a text answer ends it", async () => {
     const f = fakeDeps({ env: KEYS, on: (c) => (host(c.url) === "raw.githubusercontent.com" ? text("# Readme\nhi", 200, "text/plain; charset=utf-8") : "network") });
