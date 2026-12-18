@@ -380,7 +380,8 @@ function gapRowMatches(item: string, rows: string[]): boolean {
   return rows.some((r) => [...words(r)].some((w) => mine.has(w)));
 }
 
-export function checkReport(report: string, lookup: Lookup = NO_PAGES): CheckResult {
+/** today: the day of the check (YYYY-MM-DD); an "on <date>" of that day is an observation date (rule i). */
+export function checkReport(report: string, lookup: Lookup = NO_PAGES, opts: { today?: string } = {}): CheckResult {
   const lines = report.split(/\r?\n/);
   const fenced = fencedLines(lines);
   const hs = headings(lines, fenced);
@@ -463,7 +464,7 @@ export function checkReport(report: string, lookup: Lookup = NO_PAGES): CheckRes
       if (PAGE_NOT_READ.test(x.text)) open.push({ kind: "gaps-line", line: x.i + 1, text: cut(x.text) });
     }
   });
-  const q = checkQuotes(lines, fenced, headMap, lookup);
+  const q = checkQuotes(lines, fenced, headMap, lookup, opts.today ?? null);
   open.push(...q.items);
   open.sort((a, b) => (a.line ?? 0) - (b.line ?? 0));
   return { open, brief: briefIdx.length === 0 ? null : { ticked, total }, rows, quotes: { found: q.found, total: q.total } };
