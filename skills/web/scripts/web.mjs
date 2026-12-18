@@ -4350,14 +4350,16 @@ var NAMED_NUMBERS = new RegExp([
   String.raw`(?<=\b[A-Z][\p{L}]*[-\s])v?\d+\.\d+\b(?!\.\d)(?!\s*(?:${UNIT_AFTER}))`,
   String.raw`\b(?:ISO(?:\/IEC)?|IEC|EN|RFC|NIST(?:\s+SP)?|SP|SOC|PCI(?:\s+DSS)?|IEEE|ECMA|ANSI|BS|FIPS|CWE|CVE)[\s-]+\d[\d.:-]*(?:\(\w+\))*`,
   String.raw`(?<=\b(?:Regulation|Directive|Decision|Reg\.|Dir\.|No\.?)\s*(?:\((?:EU|EC|EEC|Euratom)\)\s*)?)\d{2,4}\/\d{1,5}(?:\/(?:EU|EC|EEC))?\b`,
+  String.raw`\b(?:19|20)\d{2}\/\d{1,5}(?:\/[A-Z]{2,4})?\b`,
   String.raw`\b\d{1,4}(?:\([0-9a-z]{1,4}\))+`,
-  String.raw`(?:\b(?:Arts?|Articles?|Sec|Sections?|Paras?|Paragraphs?|Recitals?|Annex(?:es)?|Chapters?|Clauses?|Rules?|Tables?|Fig|Figures?|Appendix|Items?|Parts?|Schedules?|Titles?|Points?)\.?|§+)\s*\d+[A-Za-z]?(?:\.\d+)*(?:\s*\([\w.]+\))*(?:\s*(?:,|and|to|-|–)\s*\d+[A-Za-z]?(?:\.\d+)*(?:\s*\([\w.]+\))*)*`
+  String.raw`(?:\b(?:Arts?|Articles?|Sec|Sections?|Paras?|Paragraphs?|Recitals?|Annex(?:es)?|Chapters?|Clauses?|Rules?|Tables?|Fig|Figures?|Appendix|Items?|Parts?|Schedules?|Titles?|Points?)\.?|§+)\s*\(?\d+[A-Za-z]?(?:\.\d+)*(?:\s*\([\w.]+\))*(?:\s*(?:,|and|to|-|–)\s*\d+[A-Za-z]?(?:\.\d+)*(?:\s*\([\w.]+\))*)*`
 ].join("|"), "gu");
-var DATE_WORDS = String.raw`(?:\d{4}-\d{2}-\d{2}|\d{1,2}\s+[A-Za-z]{3,9}\.?,?\s+\d{4}|[A-Za-z]{3,9}\.?\s+\d{1,2},?\s+\d{4})`;
+var DATE_WORDS = String.raw`(?:\d{4}-\d{2}-\d{2}|\d{1,2}\.\d{1,2}\.\d{4}|\d{1,2}\s+[A-Za-z]{3,9}\.?,?\s+\d{4}|[A-Za-z]{3,9}\.?\s+\d{1,2},?\s+\d{4})`;
 var SOURCE_LABELS = new RegExp([
   String.raw`(?<=\b(?!(?:In|By|On|From|Since|Until|As|At|For|Of|To|After|Before|During|And|Or|The|A|An|Q[1-4]|H[12]|FY|CY|Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec|January|February|March|April|June|July|August|September|October|November|December)\b)[A-Z][\p{L}'’-]+(?:\s+et\s+al\.?)?(?:\s+and\s+[A-Z][\p{L}'’-]+)?\s)(?:19|20)\d{2}\b(?![\s-]*(?:%|-\d))(?!\s*(?:${UNIT_AFTER}))`,
   String.raw`\b(?:key\s+)?findings?\s+#?\d{1,9}(?:\s*(?:,|and|-|–|to)\s*#?\d{1,9})*`,
   String.raw`\bNo\.\s*\d+`,
+  String.raw`(?<=\b[A-Z][\p{L}\p{N}'’.-]*(?:\s+et\s+al\.?)?\s)\((?:19|20)\d{2}[a-z]?\)`,
   String.raw`\b(?:COM|SWD|C|JOIN)\s*\(\d{4}\)\s*\d+`,
   String.raw`(?<![\p{L}\p{N}])#\d+`,
   String.raw`\blines?\s+\d+(?:\s*(?:-|–|to|and)\s*\d+)?`,
@@ -4370,12 +4372,12 @@ function authored(rest) {
 }
 var REF_GROUP = /\((?:see |cf\.? )?(?:(?:key )?findings? |KF )?#?\d{1,9}(?:\s*(?:,|-|–|and|to)\s*#?\d{1,9})*\)|\b(?:see|cf\.?)\s+#?\d{1,9}(?:\s*(?:,|-|–|and|to)\s*#?\d{1,9})*/gi;
 function claimText(rest, ids) {
-  return rest.replace(/^\s*(?:[-*+]|\d{1,9}[.)])\s/, " ").replace(/!?\[[^\]\n]*\]\([^)\n]*\)/g, " ").replace(/https?:\/\/\S+/gi, " ").replace(REF_GROUP, (m) => {
+  return rest.replace(/^\s*(?:[-*+]|\d{1,9}[.)])\s/, " ").replace(/!?\[[^\]\n]*\]\([^)\n]*\)/g, " ").replace(/https?:\/\/\S+/gi, " ").replace(NAMED_NUMBERS, " ").replace(REF_GROUP, (m) => {
     const ns = [...m.matchAll(/\d{1,9}/g)].map((x) => Number(x[0]));
     const range = /\d\s*(?:-|–|to)\s*#?\d/.test(m);
     const all = range ? ns.length === 2 && Array.from({ length: Math.max(0, ns[1] - ns[0] + 1) }, (_, i) => ns[0] + i).every((n) => ids.has(n)) : ns.every((n) => ids.has(n));
     return all && ns.length > 0 ? " " : m;
-  }).replace(/\barXiv:?\s*\d{4}\.\d{4,5}(?:v\d+)?\b|\b10\.\d{4,9}\/\S+/gi, " ").replace(NAMED_NUMBERS, " ").replace(SOURCE_LABELS, " ").replace(/(^|[\s(`])(?:~|\.{1,2})?\/[^\s`)]+/g, "$1 ").replace(/\b(?:read|accessed|retrieved|fetched|checked)(?: on)?:?\s+(?:\d{4}-\d{2}-\d{2}|\d{1,2}\s+[A-Za-z]{3,9}\.?,?\s+\d{4}|[A-Za-z]{3,9}\.?\s+\d{1,2},?\s+\d{4})(?:[ T]\d{1,2}:\d{2}(?::\d{2})?\s*(?:UTC|Z)?)?/gi, " ");
+  }).replace(/\barXiv:?\s*\d{4}\.\d{4,5}(?:v\d+)?\b|\b10\.\d{4,9}\/\S+/gi, " ").replace(SOURCE_LABELS, " ").replace(/(^|[\s(`])(?:~|\.{1,2})?\/[^\s`)]+/g, "$1 ").replace(/\b(?:read|accessed|retrieved|fetched|checked)(?: on)?:?\s+(?:\d{4}-\d{2}-\d{2}|\d{1,2}\s+[A-Za-z]{3,9}\.?,?\s+\d{4}|[A-Za-z]{3,9}\.?\s+\d{1,2},?\s+\d{4})(?:[ T]\d{1,2}:\d{2}(?::\d{2})?\s*(?:UTC|Z)?)?/gi, " ");
 }
 function checkQuotes(lines, fenced, headings, lookup) {
   const items = [];

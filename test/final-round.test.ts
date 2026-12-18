@@ -72,3 +72,8 @@ test("J: only an own: the finding itself writes exempts it, not one inside its q
   expect(i("Reported 7 deaths.", "They made the decision on their own: no intervention was allowed.")).toEqual(["number-not-in-quote"]);
   expect(i("Reported 7 deaths. own: 3 + 4 from the table", "They made the decision on their own: no intervention was allowed.")).toEqual([]);
 });
+
+test("I, replay follow-up: labels the stricter reading must still skip", () => {
+  for (const c of ["Pre-Route (2026) routes first at $83.", "Gollapudi et al. (2026) report $83.", "Regulation 2026/1744 sets $83.", "The record 2025/0359/COD at $83.", "Art. 52(1)-(6) and 52(5) apply at $83.", "Page updated 7.12.2026 shows $83.", "Guidelines para. (111) at $83."]) expect([c, i(c)]).toEqual([c, []]);
+  expect(i("In (2026) the price was $83.")).toEqual(["number-not-in-quote"]);
+});
