@@ -19,7 +19,8 @@ export function tempBase(env: Env): string | null {
   return nonEmptyAbs(env.TMPDIR) ?? nonEmptyAbs(env.TEMP) ?? nonEmptyAbs(env.TMP) ?? (isAbsolute(sys) ? sys : null);
 }
 
-function userTag(): string {
+/** This user's id (uid, else name) as a file-name part, for per-user folders under a shared temp root. */
+export function userTag(): string {
   try {
     const u = userInfo();
     return String(u.uid >= 0 ? u.uid : u.username).replace(/[^a-z0-9._-]/gi, "_");

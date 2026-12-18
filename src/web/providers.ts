@@ -50,12 +50,27 @@ export function makeEnvRedactor(env: Record<string, string | undefined>): (s: st
 }
 
 /**
+ * Every key value this snapshot can see, one union for every sink: the built-in five variables (also when the
+ * settings give their provider other keys, and MONID_API_KEY, which no provider entry names), every variable
+ * the settings name, and every literal key in the settings.
+ */
+export function secretValues(deps: Deps): string[] {
+  const vars = secretVars(deps).flatMap((v) => resolveKeys([`$${v}`], deps.env));
+  return [...new Set([...vars, ...allKeys(deps)])];
+}
+
+/**
  * Replaces every configured key value with *** so no key can reach the output or the cache: as written,
  * JSON-escaped and percent-encoded. Keys from the settings are at least MIN_KEY_CHARS long; variable keys
  * under 4 characters are not redacted (they would erase ordinary text) and are no real API keys.
  */
 export function makeRedactor(deps: Deps): (s: string) => string {
-  return redactorFor(allKeys(deps));
+  return redactorFor(secretValues(deps));
+}
+
+/** True when s holds a key value of this snapshot in any form the redactor masks (as written, JSON-escaped, percent-encoded). */
+export function holdsKey(deps: Deps, s: string): boolean {
+  return makeRedactor(deps)(s) !== s;
 }
 
 /** Masks each key as written, JSON-escaped and percent-encoded (every key in use is at least MIN_KEY_CHARS long). */
@@ -149,11 +164,20 @@ function isTimeout(e: unknown): boolean {
   return name === "TimeoutError" || name === "AbortError";
 }
 
+/**
+ * One HTTP request. A provider API call (no redirect asked) never follows a redirect: its key header must not
+ * go to another origin, so a 3xx answer is the error "provider-redirect". Page reads ask redirect "follow".
+ */
 export async function httpCall(deps: Deps, url: string, init: RequestInit, timeoutMs: number): Promise<HttpResult> {
   try {
     const timeout = AbortSignal.timeout(timeoutMs);
     const signal = deps.signal ? AbortSignal.any([timeout, deps.signal]) : timeout;
-    const res = await deps.http(url, { ...init, signal });
+    const redirect = init.redirect ?? "manual";
+    const res = await deps.http(url, { ...init, redirect, signal });
+    if (redirect !== "follow" && (res.type === "opaqueredirect" || (res.status >= 300 && res.status < 400))) {
+      await res.body?.cancel().catch(() => undefined);
+      return { kind: "error", detail: "provider-redirect" };
+    }
     const body = await res.text();
     return { kind: "response", status: res.status, contentType: res.headers.get("content-type") ?? "", body, retryAfter: res.headers.get("retry-after") };
   } catch (e) {
@@ -170,10 +194,6 @@ export function turnOf(deps: Deps, provider: string, n: number): number {
   return t ?? Math.floor(deps.random() * n);
 }
 
-/**
- * One call with the provider's keys taken in turn: the turn's key first; 401 or 402 go on to the next key
- * until every key was tried (spec "Keys"). 429 comes back to the caller, which waits and moves on.
- */
 /**
  * One provider call, its decisions taken by the call machine (call-machine.ts): the keys in turn order
  * (keyless providers: one attempt), 401/402 to the next key while keys and the call's one time budget last,
@@ -274,13 +294,31 @@ export function toDate(v: unknown): string | null {
   const t = v.trim();
   const m = /^(\d{4})-(\d{2})-(\d{2})(.*)$/.exec(t);
   if (!m) return null;
-  const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
-  const day = new Date(Date.UTC(y, mo - 1, d));
-  if (day.getUTCFullYear() !== y || day.getUTCMonth() !== mo - 1 || day.getUTCDate() !== d) return null;
+  if (!isCalendarDay(Number(m[1]), Number(m[2]), Number(m[3]))) return null;
   if (m[4] === "") return `${m[1]}-${m[2]}-${m[3]}`;
   if (!/^[T ]\d{2}:\d{2}/.test(m[4]!)) return null;
   const inst = Date.parse(t.replace(" ", "T"));
   return Number.isNaN(inst) ? null : new Date(inst).toISOString().slice(0, 10);
+}
+
+/** True when y-m-d is a real day of the proleptic Gregorian calendar (no rollover: 2026-02-30 is not one). */
+export function isCalendarDay(y: number, m: number, d: number): boolean {
+  if (![y, m, d].every(Number.isInteger) || y < 1 || y > 9999 || m < 1 || m > 12 || d < 1) return false;
+  return d <= new Date(Date.UTC(2000, m, 0)).getUTCDate() - (m === 2 && !(y % 4 === 0 && (y % 100 !== 0 || y % 400 === 0)) ? 1 : 0);
+}
+
+/** A YYYY-MM-DD string that is a real calendar day. */
+export function isIsoDay(s: string): boolean {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
+  return m !== null && isCalendarDay(Number(m[1]), Number(m[2]), Number(m[3]));
+}
+
+/** Crossref date-parts: [year], [year, month] or [year, month, day], each part present a real calendar value. */
+export function crossrefDate(parts: unknown): string | null {
+  if (!Array.isArray(parts) || parts.length === 0 || parts.length > 3 || parts.some((n) => typeof n !== "number" || !Number.isInteger(n))) return null;
+  const [y, m = 1, d = 1] = parts as number[];
+  if (!isCalendarDay(y!, m, d)) return null;
+  return (parts as number[]).map((n, i) => (i === 0 ? String(n).padStart(4, "0") : String(n).padStart(2, "0"))).join("-");
 }
 
 function str(v: unknown): string {
@@ -440,10 +478,14 @@ export async function fetchFirecrawl(deps: Deps, url: string, stealth: boolean, 
     success?: boolean;
     data?: { markdown?: string; metadata?: { statusCode?: number; title?: string | string[] } };
   } | undefined;
-  if (!body || body.success !== true || !body.data) return { kind: "error", detail: "provider-error" };
-  const meta = body.data.metadata ?? {};
-  const title = Array.isArray(meta.title) ? (meta.title[0] ?? "") : (meta.title ?? "");
-  return { kind: "page", status: typeof meta.statusCode === "number" ? meta.statusCode : 200, text: body.data.markdown ?? "", title };
+  if (!isRec(body) || body.success !== true || !isRec(body.data)) return { kind: "error", detail: "provider-error" };
+  // Every field is checked: a malformed answer is this route's failure, never a throw in the judge.
+  const meta: Record<string, unknown> = isRec(body.data.metadata) ? body.data.metadata : {};
+  const t0 = Array.isArray(meta.title) ? meta.title[0] : meta.title;
+  const md = body.data.markdown;
+  if (md !== undefined && md !== null && typeof md !== "string") return { kind: "error", detail: "provider-error" };
+  const title = typeof t0 === "string" ? t0 : "";
+  return { kind: "page", status: typeof meta.statusCode === "number" ? meta.statusCode : 200, text: md ?? "", title };
 }
 
 const UA = "Mozilla/5.0 (compatible; web-fetch/1.0; +https://github.com/)";
@@ -482,6 +524,8 @@ export async function fetchPlainHtml(deps: Deps, url: string): Promise<RouteAnsw
 }
 
 export const BROWSER_TITLE_TIMEOUT_MS = 10_000;
+/** The session close after the route, the one step allowed past the route's deadline. */
+export const BROWSER_CLOSE_TIMEOUT_MS = 5_000;
 
 let browserQueue: Promise<unknown> = Promise.resolve();
 
@@ -489,34 +533,37 @@ let browserQueue: Promise<unknown> = Promise.resolve();
 export function fetchBrowser(deps: Deps, url: string, wait: number | null): Promise<RouteAnswer> {
   const run = async (): Promise<RouteAnswer> => {
     const session = `web-${deps.pid}`;
-    const t = deps.fetchTimeoutMs;
-    const start = deps.now();
-    // The wait counts inside the route's time: later steps get what is left of it.
-    const left = () => Math.max(1, t - (deps.now() - start));
+    // One deadline for the whole route: probe, open, wait, title and body share fetchTimeoutMs, and no step
+    // starts once it has passed. Only the session close runs after it, bounded by BROWSER_CLOSE_TIMEOUT_MS.
+    const deadline = deps.now() + deps.fetchTimeoutMs;
+    const left = () => deadline - deps.now();
+    const over = () => left() <= 0 || deps.signal?.aborted === true;
     // The browser reports no HTTP status: probe it by plain HTTP first, so a 404 or 410 ends as missing.
-    const probe = await httpCall(deps, url, { headers: { Accept: "text/html, */*;q=0.5", "User-Agent": UA }, redirect: "follow" }, t);
+    const probe = await httpCall(deps, url, { headers: { Accept: "text/html, */*;q=0.5", "User-Agent": UA }, redirect: "follow" }, left());
     if (probe.kind === "response" && (probe.status === 404 || probe.status === 410)) {
       return { kind: "page", status: probe.status, text: "", title: "" };
     }
-    if (deps.signal?.aborted) return { kind: "timeout" };
+    if (over()) return { kind: "timeout" };
+    let opened = false;
     try {
-      const open = await deps.exec("agent-browser", ["--session", session, "open", url], t, deps.signal);
-      if (open.timedOut) return { kind: "timeout" };
+      opened = true;
+      const open = await deps.exec("agent-browser", ["--session", session, "open", url], left(), deps.signal);
+      if (open.timedOut || over()) return { kind: "timeout" };
       if (open.code !== 0) return { kind: "error", detail: "browser-open" };
       if (wait !== null) {
         if (wait >= left()) return { kind: "timeout" };
         const w = await deps.exec("agent-browser", ["--session", session, "wait", String(wait)], left(), deps.signal);
-        if (w.timedOut) return { kind: "timeout" };
+        if (w.timedOut || over()) return { kind: "timeout" };
         if (w.code !== 0) return { kind: "error", detail: "browser-wait" };
       }
       const title = await deps.exec("agent-browser", ["--session", session, "get", "title"], Math.min(BROWSER_TITLE_TIMEOUT_MS, left()), deps.signal);
-      if (title.timedOut) return { kind: "timeout" };
+      if (title.timedOut || over()) return { kind: "timeout" };
       const body = await deps.exec("agent-browser", ["--session", session, "get", "text", "body"], left(), deps.signal);
-      if (body.timedOut) return { kind: "timeout" };
+      if (body.timedOut || over()) return { kind: "timeout" };
       if (body.code !== 0) return { kind: "error", detail: "browser-text" };
       return { kind: "page", status: 200, text: body.stdout.trim(), title: title.code === 0 ? title.stdout.trim() : "" };
     } finally {
-      await deps.exec("agent-browser", ["--session", session, "close"], 15000);
+      if (opened) await deps.exec("agent-browser", ["--session", session, "close"], BROWSER_CLOSE_TIMEOUT_MS);
     }
   };
   const p = browserQueue.then(run, run);
@@ -728,7 +775,6 @@ export interface RetractionResult {
   status: "retracted" | "notice" | "none" | "not-found" | "error";
   notices: Array<{ type: string; doi: string; date: string | null }>;
   detail: string;
-  /** Retry-After of a 429, for the wait before the next DOI. */
   /** After a 429: the wait before the next DOI, decided by the call machine. */
   waitMs?: number;
 }
@@ -783,8 +829,8 @@ export async function checkRetraction(deps: Deps, rawDoi: string): Promise<Retra
       if (u.updated !== undefined) {
         const parts = (u.updated as { "date-parts"?: unknown } | undefined)?.["date-parts"];
         const first = Array.isArray(parts) && Array.isArray(parts[0]) ? (parts[0] as unknown[]) : null;
-        if (!first || first.length === 0 || first.length > 3 || first.some((n) => typeof n !== "number" || !Number.isInteger(n))) return fail("bad-answer: a notice date");
-        date = (first as number[]).map((n, i) => (i === 0 ? String(n) : String(n).padStart(2, "0"))).join("-");
+        date = crossrefDate(first);
+        if (date === null) return fail("bad-answer: a notice date");
       }
       notices.push({ type, doi: noticeDoi, date });
     }
@@ -873,7 +919,8 @@ export function xDate(v: unknown): string | null {
   const m = /^[A-Za-z]{3} ([A-Za-z]{3}) (\d{2}) (\d{2}):(\d{2}):(\d{2}) ([+-]\d{4}) (\d{4})$/.exec(v.trim());
   if (!m) return null;
   const mon = MONTHS.indexOf(m[1]!.toLowerCase());
-  if (mon === -1) return null;
+  if (mon === -1 || !isCalendarDay(Number(m[7]), mon + 1, Number(m[2]))) return null;
+  if (Number(m[3]) > 23 || Number(m[4]) > 59 || Number(m[5]) > 60 || Number(m[6]!.slice(1, 3)) > 23 || Number(m[6]!.slice(3)) > 59) return null;
   // The sign comes from the character itself, so -0030 is thirty minutes west, not east.
   const sign = m[6]!.startsWith("-") ? -1 : 1;
   const off = sign * (Number(m[6]!.slice(1, 3)) * 60 + Number(m[6]!.slice(3))) * 60_000;
@@ -889,12 +936,12 @@ function xHit(x: Record<string, unknown>): SearchHit {
   return { title: user ? `@${user}` : "X post", url, date: xDate(x.createdAt ?? x.created_at ?? x.date), snippet: str(x.text ?? x.full_text) };
 }
 
-/** Public X search through browse-x (no login; it reads through mdfromx.com). A 429 or 503 keeps its Retry-After. */
 /** The whole Retry-After value printed in a CLI's error output (seconds or an HTTP date), or null. */
 export function retryAfterIn(text: string): string | null {
   return /^retry-after:\s*(.+?)\s*$/im.exec(text)?.[1] ?? null;
 }
 
+/** Public X search through browse-x (no login; it reads through mdfromx.com). A 429 or 503 keeps its Retry-After. */
 export async function searchBrowseX(deps: Deps, q: SearchRequest, provider = "browse-x"): Promise<SearchCall> {
   const f = browseXScript(deps);
   if (f === null) return { kind: "skip", http: "no-tool" };
@@ -934,7 +981,6 @@ export async function searchArxiv(deps: Deps, q: SearchRequest, provider = "arxi
   return { kind: "hits", hits: hits.flatMap((h) => { const u = webUrl(h.url); return u !== null && arxivId(u) !== null && /^https:\/\/arxiv\.org\/abs\//.test(u) ? [{ ...h, url: u }] : []; }) };
 }
 
-/** The arXiv id of an arxiv.org or alphaxiv.org paper link, or null. */
 /**
  * The arXiv id of a paper link: host arxiv.org (abs, pdf) or alphaxiv.org (abs, overview) and exactly one id
  * segment as the path (a version suffix allowed). Text inside a query never counts.

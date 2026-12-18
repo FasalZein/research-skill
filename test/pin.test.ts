@@ -19,14 +19,16 @@ async function fetchPin(f: ReturnType<typeof fakeDeps>, args: string[]) {
 }
 
 describe("fetch --pin", () => {
-  test("the header names the copy, and the copy is the cache file", async () => {
+  test("the header names the copy, and the copy is the cache file without its machine path (file=)", async () => {
     const ev = join(scratch("pin-run-"), "evidence");
     const f = fakeDeps({ on: () => text(HTML("The fee is $25 per month for each seat.")) });
     const r = await fetchPin(f, ["https://www.example.org/pricing", "--pin", ev, "--max-chars", "50"]);
     expect(r.code).toBe(0);
     expect(r.headers[0]).toContain(" pin=./evidence/example-org-pricing.md");
     const copy = readFileSync(join(ev, "example-org-pricing.md"), "utf8");
-    expect(copy).toBe(readFileSync(cachePath(f.deps.env, "https://www.example.org/pricing")!, "utf8"));
+    const cached = readFileSync(cachePath(f.deps.env, "https://www.example.org/pricing")!, "utf8");
+    expect(cached.split("\n")[0]).toContain(" file=");
+    expect(copy).toBe(cached.replace(/ file=[^\n]*/, ""));
   });
 
   test("a cache hit pins too, into the same name; without --pin the header has no pin field", async () => {

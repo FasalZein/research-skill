@@ -1,5 +1,5 @@
 // web search: provider order, fallback and output.
-import { canDo, entryOf, loaded, missing, serviceId, type SearchCall, type SearchHit, type SearchRequest, searchWith } from "./providers.ts";
+import { canDo, entryOf, loaded, makeRedactor, missing, serviceId, type SearchCall, type SearchHit, type SearchRequest, searchWith } from "./providers.ts";
 import { type Kind, orderFor } from "./settings.ts";
 import type { Deps, SearchProvider } from "./types.ts";
 
@@ -49,10 +49,12 @@ export async function runSearch(
   const skipped: string[] = [];
   const exhausted = new Set<string>();
   const warnings: string[] = [];
+  // Hits are masked whole, before any line is cut short (shapeHit): a cut key would escape the mask.
+  const redact = makeRedactor(deps);
   const answered = (p: SearchProvider, hits: SearchHit[]): SearchResult => ({
     provider: p,
     tried,
-    results: hits.slice(0, q.n),
+    results: hits.slice(0, q.n).map((h) => ({ title: redact(h.title), url: redact(h.url), date: h.date, snippet: redact(h.snippet) })),
     requested: q.n,
     sinceIgnored: q.since !== null && !datesHonoured(deps, p),
     untilIgnored: q.until !== null && !datesHonoured(deps, p),
@@ -62,6 +64,8 @@ export async function runSearch(
   // Index in tried of the last provider that answered with zero results: when no provider has results it
   // answers the search (results=0, exit 0), also after later providers failed.
   let zeroAt = -1;
+  // The one dispatch rule, used for the run and for the warning's trying=: set up, and its service not used up.
+  const eligible = (x: SearchProvider) => !exhausted.has(serviceId(deps, x)) && missing(deps, x, "search") === null;
   for (let i = 0; i < order.length; i++) {
     const p = order[i]!;
     if (exhausted.has(serviceId(deps, p))) {
@@ -99,7 +103,7 @@ export async function runSearch(
     tried.push({ provider: p, http });
     if (/^(401|402|429|timeout)$/.test(http)) exhausted.add(serviceId(deps, p));
     if (zero) zeroAt = tried.length - 1;
-    const next = order.slice(i + 1).find((x) => missing(deps, x, "search") === null);
+    const next = order.slice(i + 1).find(eligible);
     if (next !== undefined || !zero) {
       const line = `WARN provider=${p} ${zero ? "results=0" : `http=${http}`} trying=${next ?? "none"}`;
       warnings.push(line);

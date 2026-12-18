@@ -100,12 +100,14 @@ describe("6: no key is printed", () => {
     expect(seen).toContain("leak");
     for (const k of Object.values(KEYS)) expect(seen).not.toContain(k);
   });
-  test("an internal error is one redacted line on stderr, not a stack trace", async () => {
+  test("an internal error in one URL is that URL's failed header (redacted, no stack trace)", async () => {
     const f = fakeDeps({ env: KEYS, on: () => text(LONG_HTML) });
     f.deps.now = () => { throw new Error(`now failed ${KEYS.EXA_API_KEY}`); };
     const r = await run(f, [PAGE]);
     expect(r.code).toBe(1);
-    expect(r.err).toEqual(["web: internal error: now failed ***"]);
+    expect(r.err).toEqual([]);
+    expect(r.all()).toBe(`# web fetch status=failed url=${PAGE} tried=- reason=internal-error`);
+    expect(r.all()).not.toContain(KEYS.EXA_API_KEY);
   });
 });
 
