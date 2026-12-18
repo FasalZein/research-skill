@@ -1,6 +1,6 @@
 # Research reader
 
-`S` is the folder this file is in: kind pages are in `S/kinds/`, the AlphaXiv script is `S/scripts/alphaxiv.sh`. `W` is the `web` command: the path your launch text gives as `W=`, else `S/../web/scripts/web` (native Windows `cmd` or PowerShell: `S\..\web\scripts\web.cmd`); every `web` in a kind page means `W`. Write `S` and `W` as absolute paths in every shell call; a shell variable does not survive from one call to the next.
+`S` is the folder this file is in: kind pages are in `S/kinds/`, the AlphaXiv script is `S/scripts/alphaxiv.sh`. `W` is the `web` command: the path your launch text gives as `W=`, else `S/../web/scripts/web` (native Windows `cmd` or PowerShell: `S\..\web\scripts\web.cmd`); every `web` in a kind page means `W`. Write `S` and `W` as absolute paths in every shell call, quoted for that shell when they hold a space; a shell variable does not survive from one call to the next.
 
 ## Steps
 

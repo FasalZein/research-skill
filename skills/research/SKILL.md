@@ -25,7 +25,10 @@ A focused question is one brief. A question with independent angles (each answer
 
 ## 3. Launch
 
-Before the first launch of a run, run `W providers`. Each order line lists ready providers by name and unready ones in brackets with the reason, `(exa: no-key)`. A brief is ready when the order its job uses has a name outside brackets: `search order:` for general web search, `kind papers: search` for papers (ready with no key). For a brief that is not ready, tell the user the bracketed providers of that order and what each needs (the key variable or program the provider line names), and launch the ready briefs meanwhile.
+Before the first launch of a run, run `W providers`. Each brief's job reads one segment of its output: the `search order:` line for general web search; for papers, the part of the `kind papers:` line between `search` and `;`; for X, that part of the `kind x:` line. A segment lists ready providers by name and unready ones in brackets with the reason, `(exa: no-key)`. A brief is ready when its segment holds a name outside brackets; the default papers order is ready with no key. For a brief that is not ready, launch the ready briefs meanwhile and tell the user:
+
+- an empty segment (`none`, or nothing before `;`): the settings file lists no provider for that job; add providers to that list in the settings file (its path is on the first line of `W providers`).
+- otherwise: the bracketed providers of that segment and what each needs (the key variable or program its provider line names).
 
 Every launched reader gets the same launch text, paths filled in:
 
