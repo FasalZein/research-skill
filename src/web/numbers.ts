@@ -1,16 +1,21 @@
 // web check, rule i (research-skill v1 repair): every number and date in a Key Findings item stands in that
 // item's quote, or the item is marked own: with its inputs. Pure: text in, number and date tokens out.
 
+import { isCalendarDay } from "./calendar.ts";
+
 /** A number or a date as written, with the key two spellings of one value share. */
 export interface NumToken {
   raw: string;
   kind: "number" | "date";
   /**
-   * "d:YYYY-MM-DD" for a date; "n:<sign><digits>e<exponent><unit>" for a number: the exact signed decimal
+   * "d:YYYY-MM-DD" for a date; "x:<raw, lower case>" for a date written with a month and day in range that
+   * no calendar has (2026-02-30, 31 April 2026): only the same spelling holds it; "n:<sign><digits>e<exponent><unit>" for a number: the exact signed decimal
    * value (multipliers applied, grouping commas dropped, no rounding) and "%" for a percentage, so 34% and
    * 34 are different values.
    */
   key: string;
+  /** Offset of raw in the text it was read from. */
+  at: number;
 }
 
 const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
@@ -121,8 +126,13 @@ function pad(n: number): string {
   return String(n).padStart(2, "0");
 }
 
+/**
+ * The key of a date: "d:..." for a real day; "x" for a month and day in range that the calendar lacks
+ * (2026-02-30), so its parts are not read as separate figures; null for no date at all (month 13).
+ */
 function dateKey(y: number, m: number, d: number): string | null {
   if (m < 1 || m > 12 || d < 1 || d > 31) return null;
+  if (!isCalendarDay(y, m, d)) return "x";
   return "d:" + y + "-" + pad(m) + "-" + pad(d);
 }
 
@@ -154,7 +164,7 @@ export function extractNumbers(text: string, words: "all" | "counts" | "none" = 
     for (const m of [...rest.matchAll(re)]) {
       const key = f(m as RegExpExecArray);
       if (key === null) continue;
-      out.push({ raw: m[0], kind: "date", key });
+      out.push({ raw: m[0], kind: "date", key: key === "x" ? "x:" + m[0].toLowerCase().replace(/\s+/g, " ") : key, at: m.index! });
       rest = blank(rest, m.index!, m[0].length);
     }
   };
@@ -170,7 +180,7 @@ export function extractNumbers(text: string, words: "all" | "counts" | "none" = 
     const unit = (m[4] ?? "").toLowerCase();
     const percent = unit === "%" || unit.startsWith("per");
     const exp = (MULT.get(unit) ?? 0) - frac.length;
-    out.push({ raw: m[0], kind: "number", key: exactKey(m[1] !== undefined, int + frac, exp, percent ? "%" : "") });
+    out.push({ raw: m[0], kind: "number", key: exactKey(m[1] !== undefined, int + frac, exp, percent ? "%" : ""), at: m.index! });
   }
   if (words !== "none") {
     WORD_RUN.lastIndex = 0;
@@ -182,7 +192,7 @@ export function extractNumbers(text: string, words: "all" | "counts" | "none" = 
         // The percent belongs to the last quantity of the run only.
         const pct = percent && k === qs.length - 1;
         if (words === "counts" && q.value === 1 && q.words === 1 && !pct) return;
-        out.push({ raw: pct ? run.slice(q.start) + m[1] : run.slice(q.start, q.end), kind: "number", key: exactKey(false, String(q.value), 0, pct ? "%" : "") });
+        out.push({ raw: pct ? run.slice(q.start) + m[1] : run.slice(q.start, q.end), kind: "number", key: exactKey(false, String(q.value), 0, pct ? "%" : ""), at: m.index! + q.start });
       });
     }
   }
@@ -194,7 +204,7 @@ export function quoteKeys(quote: string): Set<string> {
   const keys = new Set<string>();
   for (const t of extractNumbers(quote, "all")) {
     keys.add(t.key);
-    if (t.kind === "date") for (const part of t.key.slice(2).split("-")) keys.add(intKey(Number(part)));
+    if (t.key.startsWith("d:")) for (const part of t.key.slice(2).split("-")) keys.add(intKey(Number(part)));
   }
   return keys;
 }
@@ -243,6 +253,10 @@ export function ownCounts(text: string): Set<number> {
   return out;
 }
 
+// A unit right after a number or before it: what makes "3 dollars" or "USD 3" a quantity, not a count.
+const UNIT_NEXT = /^\s*(?:%|per\s?cent(?![\p{L}])|(?:thousand|million|billion|trillion|bn|mn|k|m|b|t|x|times|kg|g|mg|lbs?|oz|tons?|tonnes?|km|cm|mm|mi|miles?|ft|feet|kb|mb|gb|tb|ms|s|h|min|secs?|seconds?|minutes?|hours?|days?|weeks?|months?|years?|usd|eur|gbp|dollars?|euros?|pounds?|cents?|per)(?![\p{L}\p{N}])|\/)/iu;
+const UNIT_BEFORE = /(?:(?<![\p{L}])(?:USD|EUR|GBP|US\$)|[$€£])\s*$/u;
+
 /**
  * The numbers and dates of a finding that its quotes do not hold, each raw spelling once. own: the finding's
  * own text (links taken out), whose counts (ownCounts) supply a count word of the same value.
@@ -257,10 +271,12 @@ export function numbersNotInQuotes(finding: string, quotes: string[], own = ""):
   const missing: string[] = [];
   for (const t of extractNumbers(finding, "counts")) {
     if (have.has(t.key) || missing.includes(t.raw.trim())) continue;
+    // A unit beside the token ("3 dollars", "three kg", "USD 3") makes it a quantity, not a count of items.
+    const unit = UNIT_NEXT.test(finding.slice(t.at + t.raw.length)) || UNIT_BEFORE.test(finding.slice(0, t.at));
     // A list length is a count only: a plain number or count word, not a price, a decimal or a percentage.
-    if (listed.has(t.key) && /^(?:\d{1,9}|\p{L}[\p{L}\s-]*)$/u.test(t.raw.trim())) continue;
+    if (!unit && listed.has(t.key) && /^(?:\d{1,9}|\p{L}[\p{L}\s-]*)$/u.test(t.raw.trim())) continue;
     // A count in words (two, three) the finding's own list or finding references show.
-    if (/^\p{L}/u.test(t.raw) && derived.has(t.key)) continue;
+    if (!unit && /^\p{L}/u.test(t.raw) && derived.has(t.key)) continue;
     missing.push(t.raw.trim());
   }
   return missing;

@@ -19,16 +19,32 @@ export interface Parsed {
  * One left-to-right pass over an answer: items ("(3)", "(1-3, 5)", "finding 2 and 4", "#7", "gap",
  * "20 to 24") joined by separators, consumed whole before anything else is looked at; it ends at the end
  * of the text or at a note ("(source)", "; prose", ", prose", " - prose"). It returns "malformed" for an
- * answer that started and broke: a bad ID ("6a"), a backwards range, or a list that runs on into a bad ID;
+ * answer that started and broke: a bad ID ("6a"), a backwards or unfinished range ("2-)"), a group of IDs
+ * that never closes ("(2, #1"), or a list that runs on into a bad ID;
  * null when the text is no answer (no item, or prose right after the items).
  */
 export function parseAnswer(s: string): { refs: Parsed; end: number } | "malformed" | null {
+  const r = parseRefs(s);
+  if (r === null || r === "malformed") return r;
+  const tail = s.slice(r.end);
+  // What may follow an answer: nothing, a full stop, or a note.
+  if (/^\s*\.?\s*$/u.test(tail) || /^\s*(?:\(|[;,]\s*[\p{L}"'“]|\s(?:-|–|—)\s|(?:–|—)\s*)/u.test(tail)) return r;
+  return null;
+}
+
+/**
+ * The finding references at the start of s, read with the answer grammar but with no rule for what follows
+ * them: end is where the last item stops. inline (a reference inside a finding's prose, rule i): no "gap"
+ * item and no further parenthesised group after the first item, so "finding 2 (2026)" reads "finding 2" only.
+ * "malformed" for a reference that started and broke, as parseAnswer; null when s starts with no item.
+ */
+export function parseRefs(s: string, inline = false): { refs: Parsed; end: number } | "malformed" | null {
   const refs: Parsed = { numbers: new Set(), ranges: [], gap: false };
   let i = 0;
   let items = 0;
   const atom = (): boolean | null => {
     const rest = s.slice(i);
-    const g = GAP_RE.exec(rest);
+    const g = inline ? null : GAP_RE.exec(rest);
     if (g) {
       refs.gap = true;
       i += g[0].length;
@@ -51,7 +67,10 @@ export function parseAnswer(s: string): { refs: Parsed; end: number } | "malform
         i = j;
         return true;
       }
-      if (BAD_ID_RE.test(s.slice(j + sep[0].length))) return null;
+      const after = s.slice(j + sep[0].length);
+      if (BAD_ID_RE.test(after)) return null;
+      // A range left unfinished ("2-)", "3-, #1", "3 to" at the end) is a broken answer, not a note.
+      if (/^\s*(?:$|[),;&+])/u.test(after)) return null;
     }
     refs.numbers.add(lo);
     i = j;
@@ -60,6 +79,7 @@ export function parseAnswer(s: string): { refs: Parsed; end: number } | "malform
   const item = (): boolean | null => {
     if (s[i] !== "(") return atom();
     const open = i;
+    const kept = { numbers: new Set(refs.numbers), ranges: [...refs.ranges], gap: refs.gap };
     i++;
     while (s[i] === " ") i++;
     let n = 0;
@@ -85,7 +105,12 @@ export function parseAnswer(s: string): { refs: Parsed; end: number } | "malform
       i++;
       return true;
     }
-    i = open; // not an answer group: a note
+    // A group that started with an ID and never closes ("(2, #1") is a broken answer, not a note.
+    if (n > 0 && !s.slice(i).includes(")")) return null;
+    i = open; // not an answer group: a note, whose IDs name nothing ("(2 sources)")
+    refs.numbers = kept.numbers;
+    refs.ranges = kept.ranges;
+    refs.gap = kept.gap;
     return false;
   };
   for (;;) {
@@ -100,7 +125,7 @@ export function parseAnswer(s: string): { refs: Parsed; end: number } | "malform
       i += sep[0].length;
       break;
     }
-    if (GAP_RE.test(next) || PREFIX_RE.test(next) || ID_RE.test(next) || (next[0] === "(" && /^\(\s*(?:gaps?|(?:(?:key\s+)?(?:findings?|claims?)|KF)?\s*#?\d)/iu.test(next))) {
+    if ((!inline && GAP_RE.test(next)) || PREFIX_RE.test(next) || ID_RE.test(next) || (!inline && next[0] === "(" && /^\(\s*(?:gaps?|(?:(?:key\s+)?(?:findings?|claims?)|KF)?\s*#?\d)/iu.test(next))) {
       i += sep[0].length;
       continue;
     }
@@ -108,10 +133,7 @@ export function parseAnswer(s: string): { refs: Parsed; end: number } | "malform
     break;
   }
   if (items === 0) return null;
-  const tail = s.slice(i);
-  // What may follow an answer: nothing, a full stop, or a note.
-  if (/^\s*\.?\s*$/u.test(tail) || /^\s*(?:\(|[;,]\s*[\p{L}"'“]|\s(?:-|–|—)\s|(?:–|—)\s*)/u.test(tail)) return { refs, end: i };
-  return null;
+  return { refs, end: i };
 }
 
 /**
