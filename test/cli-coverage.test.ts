@@ -1,0 +1,156 @@
+// Behaviour of main() paths the other suites do not reach: argument forms,
+// providers output, unreadable inputs, entity decoding, odd provider and bird answers.
+import { expect, test } from "bun:test";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { main } from "../src/web/cli.ts";
+import { cacheDir, grepWrapped } from "../src/web/fetch.ts";
+import { htmlToText } from "../src/web/html.ts";
+import { judge } from "../src/web/judge.ts";
+import { fetchBird, fetchTinyfish } from "../src/web/providers.ts";
+import { fakeDeps, io, KEYS, LONG_HTML, text } from "./helpers.ts";
+
+async function web(f: ReturnType<typeof fakeDeps>, ...args: string[]) {
+  const o = io();
+  const code = await main(f.deps, args, o.io);
+  return { code, out: o.out.join("\n"), err: o.err.join("\n") };
+}
+
+test("a -- ends the options: what follows is a URL even when it starts with a dash", async () => {
+  const f = fakeDeps({ on: () => text(LONG_HTML) });
+  const r = await web(f, "fetch", "--max-chars=100", "--", "https://example.org/page");
+  expect(r.code).toBe(0);
+  expect(r.out).toContain("url=https://example.org/page");
+  expect(r.out).toContain("[cut at 100 of");
+});
+
+test("a flag given a value with = is a usage error", async () => {
+  const r = await web(fakeDeps(), "providers", "--json=yes");
+  expect(r.code).toBe(2);
+  expect(r.err).toContain("web providers: option --json takes no value");
+});
+
+test("providers takes no arguments", async () => {
+  const r = await web(fakeDeps(), "providers", "extra");
+  expect(r.code).toBe(2);
+  expect(r.err).toContain('takes no arguments, got "extra"');
+});
+
+test("providers names keys, tools and both orders, as text and as JSON", async () => {
+  const f = fakeDeps({ env: { ...KEYS, EXA_API_KEY: "a,b" }, programs: ["agent-browser", "bird"] });
+  const t = await web(f, "providers");
+  expect(t.code).toBe(0);
+  expect(t.out).toContain("exa        configured      2 keys in EXA_API_KEY");
+  expect(t.out).toContain("tinyfish   configured      1 key in TINYFISH_API_KEY");
+  expect(t.out).toContain("browser    configured      agent-browser on PATH");
+  expect(t.out).toContain("search order: exa > tinyfish > firecrawl");
+  expect(t.out).toContain("bird(X status or profile link)");
+  expect(t.out).toContain("firecrawl-stealth(after a block)");
+  expect(t.out).not.toContain("a,b");
+  const j = await web(f, "providers", "--json");
+  const parsed = JSON.parse(j.out) as { providers: Array<{ name: string; configured: boolean }>; searchOrder: string[]; fetchOrder: string[] };
+  expect(parsed.providers.map((p) => p.name)).toEqual(["exa", "tinyfish", "firecrawl", "plain", "browser", "bird"]);
+  expect(parsed.providers.every((p) => p.configured)).toBe(true);
+  expect(parsed.fetchOrder[0]).toBe("cache");
+  const none = await web(fakeDeps(), "providers");
+  expect(none.out).toContain("search order: none (no search key set)");
+  expect(none.out).toContain("bird       not configured  bird not on PATH");
+});
+
+test("search with a --provider whose key is not set exits 1 and names the variable", async () => {
+  const r = await web(fakeDeps({ env: { TINYFISH_API_KEY: "t" } }), "search", "q", "--provider", "exa");
+  expect(r.code).toBe(1);
+  expect(r.err).toContain("--provider exa is not configured (EXA_API_KEY not set)");
+});
+
+test("fetch refuses a string that is no URL at all", async () => {
+  const r = await web(fakeDeps(), "fetch", "not a url");
+  expect(r.code).toBe(2);
+  expect(r.err).toContain('not an http(s) URL: "not a url"');
+});
+
+test("check reads a percent-escaped local source by its decoded path, and an unreadable one counts as not saved", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "web-check-src-"));
+  writeFileSync(join(dir, "my page.txt"), "The sky over the harbour was a clear and bright blue all afternoon.");
+  const report = join(dir, "report.md");
+  writeFileSync(report, [
+    "# Report",
+    "",
+    "## Key Findings",
+    "",
+    '- The sky was blue. [page](./my%20page.txt) quote: "the sky over the harbour was a clear and bright blue"',
+    '- Not saved. [gone](./gone%20page.txt) quote: "a sentence that no saved page holds at all here"',
+    '- Broken escape. [bad](./bad%E0%A4%A.txt) quote: "a sentence that no saved page holds at all here"',
+    "",
+  ].join("\n"));
+  const r = await web(fakeDeps(), "check", report, "--json");
+  const j = JSON.parse(r.out) as { reports: Array<{ quotes: { found: number; total: number }; items: Array<{ line: number }> }> };
+  expect(j.reports[0]!.quotes.found).toBe(1);
+  expect(j.reports[0]!.items.map((i) => i.line)).not.toContain(5);
+  expect(r.code).toBe(1);
+});
+
+test("cache folder: WEB_CACHE_DIR, else TMPDIR/web-cache, else /tmp/web-cache", () => {
+  expect(cacheDir({ WEB_CACHE_DIR: "/x" })).toBe("/x");
+  expect(cacheDir({ TMPDIR: "/t" })).toBe("/t/web-cache");
+  expect(cacheDir({})).toBe("/tmp/web-cache");
+});
+
+test("entities: numeric ones become characters, unknown named ones stay as written", () => {
+  expect(htmlToText("<p>&#65;&#x42; &bogus; &amp;</p>")).toBe("AB &bogus; &");
+});
+
+test("an unusual status such as 304 or 100 is a failure named by its code", () => {
+  expect(judge({ kind: "page", status: 304, text: "x".repeat(600), title: "" }, 500)).toEqual({ outcome: "failed", detail: "304", timedOut: false });
+});
+
+test("a provider answer that is not JSON is an error, not a page", async () => {
+  const f = fakeDeps({ env: KEYS, on: () => text("<html>gateway</html>", 200, "text/html") });
+  const a = await fetchTinyfish(f.deps, "https://example.org/");
+  expect(a.kind).toBe("error");
+});
+
+test("bird: a status bird reports as not found is missing; any other failure is an error", async () => {
+  const nf = fakeDeps({ exec: () => ({ code: 1, stdout: "", stderr: "Tweet not found", timedOut: false }) });
+  expect(await fetchBird(nf.deps, "https://x.com/a/status/1")).toEqual({ kind: "page", status: 404, text: "", title: "" });
+  const other = fakeDeps({ exec: () => ({ code: 1, stdout: "", stderr: "rate limited", timedOut: false }) });
+  expect(await fetchBird(other.deps, "https://x.com/a/status/1")).toEqual({ kind: "error", detail: "bird-error" });
+});
+
+test("check with no cache folder yet: a URL source has no saved copy", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "web-check-nocache-"));
+  const report = join(dir, "r.md");
+  writeFileSync(report, '# R\n\n## Key Findings\n\n- x [s](https://example.org/a) quote: "some words that are here"\n');
+  const f = fakeDeps();
+  f.deps.env.WEB_CACHE_DIR = join(dir, "does-not-exist");
+  const r = await web(f, "check", report, "--json");
+  const j = JSON.parse(r.out) as { reports: Array<{ quotes: { found: number; total: number } }> };
+  expect(j.reports[0]!.quotes).toEqual({ found: 0, total: 1 });
+  expect(r.code).toBe(1);
+});
+
+test("a --grep pattern that can match the empty string still finds the real matches", async () => {
+  const f = fakeDeps({ on: () => text("alpha\nbeta NEEDLE\ngamma\n", 200, "text/plain") });
+  const r = await web(f, "fetch", "https://example.org/a.txt", "--grep", "N?EEDLE|z*");
+  expect(r.code).toBe(0);
+  expect(r.out).toContain("beta NEEDLE");
+});
+
+test("a cut page whose cache cannot be written says so and points to --full or --grep", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "web-nocache-"));
+  const blocker = join(dir, "file");
+  writeFileSync(blocker, "not a folder");
+  const f = fakeDeps({ on: () => text(LONG_HTML) });
+  f.deps.env.WEB_CACHE_DIR = join(blocker, "cache");
+  const r = await web(f, "fetch", "https://example.org/page", "--max-chars", "100");
+  expect(r.out).toContain("The cache could not be written; use --full or --grep.");
+});
+
+test("the cross-line grep pass finds a phrase broken over two lines, and counts no empty match", () => {
+  const r = grepWrapped("one two\nthree four\n", /q*two three/);
+  expect(r.matches).toBe(1);
+  // the empty alternative wins at every position (regex order), so nothing is a match, and the pass ends
+  const e = grepWrapped("one two\nthree four\n", /q*|two three/);
+  expect(e.matches).toBe(0);
+});
