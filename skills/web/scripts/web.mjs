@@ -4069,12 +4069,76 @@ var MDY = new RegExp(String.raw`(?<![\p{L}\p{N}])${MON}\s+(\d{1,2})(?:st|nd|rd|t
 var DOTTED = /(?<![\p{L}\p{N}.])(\d{1,2})\.(\d{1,2})\.(\d{4})(?![\p{N}]|\.\d)/gu;
 var SLASHED = /(?<![\p{L}\p{N}/.])(\d{1,2})\/(\d{1,2})\/(\d{4})(?![\p{N}/]|\.\d)/gu;
 var MULT_WORDS = "[Tt]housand|[Mm]illion|[Bb]illion|[Tt]rillion|bn|mn|BN|MN";
-var NUM = new RegExp(String.raw`(?:(?<![\p{L}\p{N}])([-−]))?[$€£]?(?<![\p{L}\p{N}_]|\p{L}-|\d[.,])(\d{1,3}(?:,\d{3})+|\d+)(\.\d+)?(?:\s?(%|[Pp]ercent\b|[Pp]er cent\b|(?:${MULT_WORDS})\b|[kKmMbBtT](?![\p{L}\p{N}])))?(?:(?:[KMGTP]i?B|kb|[kKMG]Hz|ms|vCPU|CPU|CU|px|kg|mg|ml|km|cm|mm|h|s|x)(?![\p{L}\p{N}]))?(?![\p{L}\p{N}]|[.,]\d|-\p{Lu})`, "gu");
+var NUM = new RegExp(String.raw`(?:(?<![\p{L}\p{N}])([-−]))?[$€£]?(?<![\p{L}\p{N}_]|\p{L}-|\d[.,])(\d{1,3}(?:,\d{3})+|\d+|(?=\.\d))(\.\d+)?(?:\s?(%|[Pp]ercent\b|[Pp]er cent\b|(?:${MULT_WORDS})\b|[kKmMbBtT](?![\p{L}\p{N}])))?(?:(?:[KMGTP]i?B|kb|[kKMG]Hz|ms|vCPU|CPU|CU|px|kg|mg|ml|km|cm|mm|h|s|x)(?![\p{L}\p{N}]))?(?![\p{L}\p{N}]|[.,]\d|-\p{Lu})`, "gu");
 var MULT = new Map([["k", 3], ["thousand", 3], ["m", 6], ["mn", 6], ["million", 6], ["b", 9], ["bn", 9], ["billion", 9], ["t", 12], ["trillion", 12]]);
 var UNITS = new Map(Object.entries({ zero: 0, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, thirteen: 13, fourteen: 14, fifteen: 15, sixteen: 16, seventeen: 17, eighteen: 18, nineteen: 19 }));
 var TENS = new Map(Object.entries({ twenty: 20, thirty: 30, forty: 40, fifty: 50, sixty: 60, seventy: 70, eighty: 80, ninety: 90 }));
-var WORD_NAMES = [...UNITS.keys(), ...TENS.keys(), "hundred"].join("|");
-var WORD_NUM = new RegExp(String.raw`(?<![\p{L}\p{N}-])(${WORD_NAMES})(?:-(${WORD_NAMES}))?(?:\s+(hundred|${MULT_WORDS}))?(?![\p{L}\p{N}]|-\p{L})`, "giu");
+var SCALES = new Map([["thousand", 3], ["million", 6], ["mn", 6], ["billion", 9], ["bn", 9], ["trillion", 12]]);
+var WORD_NAMES = [...UNITS.keys(), ...TENS.keys(), "hundred", ...SCALES.keys()].join("|");
+var WORD_RUN = new RegExp(String.raw`(?<![\p{L}\p{N}-])(?:${WORD_NAMES})(?:(?:-|\s+|\s+and\s+)(?:${WORD_NAMES}))*(?![\p{L}\p{N}]|-\p{L})(\s*%|\s+per\s?cent(?![\p{L}]))?`, "giu");
+function wordQuantities(run) {
+  const toks = [...run.matchAll(/\p{L}+/gu)].map((m) => ({ w: m[0].toLowerCase(), at: m.index, end: m.index + m[0].length }));
+  const unit = (i, max) => {
+    const v = toks[i] === undefined ? undefined : UNITS.get(toks[i].w);
+    return v !== undefined && v <= max ? v : undefined;
+  };
+  const sub100 = (i) => {
+    const u = unit(i, 19);
+    if (u !== undefined && u > 0)
+      return { v: u, next: i + 1 };
+    const t = toks[i] === undefined ? undefined : TENS.get(toks[i].w);
+    if (t === undefined)
+      return null;
+    const after = unit(i + 1, 9);
+    return after !== undefined && after > 0 ? { v: t + after, next: i + 2 } : { v: t, next: i + 1 };
+  };
+  const andThen = (i, f) => f(i) ?? (toks[i]?.w === "and" ? f(i + 1) : null);
+  const group = (i) => {
+    if (toks[i]?.w === "zero")
+      return { v: 0, next: i + 1 };
+    if (toks[i]?.w === "hundred") {
+      const rest = andThen(i + 1, sub100);
+      return rest ? { v: 100 + rest.v, next: rest.next } : { v: 100, next: i + 1 };
+    }
+    const u = unit(i, 9);
+    if (u !== undefined && toks[i + 1]?.w === "hundred") {
+      const rest = andThen(i + 2, sub100);
+      return rest ? { v: u * 100 + rest.v, next: rest.next } : { v: u * 100, next: i + 2 };
+    }
+    return sub100(i);
+  };
+  const out = [];
+  let i = 0;
+  while (i < toks.length) {
+    let total = 0;
+    let last = Infinity;
+    let j = i;
+    let end = -1;
+    for (;; ) {
+      const g = j === i ? group(j) : andThen(j, group);
+      if (g === null)
+        break;
+      const scale = SCALES.get(toks[g.next]?.w ?? "");
+      if (scale !== undefined && scale < last) {
+        total += g.v * 10 ** scale;
+        last = scale;
+        j = g.next + 1;
+        end = j - 1;
+        continue;
+      }
+      total += g.v;
+      end = g.next - 1;
+      break;
+    }
+    if (end === -1) {
+      i++;
+      continue;
+    }
+    out.push({ start: toks[i].at, end: toks[end].end, value: total, words: end - i + 1 });
+    i = end + 1;
+  }
+  return out;
+}
 function pad(n) {
   return String(n).padStart(2, "0");
 }
@@ -4095,22 +4159,6 @@ function exactKey(negative, digits, exp, unit) {
 }
 function intKey(n) {
   return exactKey(false, String(n), 0, "");
-}
-function wordValue(a, b, mult) {
-  const lo = (s) => s.toLowerCase();
-  let v;
-  if (b === undefined)
-    v = UNITS.get(lo(a)) ?? TENS.get(lo(a)) ?? (lo(a) === "hundred" ? 100 : NaN);
-  else if (TENS.has(lo(a)) && UNITS.has(lo(b)) && UNITS.get(lo(b)) < 10 && UNITS.get(lo(b)) > 0)
-    v = TENS.get(lo(a)) + UNITS.get(lo(b));
-  else
-    return null;
-  if (Number.isNaN(v))
-    return null;
-  const m = mult === undefined ? undefined : lo(mult);
-  if (m === "hundred")
-    return { value: v * 100, exp: 0 };
-  return { value: v, exp: m === undefined ? 0 : MULT.get(m) };
 }
 function extractNumbers(text, words = "none") {
   const out = [];
@@ -4141,14 +4189,17 @@ function extractNumbers(text, words = "none") {
     out.push({ raw: m[0], kind: "number", key: exactKey(m[1] !== undefined, int + frac, exp, percent ? "%" : "") });
   }
   if (words !== "none") {
-    WORD_NUM.lastIndex = 0;
-    for (const m of text.matchAll(WORD_NUM)) {
-      const w = wordValue(m[1], m[2], m[3]);
-      if (w === null)
-        continue;
-      if (words === "counts" && w.value === 1 && m[3] === undefined)
-        continue;
-      out.push({ raw: m[0], kind: "number", key: exactKey(false, String(w.value), w.exp, "") });
+    WORD_RUN.lastIndex = 0;
+    for (const m of text.matchAll(WORD_RUN)) {
+      const percent = m[1] !== undefined;
+      const run = percent ? m[0].slice(0, m[0].length - m[1].length) : m[0];
+      const qs = wordQuantities(run);
+      qs.forEach((q, k) => {
+        const pct = percent && k === qs.length - 1;
+        if (words === "counts" && q.value === 1 && q.words === 1 && !pct)
+          return;
+        out.push({ raw: pct ? run.slice(q.start) + m[1] : run.slice(q.start, q.end), kind: "number", key: exactKey(false, String(q.value), 0, pct ? "%" : "") });
+      });
     }
   }
   return out;
@@ -4205,18 +4256,149 @@ function numbersNotInQuotes(finding, quotes, own = "") {
   for (const q of quotes)
     for (const k of quoteKeys(q))
       have.add(k);
+  const listed = new Set;
   for (const q of quotes)
     for (const n of listCounts(q))
-      have.add(intKey(n));
+      listed.add(intKey(n));
   const missing = [];
   for (const t of extractNumbers(finding, "counts")) {
     if (have.has(t.key) || missing.includes(t.raw.trim()))
+      continue;
+    if (listed.has(t.key) && /^(?:\d{1,9}|\p{L}[\p{L}\s-]*)$/u.test(t.raw.trim()))
       continue;
     if (/^\p{L}/u.test(t.raw) && derived.has(t.key))
       continue;
     missing.push(t.raw.trim());
   }
   return missing;
+}
+
+// src/web/refs.ts
+var PREFIX_RE = /^(?:(?:key\s+)?(?:findings?|claims?)|KF)\s*/iu;
+var GAP_RE = /^gaps?(?:\s+pass)?(?:\s+rows?(?:\s+\d{1,9})?)?(?![\p{L}\p{N}])/iu;
+var ID_RE = /^#?(\d{1,9})(?![\p{L}\p{N}])/u;
+var RANGE_SEP_RE = /^\s*(?:-|–|—|to(?![\p{L}]))\s*/iu;
+var LIST_SEP_RE = /^\s*(?:,|;|&|\+|and(?![\p{L}]))\s*|^\s+/iu;
+var BAD_ID_RE = /^#?\d/u;
+function parseAnswer(s) {
+  const refs = { numbers: new Set, ranges: [], gap: false };
+  let i = 0;
+  let items = 0;
+  const atom = () => {
+    const rest = s.slice(i);
+    const g = GAP_RE.exec(rest);
+    if (g) {
+      refs.gap = true;
+      i += g[0].length;
+      return true;
+    }
+    const p = PREFIX_RE.exec(rest);
+    const at = i + (p ? p[0].length : 0);
+    const id = ID_RE.exec(s.slice(at));
+    if (!id)
+      return p || BAD_ID_RE.test(rest) ? null : false;
+    let j = at + id[0].length;
+    const lo = Number(id[1]);
+    const sep = RANGE_SEP_RE.exec(s.slice(j));
+    if (sep) {
+      const hi = ID_RE.exec(s.slice(j + sep[0].length));
+      if (hi) {
+        if (Number(hi[1]) < lo)
+          return null;
+        j += sep[0].length + hi[0].length;
+        if (Number(hi[1]) === lo)
+          refs.numbers.add(lo);
+        else
+          refs.ranges.push([lo, Number(hi[1])]);
+        i = j;
+        return true;
+      }
+      if (BAD_ID_RE.test(s.slice(j + sep[0].length)))
+        return null;
+    }
+    refs.numbers.add(lo);
+    i = j;
+    return true;
+  };
+  const item = () => {
+    if (s[i] !== "(")
+      return atom();
+    const open = i;
+    i++;
+    while (s[i] === " ")
+      i++;
+    let n = 0;
+    for (;; ) {
+      const r = atom();
+      if (r === null)
+        return null;
+      if (r === false)
+        break;
+      n++;
+      const sep = LIST_SEP_RE.exec(s.slice(i));
+      const after = sep ? s.slice(i + sep[0].length) : "";
+      if (sep && after[0] !== ")" && after !== "") {
+        const save = i;
+        i += sep[0].length;
+        const peek = s.slice(i);
+        if (GAP_RE.test(peek) || PREFIX_RE.test(peek) || ID_RE.test(peek))
+          continue;
+        if (BAD_ID_RE.test(peek))
+          return null;
+        i = save;
+      }
+      break;
+    }
+    while (s[i] === " ")
+      i++;
+    if (n > 0 && s[i] === ")") {
+      i++;
+      return true;
+    }
+    i = open;
+    return false;
+  };
+  for (;; ) {
+    const r = item();
+    if (r === null)
+      return "malformed";
+    if (r === false)
+      break;
+    items++;
+    const sep = LIST_SEP_RE.exec(s.slice(i));
+    if (!sep)
+      break;
+    const next = s.slice(i + sep[0].length);
+    if (next === "") {
+      i += sep[0].length;
+      break;
+    }
+    if (GAP_RE.test(next) || PREFIX_RE.test(next) || ID_RE.test(next) || next[0] === "(" && /^\(\s*(?:gaps?|(?:(?:key\s+)?(?:findings?|claims?)|KF)?\s*#?\d)/iu.test(next)) {
+      i += sep[0].length;
+      continue;
+    }
+    if (BAD_ID_RE.test(next))
+      return "malformed";
+    break;
+  }
+  if (items === 0)
+    return null;
+  const tail = s.slice(i);
+  if (/^\s*\.?\s*$/u.test(tail) || /^\s*(?:\(|[;,]\s*[\p{L}"'“]|\s(?:-|–|—)\s|(?:–|—)\s*)/u.test(tail))
+    return { refs, end: i };
+  return null;
+}
+function allIn(refs, ids) {
+  if (![...refs.numbers].every((n) => ids.has(n)))
+    return false;
+  for (const [lo, hi] of refs.ranges) {
+    if (hi < lo || hi - lo + 1 > ids.size)
+      return false;
+    for (let n = lo;n <= hi; n++)
+      if (!ids.has(n))
+        return false;
+  }
+  return true;
 }
 
 // src/web/quotes.ts
@@ -4340,7 +4522,8 @@ function extractQuotes(text) {
       end = m.index;
     CLOSE_MARK.lastIndex = 0;
     const q = end === -1 ? seg : seg.slice(0, end);
-    quotes.push(...q.split(JOIN).filter((p) => p.trim() !== ""));
+    const joined = q.split(JOIN);
+    quotes.push(...joined.length > 1 ? joined : joined.filter((p) => p.trim() !== ""));
     rest += text.slice(pos, s.at) + " ";
     pos = s.body + (end === -1 ? seg.length : end + 1);
   });
@@ -4462,7 +4645,6 @@ var NAMED_NUMBERS = new RegExp([
 var DATE_WORDS = String.raw`(?:\d{4}-\d{2}-\d{2}|\d{1,2}\.\d{1,2}\.\d{4}|\d{1,2}\/\d{1,2}\/\d{4}|\d{1,2}\s+[A-Za-z]{3,9}\.?,?\s+\d{4}|[A-Za-z]{3,9}\.?\s+\d{1,2},?\s+\d{4})`;
 var SOURCE_LABELS = new RegExp([
   String.raw`(?<=\b(?!(?:In|By|On|From|Since|Until|As|At|For|Of|To|After|Before|During|And|Or|The|A|An|Q[1-4]|H[12]|FY|CY|Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec|January|February|March|April|June|July|August|September|October|November|December)\b)[A-Z][\p{L}'’-]+(?:\s+et\s+al\.?)?(?:\s+and\s+[A-Z][\p{L}'’-]+)?\s)(?:19|20)\d{2}\b(?![\s-]*(?:%|-\d))(?!\s*(?:${UNIT_AFTER}))`,
-  String.raw`\b(?:[Kk]ey\s+)?[Ff]indings?\s+#?\d{1,9}(?:\s*(?:,|and|-|–|to)\s*#?\d{1,9})*`,
   String.raw`\bNo\.\s*\d+`,
   String.raw`(?<=\b(?!(?:In|By|On|From|Since|Until|As|At|For|Of|To|After|Before|During|And|Or|The|A|An)\b)[A-Z][\p{L}\p{N}'’.-]*(?:\s+et\s+al\.?)?\s)\((?:19|20)\d{2}[a-z]?\)`,
   String.raw`\b(?:COM|SWD|C|JOIN)\s*\(\d{4}\)\s*\d+`,
@@ -4477,16 +4659,16 @@ var SOURCE_LABELS = new RegExp([
 function authored(rest) {
   return rest.replace(/!?\[[^\]\n]*\]\([^)\n]*\)/g, " ").replace(/https?:\/\/\S+/gi, " ");
 }
-var REF_GROUP = /\((?:see |cf\.? )?(?:(?:key )?findings? |KF )?#?\d{1,9}(?:\s*(?:,|-|–|and|to)\s*#?\d{1,9})*\)|\b(?:see|cf\.?)\s+#?\d{1,9}(?:\s*(?:,|-|–|and|to)\s*#?\d{1,9})*/gi;
+var REF_GROUP = /\((?:see |cf\.? )?(?:(?:key )?findings? |KF )?#?\d{1,9}(?:\s*(?:,|-|–|and|to)\s*#?\d{1,9})*\)|\b(?:see|cf\.?)\s+#?\d{1,9}(?:\s*(?:,|-|–|and|to)\s*#?\d{1,9})*|\b(?:key\s+)?findings?\s+#?\d{1,9}(?:\s*(?:,|and|-|–|to)\s*#?\d{1,9})*/gi;
+function refersToFindings(m, ids) {
+  const inner = m.replace(/^\(\s*/, "").replace(/\s*\)$/, "").replace(/^(?:see|cf\.?)\s+/i, "");
+  const r = parseAnswer(inner);
+  return r !== null && r !== "malformed" && !r.refs.gap && inner.slice(r.end).trim() === "" && (r.refs.numbers.size > 0 || r.refs.ranges.length > 0) && allIn(r.refs, ids);
+}
 var RENDERED = /\b(?:renders?|rendered|rendering|prints?|printed|shows?|showed|shown|displays?|displayed|reads?|spells?|spelled|writes?|wrote|written)\b[^."“\n]{0,40}?["“][^"”\n]{1,40}["”]/gu;
 var ON_DATE = new RegExp(String.raw`\b[Oo]n\s+(${DATE_WORDS})`, "gu");
 function claimText(rest, ids, today) {
-  return rest.replace(ON_DATE, (m, d) => today !== null && extractNumbers(d).some((t) => t.key === "d:" + today) ? " " : m).replace(/^\s*(?:[-*+]|\d{1,9}[.)])\s/, " ").replace(/!?\[[^\]\n]*\]\([^)\n]*\)/g, " ").replace(/https?:\/\/\S+/gi, " ").replace(NAMED_NUMBERS, " ").replace(RENDERED, " ").replace(REF_GROUP, (m) => {
-    const ns = [...m.matchAll(/\d{1,9}/g)].map((x) => Number(x[0]));
-    const range = /\d\s*(?:-|–|to)\s*#?\d/.test(m);
-    const all = range ? ns.length === 2 && Array.from({ length: Math.max(0, ns[1] - ns[0] + 1) }, (_, i) => ns[0] + i).every((n) => ids.has(n)) : ns.every((n) => ids.has(n));
-    return all && ns.length > 0 ? " " : m;
-  }).replace(/\barXiv:?\s*\d{4}\.\d{4,5}(?:v\d+)?\b|\b10\.\d{4,9}\/\S+/gi, " ").replace(SOURCE_LABELS, " ").replace(/(^|[\s(`])(?:~|\.{1,2})?\/[^\s`)]+/g, "$1 ").replace(/\b(?:read|accessed|retrieved|fetched|checked)(?: on)?:?\s+(?:\d{4}-\d{2}-\d{2}|\d{1,2}\s+[A-Za-z]{3,9}\.?,?\s+\d{4}|[A-Za-z]{3,9}\.?\s+\d{1,2},?\s+\d{4})(?:[ T]\d{1,2}:\d{2}(?::\d{2})?\s*(?:UTC|Z)?)?/gi, " ");
+  return rest.replace(ON_DATE, (m, d) => today !== null && extractNumbers(d).some((t) => t.key === "d:" + today) ? " " : m).replace(/^\s*(?:[-*+]|\d{1,9}[.)])\s/, " ").replace(/!?\[[^\]\n]*\]\([^)\n]*\)/g, " ").replace(/https?:\/\/\S+/gi, " ").replace(NAMED_NUMBERS, " ").replace(RENDERED, " ").replace(REF_GROUP, (m) => refersToFindings(m, ids) ? " " : m).replace(/\barXiv:?\s*\d{4}\.\d{4,5}(?:v\d+)?\b|\b10\.\d{4,9}\/\S+/gi, " ").replace(SOURCE_LABELS, " ").replace(/(^|[\s(`])(?:~|\.{1,2})?\/[^\s`)]+/g, "$1 ").replace(/\b(?:read|accessed|retrieved|fetched|checked)(?: on)?:?\s+(?:\d{4}-\d{2}-\d{2}|\d{1,2}\s+[A-Za-z]{3,9}\.?,?\s+\d{4}|[A-Za-z]{3,9}\.?\s+\d{1,2},?\s+\d{4})(?:[ T]\d{1,2}:\d{2}(?::\d{2})?\s*(?:UTC|Z)?)?/gi, " ");
 }
 function checkQuotes(lines, fenced, headings, lookup, today = null) {
   const items = [];
@@ -4514,7 +4696,10 @@ function checkQuotes(lines, fenced, headings, lookup, today = null) {
   const ids = findingIds(lines, fenced, headings);
   for (const s of new Set(all.flatMap((u) => u.section === null ? [] : [u.section]))) {
     const inSec = all.filter((u) => u.section === s);
-    if (!inSec.some((u) => u.finding) && !inSec.some((u) => extractQuotes(u.text).quotes.length > 0 || OWN.test(u.text))) {
+    if (!inSec.some((u) => u.finding) && !inSec.some((u) => {
+      const x = extractQuotes(u.text);
+      return x.quotes.length > 0 || OWN.test(authored(x.rest));
+    })) {
       items.push({ kind: "findings-no-quote", line: s + 1, text: "Key Findings carries no quote: give each finding its source and a quote, or mark it own:" });
     }
   }
@@ -4523,7 +4708,7 @@ function checkQuotes(lines, fenced, headings, lookup, today = null) {
     const line = u.start + 1;
     const first = u.text.split(`
 `)[0];
-    if (u.finding && quotes.length === 0 && !OWN.test(u.text)) {
+    if (u.finding && quotes.length === 0 && !OWN.test(authored(rest))) {
       items.push({ kind: "finding-no-quote", line, text: cut("finding without a quote or own: " + first) });
     }
     if (quotes.length === 0)
@@ -4673,120 +4858,6 @@ var GAP_PASS = /^gap pass\b/i;
 var BRIEF_CHECK = /^brief check/i;
 var TASK = /^\s*(?:[-*+]|\d{1,9}[.)])\s+\[([ xX])\](?:\s|$)/;
 var GAPS = /^gaps/i;
-var PREFIX_RE = /^(?:(?:key\s+)?(?:findings?|claims?)|KF)\s*/iu;
-var GAP_RE = /^gaps?(?:\s+pass)?(?:\s+rows?(?:\s+\d{1,9})?)?(?![\p{L}\p{N}])/iu;
-var ID_RE = /^#?(\d{1,9})(?![\p{L}\p{N}])/u;
-var RANGE_SEP_RE = /^\s*(?:-|–|—|to(?![\p{L}]))\s*/iu;
-var LIST_SEP_RE = /^\s*(?:,|;|&|\+|and(?![\p{L}]))\s*|^\s+/iu;
-var BAD_ID_RE = /^#?\d/u;
-function parseAnswer(s) {
-  const refs = { numbers: new Set, ranges: [], gap: false };
-  let i = 0;
-  let items = 0;
-  const atom = () => {
-    const rest = s.slice(i);
-    const g = GAP_RE.exec(rest);
-    if (g) {
-      refs.gap = true;
-      i += g[0].length;
-      return true;
-    }
-    const p = PREFIX_RE.exec(rest);
-    const at = i + (p ? p[0].length : 0);
-    const id = ID_RE.exec(s.slice(at));
-    if (!id)
-      return p || BAD_ID_RE.test(rest) ? null : false;
-    let j = at + id[0].length;
-    const lo = Number(id[1]);
-    const sep = RANGE_SEP_RE.exec(s.slice(j));
-    if (sep) {
-      const hi = ID_RE.exec(s.slice(j + sep[0].length));
-      if (hi) {
-        if (Number(hi[1]) < lo)
-          return null;
-        j += sep[0].length + hi[0].length;
-        if (Number(hi[1]) === lo)
-          refs.numbers.add(lo);
-        else
-          refs.ranges.push([lo, Number(hi[1])]);
-        i = j;
-        return true;
-      }
-      if (BAD_ID_RE.test(s.slice(j + sep[0].length)))
-        return null;
-    }
-    refs.numbers.add(lo);
-    i = j;
-    return true;
-  };
-  const item = () => {
-    if (s[i] !== "(")
-      return atom();
-    const open = i;
-    i++;
-    while (s[i] === " ")
-      i++;
-    let n = 0;
-    for (;; ) {
-      const r = atom();
-      if (r === null)
-        return null;
-      if (r === false)
-        break;
-      n++;
-      const sep = LIST_SEP_RE.exec(s.slice(i));
-      const after = sep ? s.slice(i + sep[0].length) : "";
-      if (sep && after[0] !== ")" && after !== "") {
-        const save = i;
-        i += sep[0].length;
-        const peek = s.slice(i);
-        if (GAP_RE.test(peek) || PREFIX_RE.test(peek) || ID_RE.test(peek))
-          continue;
-        if (BAD_ID_RE.test(peek))
-          return null;
-        i = save;
-      }
-      break;
-    }
-    while (s[i] === " ")
-      i++;
-    if (n > 0 && s[i] === ")") {
-      i++;
-      return true;
-    }
-    i = open;
-    return false;
-  };
-  for (;; ) {
-    const r = item();
-    if (r === null)
-      return null;
-    if (r === false)
-      break;
-    items++;
-    const sep = LIST_SEP_RE.exec(s.slice(i));
-    if (!sep)
-      break;
-    const next = s.slice(i + sep[0].length);
-    if (next === "") {
-      i += sep[0].length;
-      break;
-    }
-    if (GAP_RE.test(next) || PREFIX_RE.test(next) || ID_RE.test(next) || next[0] === "(" && /^\(\s*(?:gaps?|(?:(?:key\s+)?(?:findings?|claims?)|KF)?\s*#?\d)/iu.test(next)) {
-      i += sep[0].length;
-      continue;
-    }
-    if (BAD_ID_RE.test(next))
-      return null;
-    break;
-  }
-  if (items === 0)
-    return null;
-  const tail = s.slice(i);
-  if (/^\s*\.?\s*$/u.test(tail) || /^\s*(?:\(|[;,]\s*[\p{L}"'“]|\s(?:-|–|—)\s|(?:–|—)\s*)/u.test(tail))
-    return { refs, end: i };
-  return null;
-}
 var ANSWER_START = /^(?:\(|gaps?(?![\p{L}])|(?:(?:key\s+)?(?:findings?|claims?)|KF)\s*#?\d|#\d)/iu;
 function tickRefs(text) {
   const after = text.replace(TASK, "").replace(/[*_`]/g, "").trim();
@@ -4814,6 +4885,8 @@ function tickRefs(text) {
     if (!atStart && !dashed && !ANSWER_START.test(region.slice(i)))
       continue;
     const r = parseAnswer(region.slice(i));
+    if (r === "malformed")
+      return none;
     if (r) {
       const words = [label, before.replace(/[—–→=-]\s*$/, "").trim()].filter((x) => x !== "").join(" ");
       return { numbers: [...r.refs.numbers].sort((x, y) => x - y), ranges: r.refs.ranges, gap: r.refs.gap, answer: region.slice(i, i + r.end).trim(), item: words };
@@ -4839,11 +4912,15 @@ function words(s) {
 function labelKey(s) {
   return s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
 }
-var DELIVERABLE = /\bD(\d{1,4})\b/;
+var DELIVERABLE = /(?<![\p{L}\p{N}._-])((?:[\p{L}\p{N}]+[-.])?)D(\d{1,4})(?![\p{L}\p{N}])/u;
+function deliverableId(s) {
+  const m = DELIVERABLE.exec(s);
+  return m ? m[1].toLowerCase().replace(/\.$/, "-") + "D" + Number(m[2]) : null;
+}
 function gapRowMatches(item, rows) {
-  const d = DELIVERABLE.exec(item);
-  if (d)
-    return rows.some((r) => DELIVERABLE.exec(r)?.[1] === d[1]);
+  const d = deliverableId(item);
+  if (d !== null)
+    return rows.some((r) => deliverableId(r) === d);
   const key = labelKey(item);
   if (key !== "" && rows.some((r) => labelKey(r) === key))
     return true;
@@ -4890,11 +4967,18 @@ function checkReport(report, lookup = NO_PAGES, opts = {}) {
   if (briefIdx.length === 0) {
     open.push({ kind: "no-brief-check", line: null, text: "no Brief check section: add one unticked line for each thing the brief asks for" });
   }
-  for (const k of briefIdx) {
-    const tasks = body(lines, fenced, hs, k).flatMap((x) => {
-      const m = TASK.exec(x.text);
-      return m ? [{ ...x, ticked: m[1] !== " " }] : [];
-    });
+  const briefTasks = briefIdx.map((k) => body(lines, fenced, hs, k).flatMap((x) => {
+    const m = TASK.exec(x.text);
+    return m ? [{ ...x, ticked: m[1] !== " " }] : [];
+  }));
+  const idLines = new Map;
+  for (const t of briefTasks.flat()) {
+    const d = deliverableId(t.text.replace(TASK, ""));
+    if (d !== null)
+      idLines.set(d, (idLines.get(d) ?? 0) + 1);
+  }
+  briefIdx.forEach((k, n) => {
+    const tasks = briefTasks[n];
     ticked += tasks.filter((t) => t.ticked).length;
     total += tasks.length;
     if (tasks.length === 0) {
@@ -4914,11 +4998,14 @@ function checkReport(report, lookup = NO_PAGES, opts = {}) {
       if (unknown.length > 0)
         open.push({ kind: "brief-unlinked", line: t.i + 1, text: cut2(t.text + (findingNumbers.size === 0 ? "  ← the report has no numbered finding: number the Key Findings items 1., 2., ..." : "  ← no finding numbered " + unknown.join(", "))) });
       if (refs.gap) {
-        if (!gapRowMatches(refs.item, rowItems))
+        const d = deliverableId(refs.item);
+        if (d !== null && (idLines.get(d) ?? 0) > 1)
+          open.push({ kind: "gap-no-row", line: t.i + 1, text: cut2(t.text + "  ← " + d + " is on " + idLines.get(d) + " Brief check lines, so no Gap pass row can tell them apart: give each brief's deliverables their own IDs (B1-D1, B2-D1) in ticks and rows") });
+        else if (!gapRowMatches(refs.item, rowItems))
           open.push({ kind: "gap-no-row", line: t.i + 1, text: cut2(t.text + "  ← ticked as gap, but no Gap pass row names it: add the row with both routes and what each returned") });
       }
     }
-  }
+  });
   open.push(...rowOpen);
   hs.forEach((h, k) => {
     if (!GAPS.test(h.title))
@@ -4953,8 +5040,8 @@ function renderCheck(file, r) {
 }
 
 // src/web/fetch.ts
-import { createHash as createHash3 } from "node:crypto";
-import { closeSync as closeSync2, mkdirSync as mkdirSync2, openSync as openSync2, readdirSync as readdirSync2, readFileSync as readFileSync3, readSync, renameSync, statSync as statSync2, unlinkSync as unlinkSync2, writeFileSync } from "node:fs";
+import { createHash as createHash3, randomBytes } from "node:crypto";
+import { chmodSync, closeSync as closeSync2, fstatSync, linkSync, lstatSync, mkdirSync as mkdirSync2, openSync as openSync2, readdirSync as readdirSync2, readFileSync as readFileSync3, readSync, renameSync, statSync as statSync2, unlinkSync as unlinkSync2, writeFileSync } from "node:fs";
 import { basename, join as join5 } from "node:path";
 
 // node_modules/xstate/dist/xstate.development.cjs.mjs
@@ -5335,6 +5422,7 @@ var KIND_JOBS = { papers: ["search", "fetch"], x: ["search", "fetch"], pdf: ["fe
 var ARGV_JOBS = { command: ["search", "fetch"], scrapling: ["fetch"] };
 var NAME_PATTERN = "^[A-Za-z0-9][A-Za-z0-9._-]*$";
 var MAX_RETRY_AFTER_DEFAULT = 30;
+var SETTINGS_VERSION = 1;
 var SINGLE_TYPES = ["crossref"];
 var RATE_TYPES = ["exa", "tinyfish", "firecrawl", "monid", "monid-tinyfish", "bird", "browse-x", "semanticscholar", "openalex", "arxiv", "crossref"];
 var DEFAULT_PROFILE = {
@@ -5403,7 +5491,11 @@ function onlyKeys(o, allowed, field) {
 function parseSettings(raw) {
   if (!isObj(raw))
     throw new SettingsError("settings: the file must hold one JSON object");
-  onlyKeys(raw, ["$schema", "profile", "profiles", "providers"], "settings");
+  onlyKeys(raw, ["$schema", "version", "profile", "profiles", "providers"], "settings");
+  if (raw.version !== undefined && raw.version !== SETTINGS_VERSION) {
+    const got = typeof raw.version === "number" ? String(raw.version) : typeof raw.version === "string" ? `"${shown(raw.version)}"` : `a ${raw.version === null ? "null" : typeof raw.version}`;
+    throw new SettingsError(`settings: version ${got} is not supported; this web command reads version ${SETTINGS_VERSION} (or a file without version)`);
+  }
   if (raw.$schema !== undefined && typeof raw.$schema !== "string")
     throw new SettingsError("settings: $schema must be a string");
   const providers = defaultProviders();
@@ -5434,12 +5526,12 @@ function parseSettings(raw) {
       const e = base && base.type === type ? { ...base } : entry(type);
       if (v.keys !== undefined) {
         if (!KEYED_TYPES.includes(type))
-          throw new SettingsError(`settings: ${f}.keys: type ${type} takes no keys${type.startsWith("monid") ? " (Monid uses the monid CLI's stored login)" : ""}`);
+          throw new SettingsError(`settings: ${f}.keys: type ${type} takes no keys${type.startsWith("monid") ? " (Monid uses the key stored in the monid CLI)" : ""}`);
         e.keys = typeof v.keys === "string" ? [v.keys] : strList(v.keys, `${f}.keys`);
         e.keys.forEach((k, i) => {
           if (k.startsWith("$") && !/^\$[A-Za-z_][A-Za-z0-9_]*$/.test(k))
             throw new SettingsError(`settings: ${f}.keys[${i}]: a reference is $ and a variable name`);
-          if (!k.startsWith("$") && k.length < MIN_KEY_CHARS)
+          if (!k.startsWith("$") && codePoints(k) < MIN_KEY_CHARS)
             throw new SettingsError(`settings: ${f}.keys[${i}]: a literal key is at least ${MIN_KEY_CHARS} characters`);
           if (!k.startsWith("$") && !usableKey(k))
             throw new SettingsError(`settings: ${f}.keys[${i}]: a literal key may hold no control character or unpaired surrogate`);
@@ -5586,7 +5678,10 @@ function resolveKeys(keys, env) {
   });
 }
 function usableKey(k) {
-  return k.length >= MIN_KEY_CHARS && !/[\u0000-\u001f\u007f]/.test(k) && wellFormed(k);
+  return codePoints(k) >= MIN_KEY_CHARS && !/[\u0000-\u001f\u007f]/.test(k) && wellFormed(k);
+}
+function codePoints(s) {
+  return [...s].length;
 }
 var LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
 function wellFormed(s) {
@@ -5682,8 +5777,15 @@ function secretVars(deps) {
 function makeEnvRedactor(env) {
   return redactorFor(BUILTIN_KEY_VARS.flatMap((v) => resolveKeys([`$${v}`], env)));
 }
+function secretValues(deps) {
+  const vars = secretVars(deps).flatMap((v) => resolveKeys([`$${v}`], deps.env));
+  return [...new Set([...vars, ...allKeys(deps)])];
+}
 function makeRedactor(deps) {
-  return redactorFor(allKeys(deps));
+  return redactorFor(secretValues(deps));
+}
+function holdsKey(deps, s) {
+  return makeRedactor(deps)(s) !== s;
 }
 function redactorFor(keys) {
   const forms = new Set;
@@ -5776,7 +5878,14 @@ async function httpCall(deps, url, init, timeoutMs) {
   try {
     const timeout = AbortSignal.timeout(timeoutMs);
     const signal = deps.signal ? AbortSignal.any([timeout, deps.signal]) : timeout;
-    const res = await deps.http(url, { ...init, signal });
+    const redirect = init.redirect ?? "manual";
+    const res = await deps.http(url, { ...init, redirect, signal });
+    if (redirect !== "follow" && (res.type === "opaqueredirect" || res.status >= 300 && res.status < 400)) {
+      await res.body?.cancel().catch(() => {
+        return;
+      });
+      return { kind: "error", detail: "provider-redirect" };
+    }
     const body = await res.text();
     return { kind: "response", status: res.status, contentType: res.headers.get("content-type") ?? "", body, retryAfter: res.headers.get("retry-after") };
   } catch (e) {
@@ -5852,9 +5961,7 @@ function toDate(v) {
   const m = /^(\d{4})-(\d{2})-(\d{2})(.*)$/.exec(t);
   if (!m)
     return null;
-  const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
-  const day = new Date(Date.UTC(y, mo - 1, d));
-  if (day.getUTCFullYear() !== y || day.getUTCMonth() !== mo - 1 || day.getUTCDate() !== d)
+  if (!isCalendarDay(Number(m[1]), Number(m[2]), Number(m[3])))
     return null;
   if (m[4] === "")
     return `${m[1]}-${m[2]}-${m[3]}`;
@@ -5862,6 +5969,23 @@ function toDate(v) {
     return null;
   const inst = Date.parse(t.replace(" ", "T"));
   return Number.isNaN(inst) ? null : new Date(inst).toISOString().slice(0, 10);
+}
+function isCalendarDay(y, m, d) {
+  if (![y, m, d].every(Number.isInteger) || y < 1 || y > 9999 || m < 1 || m > 12 || d < 1)
+    return false;
+  return d <= new Date(Date.UTC(2000, m, 0)).getUTCDate() - (m === 2 && !(y % 4 === 0 && (y % 100 !== 0 || y % 400 === 0)) ? 1 : 0);
+}
+function isIsoDay(s) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
+  return m !== null && isCalendarDay(Number(m[1]), Number(m[2]), Number(m[3]));
+}
+function crossrefDate(parts) {
+  if (!Array.isArray(parts) || parts.length === 0 || parts.length > 3 || parts.some((n) => typeof n !== "number" || !Number.isInteger(n)))
+    return null;
+  const [y, m = 1, d = 1] = parts;
+  if (!isCalendarDay(y, m, d))
+    return null;
+  return parts.map((n, i) => i === 0 ? String(n).padStart(4, "0") : String(n).padStart(2, "0")).join("-");
 }
 function str(v) {
   return typeof v === "string" ? v : "";
@@ -6029,11 +6153,15 @@ async function fetchFirecrawl(deps, url, stealth, wait, provider = "firecrawl") 
   if (err)
     return err;
   const body = parseJson(r.body);
-  if (!body || body.success !== true || !body.data)
+  if (!isRec(body) || body.success !== true || !isRec(body.data))
     return { kind: "error", detail: "provider-error" };
-  const meta = body.data.metadata ?? {};
-  const title = Array.isArray(meta.title) ? meta.title[0] ?? "" : meta.title ?? "";
-  return { kind: "page", status: typeof meta.statusCode === "number" ? meta.statusCode : 200, text: body.data.markdown ?? "", title };
+  const meta = isRec(body.data.metadata) ? body.data.metadata : {};
+  const t0 = Array.isArray(meta.title) ? meta.title[0] : meta.title;
+  const md = body.data.markdown;
+  if (md !== undefined && md !== null && typeof md !== "string")
+    return { kind: "error", detail: "provider-error" };
+  const title = typeof t0 === "string" ? t0 : "";
+  return { kind: "page", status: typeof meta.statusCode === "number" ? meta.statusCode : 200, text: md ?? "", title };
 }
 var UA = "Mozilla/5.0 (compatible; web-fetch/1.0; +https://github.com/)";
 var TEXT_TYPES = /^(text\/markdown|text\/x-markdown|text\/plain|application\/json|text\/csv|application\/x-yaml|text\/yaml|application\/yaml|application\/xml|text\/xml)/i;
@@ -6069,22 +6197,25 @@ async function fetchPlainHtml(deps, url) {
   return { kind: "page", status: r.status, text, title: isHtml ? htmlTitle(r.body) : "", contentType: r.contentType };
 }
 var BROWSER_TITLE_TIMEOUT_MS = 1e4;
+var BROWSER_CLOSE_TIMEOUT_MS = 5000;
 var browserQueue = Promise.resolve();
 function fetchBrowser(deps, url, wait) {
   const run = async () => {
     const session = `web-${deps.pid}`;
-    const t = deps.fetchTimeoutMs;
-    const start = deps.now();
-    const left = () => Math.max(1, t - (deps.now() - start));
-    const probe = await httpCall(deps, url, { headers: { Accept: "text/html, */*;q=0.5", "User-Agent": UA }, redirect: "follow" }, t);
+    const deadline = deps.now() + deps.fetchTimeoutMs;
+    const left = () => deadline - deps.now();
+    const over = () => left() <= 0 || deps.signal?.aborted === true;
+    const probe = await httpCall(deps, url, { headers: { Accept: "text/html, */*;q=0.5", "User-Agent": UA }, redirect: "follow" }, left());
     if (probe.kind === "response" && (probe.status === 404 || probe.status === 410)) {
       return { kind: "page", status: probe.status, text: "", title: "" };
     }
-    if (deps.signal?.aborted)
+    if (over())
       return { kind: "timeout" };
+    let opened = false;
     try {
-      const open = await deps.exec("agent-browser", ["--session", session, "open", url], t, deps.signal);
-      if (open.timedOut)
+      opened = true;
+      const open = await deps.exec("agent-browser", ["--session", session, "open", url], left(), deps.signal);
+      if (open.timedOut || over())
         return { kind: "timeout" };
       if (open.code !== 0)
         return { kind: "error", detail: "browser-open" };
@@ -6092,22 +6223,23 @@ function fetchBrowser(deps, url, wait) {
         if (wait >= left())
           return { kind: "timeout" };
         const w = await deps.exec("agent-browser", ["--session", session, "wait", String(wait)], left(), deps.signal);
-        if (w.timedOut)
+        if (w.timedOut || over())
           return { kind: "timeout" };
         if (w.code !== 0)
           return { kind: "error", detail: "browser-wait" };
       }
       const title = await deps.exec("agent-browser", ["--session", session, "get", "title"], Math.min(BROWSER_TITLE_TIMEOUT_MS, left()), deps.signal);
-      if (title.timedOut)
+      if (title.timedOut || over())
         return { kind: "timeout" };
       const body = await deps.exec("agent-browser", ["--session", session, "get", "text", "body"], left(), deps.signal);
-      if (body.timedOut)
+      if (body.timedOut || over())
         return { kind: "timeout" };
       if (body.code !== 0)
         return { kind: "error", detail: "browser-text" };
       return { kind: "page", status: 200, text: body.stdout.trim(), title: title.code === 0 ? title.stdout.trim() : "" };
     } finally {
-      await deps.exec("agent-browser", ["--session", session, "close"], 15000);
+      if (opened)
+        await deps.exec("agent-browser", ["--session", session, "close"], BROWSER_CLOSE_TIMEOUT_MS);
     }
   };
   const p = browserQueue.then(run, run);
@@ -6367,9 +6499,9 @@ async function checkRetraction(deps, rawDoi) {
       if (u.updated !== undefined) {
         const parts = u.updated?.["date-parts"];
         const first = Array.isArray(parts) && Array.isArray(parts[0]) ? parts[0] : null;
-        if (!first || first.length === 0 || first.length > 3 || first.some((n) => typeof n !== "number" || !Number.isInteger(n)))
+        date = crossrefDate(first);
+        if (date === null)
           return fail("bad-answer: a notice date");
-        date = first.map((n, i) => i === 0 ? String(n) : String(n).padStart(2, "0")).join("-");
       }
       notices.push({ type, doi: noticeDoi, date });
     }
@@ -6453,7 +6585,9 @@ function xDate(v) {
   if (!m)
     return null;
   const mon = MONTHS2.indexOf(m[1].toLowerCase());
-  if (mon === -1)
+  if (mon === -1 || !isCalendarDay(Number(m[7]), mon + 1, Number(m[2])))
+    return null;
+  if (Number(m[3]) > 23 || Number(m[4]) > 59 || Number(m[5]) > 60 || Number(m[6].slice(1, 3)) > 23 || Number(m[6].slice(3)) > 59)
     return null;
   const sign = m[6].startsWith("-") ? -1 : 1;
   const off = sign * (Number(m[6].slice(1, 3)) * 60 + Number(m[6].slice(3))) * 60000;
@@ -6648,10 +6782,24 @@ function planRoutes(deps, url, wait) {
     r.push("plain-html");
   return r;
 }
+var REMOTE_READERS = new Set(["exa", "tinyfish", "firecrawl", "monid", "monid-tinyfish"]);
+function isLocalUrl(url) {
+  const h = url.hostname.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "");
+  if (h === "localhost" || h.endsWith(".localhost") || h.endsWith(".local") || h === "0.0.0.0" || h === "::" || h === "::1")
+    return true;
+  const v4 = /^(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(h);
+  if (v4) {
+    const [a, b] = [Number(v4[1]), Number(v4[2])];
+    return a === 127 || a === 10 || a === 0 || a === 169 && b === 254 || a === 172 && b >= 16 && b <= 31 || a === 192 && b === 168 || a === 100 && b >= 64 && b <= 127;
+  }
+  return /^(fe[89ab][0-9a-f]?:|f[cd][0-9a-f]{0,2}:|::ffff:)/.test(h);
+}
 function planRun(deps, url, wait) {
   const all = planRoutes(deps, url, wait);
-  const builtin = (r) => r === "plain" || r === "plain-html" || isStealth(r);
-  return { routes: all.filter((r) => builtin(r) || missing(deps, r, "fetch") === null), skipped: all.filter((r) => !builtin(r) && missing(deps, r, "fetch") !== null) };
+  const builtin = (r) => r === "plain" || r === "plain-html";
+  const local = isLocalUrl(url);
+  const runs = (r) => builtin(r) || missing(deps, baseOf(r), "fetch") === null && !(local && REMOTE_READERS.has(entryOf(deps, baseOf(r))?.type ?? ""));
+  return { routes: all.filter(runs), skipped: all.filter((r) => !runs(r) && !isStealth(r)) };
 }
 function anyRunnable(deps, routes) {
   return routes.some((r) => r === "plain" || r === "plain-html" || missing(deps, baseOf(r), "fetch") === null);
@@ -6762,7 +6910,12 @@ async function runRoutes(deps, url, routes, wait = null) {
       if (ms > 0)
         await (deps.sleep ? deps.sleep(ms) : new Promise((res) => setTimeout(res, ms)));
     }
-    const j = judgeRoute(answer, route, url, entryOf(deps, baseOf(route))?.type);
+    let j;
+    try {
+      j = judgeRoute(answer, route, url, entryOf(deps, baseOf(route))?.type);
+    } catch {
+      j = { outcome: "failed", detail: "route-exception", timedOut: false };
+    }
     if (j.outcome === "ok" && answer.kind === "page")
       page = { text: answer.text, title: answer.title };
     actor.send({ type: "OUTCOME", outcome: j.outcome, detail: j.detail, timedOut: j.timedOut });
@@ -6776,7 +6929,27 @@ function cacheDir(env) {
   if (env.WEB_CACHE_DIR)
     return env.WEB_CACHE_DIR;
   const base = tempBase(env);
-  return base === null ? null : join5(base, "web-cache");
+  return base === null ? null : join5(base, `web-cache-${userTag()}`);
+}
+function privateDir(dir) {
+  try {
+    mkdirSync2(dir, { recursive: true, mode: 448 });
+    const st = lstatSync(dir);
+    if (!st.isDirectory())
+      return false;
+    const uid = typeof process.getuid === "function" ? process.getuid() : null;
+    if (uid !== null && st.uid !== uid)
+      return false;
+    if (uid !== null && (st.mode & 63) !== 0)
+      chmodSync(dir, st.mode & 448);
+    return true;
+  } catch {
+    return false;
+  }
+}
+function usableCacheDir(env) {
+  const dir = cacheDir(env);
+  return dir !== null && privateDir(dir) ? dir : null;
 }
 function cachePath(env, url) {
   const dir = cacheDir(env);
@@ -6784,14 +6957,21 @@ function cachePath(env, url) {
 }
 var CACHE_TTL_MS = 60 * 60 * 1000;
 function parseCacheHeader(line) {
-  if (!line.startsWith("# web fetch "))
+  const m = /^# web fetch (?:status=\S+ )?url=(\S+) via=(\S+)( wait=(\d+))?(?= |$)(.*)$/.exec(line);
+  if (!m)
     return null;
-  const url = /\burl=(\S+)/.exec(line)?.[1];
-  const via = /\bvia=(\S+)/.exec(line)?.[1];
-  if (!url || !via)
-    return null;
-  const w = /\bwait=(\d+)\b/.exec(line)?.[1];
-  return { url, via, title: /\btitle="([^"]*)"/.exec(line)?.[1] ?? "", wait: w === undefined ? null : Number(w) };
+  const rest = m[5];
+  const title = /^ tried=.*? chars=\d+\/\d+ truncated=(?:yes|no)(?: matches=\d+)? title="([^"]*)"/.exec(rest)?.[1] ?? "";
+  return { url: m[1], via: m[2], title, wait: m[4] === undefined ? null : Number(m[4]) };
+}
+function urlKey(u) {
+  try {
+    const x = new URL(u);
+    x.hash = "";
+    return x.href;
+  } catch {
+    return u.replace(/#.*$/, "");
+  }
 }
 function parseCacheFile(raw) {
   const nl = raw.indexOf(`
@@ -6799,24 +6979,31 @@ function parseCacheFile(raw) {
   const header = parseCacheHeader(nl === -1 ? raw : raw.slice(0, nl));
   return header === null ? null : { header, text: nl === -1 ? "" : raw.slice(nl + 1) };
 }
-function readCache(deps, file) {
+function readCache(deps, file, url) {
+  if (usableCacheDir(deps.env) === null)
+    return null;
   let raw;
   try {
-    const st = statSync2(file);
-    if (deps.now() - st.mtimeMs >= CACHE_TTL_MS)
-      return null;
-    raw = readFileSync3(file, "utf8");
+    const fd = openSync2(file, "r");
+    try {
+      if (deps.now() - fstatSync(fd).mtimeMs >= CACHE_TTL_MS)
+        return null;
+      raw = readFileSync3(fd, "utf8");
+    } finally {
+      closeSync2(fd);
+    }
   } catch {
     return null;
   }
   const c = parseCacheFile(raw);
-  if (c === null)
+  if (c === null || urlKey(c.header.url) !== urlKey(url))
     return null;
-  return { via: c.header.via.replace(/^cache\((.*)\)$/, "$1"), wait: c.header.wait, title: c.header.title, text: c.text };
+  return { via: c.header.via.replace(/^cache\((.*)\)$/, "$1"), wait: c.header.wait, title: c.header.title, text: c.text, raw };
 }
-function readPage(file) {
+function readPage(file, url) {
   try {
-    return parseCacheFile(readFileSync3(file, "utf8"))?.text ?? null;
+    const c = parseCacheFile(readFileSync3(file, "utf8"));
+    return c !== null && urlKey(c.header.url) === urlKey(url) ? c.text : null;
   } catch {
     return null;
   }
@@ -6834,78 +7021,51 @@ function firstLine(file) {
     closeSync2(fd);
   }
 }
+function headerIndex(dir) {
+  const m = new Map;
+  let names = [];
+  try {
+    names = dir === null ? [] : readdirSync2(dir).filter((n) => n.endsWith(".md"));
+  } catch {
+    names = [];
+  }
+  for (const n of names) {
+    const file = join5(dir, n);
+    try {
+      const h = parseCacheHeader(firstLine(file));
+      if (h === null)
+        continue;
+      const mtime = statSync2(file).mtimeMs;
+      const k = urlKey(h.url);
+      const had = m.get(k);
+      if (!had || had.mtime < mtime)
+        m.set(k, { file, mtime });
+    } catch {}
+  }
+  return new Map([...m].map(([k, v]) => [k, v.file]));
+}
 function makeSavedCopy(env) {
   let index = null;
-  const noFrag = (u) => u.replace(/#.*$/, "");
-  const fromIndex = (u) => {
-    if (index === null) {
-      index = new Map;
-      let names = [];
-      const dir = cacheDir(env);
-      try {
-        names = dir === null ? [] : readdirSync2(dir).filter((n) => n.endsWith(".md"));
-      } catch {
-        names = [];
-      }
-      for (const n of names) {
-        const file = join5(dir, n);
-        try {
-          const h = parseCacheHeader(firstLine(file));
-          if (h === null)
-            continue;
-          const mtime = statSync2(file).mtimeMs;
-          const k = noFrag(h.url);
-          const had = index.get(k);
-          if (!had || had.mtime < mtime)
-            index.set(k, { file, mtime });
-        } catch {}
-      }
-    }
-    return index.get(u)?.file ?? null;
-  };
   return (url) => {
-    for (const u of [url, noFrag(url)]) {
+    if (usableCacheDir(env) === null)
+      return null;
+    for (const u of [url, url.replace(/#.*$/, "")]) {
       const p = cachePath(env, u);
-      const t = p === null ? null : readPage(p);
+      const t = p === null ? null : readPage(p, url);
       if (t !== null)
         return t;
     }
-    const file = fromIndex(noFrag(url));
-    return file === null ? null : readPage(file);
+    index ??= headerIndex(cacheDir(env));
+    const file = index.get(urlKey(url));
+    return file === undefined ? null : readPage(file, url);
   };
 }
 function makePinnedCopy(dir) {
   let index = null;
-  const noFrag = (u) => u.replace(/#.*$/, "");
-  const build = () => {
-    const m = new Map;
-    let names = [];
-    try {
-      names = readdirSync2(dir).filter((n) => n.endsWith(".md"));
-    } catch {
-      names = [];
-    }
-    for (const n of names) {
-      const file = join5(dir, n);
-      try {
-        const h = parseCacheHeader(firstLine(file));
-        if (h === null)
-          continue;
-        const mtime = statSync2(file).mtimeMs;
-        const k = noFrag(h.url);
-        const had = m.get(k);
-        if (!had || had.mtime < mtime)
-          m.set(k, { file, mtime });
-      } catch {}
-    }
-    return m;
-  };
   return (url) => {
-    index ??= build();
-    const hit = index.get(url) ?? index.get(noFrag(url));
-    if (hit)
-      return readPage(hit.file);
-    return readPage(join5(dir, pinName(url) + ".md"));
+    index ??= headerIndex(dir);
+    const file = index.get(urlKey(url));
+    return file === undefined ? null : readPage(file, url);
   };
 }
 var PIN_NAME_MAX = 80;
@@ -6918,35 +7078,107 @@ function pinName(url) {
   const slug = s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+/, "").slice(0, PIN_NAME_MAX).replace(/-+$/, "");
   return slug === "" ? "page" : slug;
 }
+var PIN_LOCK = ".web-pin.lock";
+var PIN_LOCK_WAIT_MS = 5000;
+var PIN_LOCK_STALE_MS = 30000;
+function sleepSync(ms) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+function codeOf(e) {
+  return e?.code;
+}
+function takePinLock(dir) {
+  const lock = join5(dir, PIN_LOCK);
+  const until = Date.now() + PIN_LOCK_WAIT_MS;
+  for (;; ) {
+    try {
+      closeSync2(openSync2(lock, "wx"));
+      return lock;
+    } catch (e) {
+      if (codeOf(e) !== "EEXIST")
+        throw e;
+    }
+    try {
+      if (Date.now() - statSync2(lock).mtimeMs > PIN_LOCK_STALE_MS)
+        unlinkSync2(lock);
+    } catch {}
+    if (Date.now() > until)
+      return null;
+    sleepSync(20);
+  }
+}
 function pinPage(dir, headerUrl, url, content, pid = process.pid) {
+  let tmp = null;
+  let lock = null;
   try {
     mkdirSync2(dir, { recursive: true });
+    lock = takePinLock(dir);
+    if (lock === null)
+      return { error: `evidence folder busy (${PIN_LOCK} held)` };
     const base = pinName(url);
+    tmp = join5(dir, `.${base}.${pid}.${randomBytes(6).toString("hex")}.tmp`);
+    writeFileSync(tmp, content, { flag: "wx" });
+    const cite = (name) => ({ pin: `./${basename(dir)}/${name}.md` });
     for (let n = 1;n <= 1000; n++) {
       const name = n === 1 ? base : `${base}-${n}`;
       const target = join5(dir, name + ".md");
       let owner;
       try {
         owner = parseCacheHeader(firstLine(target))?.url ?? null;
-      } catch {
+      } catch (e) {
+        if (codeOf(e) !== "ENOENT")
+          continue;
         owner = undefined;
       }
-      if (owner !== undefined && owner !== headerUrl)
+      if (owner === undefined) {
+        try {
+          linkSync(tmp, target);
+        } catch (e) {
+          if (codeOf(e) === "EEXIST")
+            continue;
+          try {
+            writeFileSync(target, content, { flag: "wx" });
+          } catch (e2) {
+            if (codeOf(e2) === "EEXIST")
+              continue;
+            throw e2;
+          }
+        }
+        return cite(name);
+      }
+      if (owner === null || urlKey(owner) !== urlKey(headerUrl))
         continue;
-      const tmp = `${target}.${pid}.tmp`;
-      writeFileSync(tmp, content);
       renameSync(tmp, target);
-      return { pin: `./${basename(dir)}/${name}.md` };
+      tmp = null;
+      return cite(name);
     }
     return { error: "no free name" };
   } catch (e) {
     return { error: e instanceof Error ? e.message : String(e) };
+  } finally {
+    for (const f of [tmp, lock]) {
+      if (f === null)
+        continue;
+      try {
+        unlinkSync2(f);
+      } catch {}
+    }
   }
 }
-function withPin(r, o, headerUrl, content) {
+function pinContent(raw, redact) {
+  const nl = raw.indexOf(`
+`);
+  const head = nl === -1 ? raw : raw.slice(0, nl);
+  const portable = head.replace(/^(.*? title="[^"]*") file=.*$/, "$1").replace(/ file=\S*$/, "");
+  return redact(portable + (nl === -1 ? "" : raw.slice(nl)));
+}
+function withPin(deps, r, o, raw) {
   if (!o.pin)
     return r;
-  const p = pinPage(o.pin, headerUrl, r.url, content);
+  const redact = makeRedactor(deps);
+  const content = pinContent(raw, redact);
+  const headerUrl = parseCacheFile(content)?.header.url ?? redact(r.url);
+  const p = pinPage(o.pin, headerUrl, redact(r.url), content);
   return "pin" in p ? { ...r, pin: p.pin } : { ...r, pinError: p.error };
 }
 function cleanTitle(t) {
@@ -7046,13 +7278,12 @@ function grepPage(text, g) {
 ` + plain.out, matches: plain.matches };
 }
 function writeCache(deps, file, content) {
-  const dir = cacheDir(deps.env);
+  const dir = usableCacheDir(deps.env);
   if (file === null || dir === null)
     return false;
-  const tmp = `${file}.${deps.pid}.${Math.floor(deps.random() * 1e9)}.tmp`;
+  const tmp = `${file}.${deps.pid}.${randomBytes(6).toString("hex")}.tmp`;
   try {
-    mkdirSync2(dir, { recursive: true });
-    writeFileSync(tmp, content);
+    writeFileSync(tmp, content, { flag: "wx", mode: 384 });
     renameSync(tmp, file);
     return true;
   } catch {
@@ -7078,19 +7309,11 @@ async function fetchOne(deps, rawUrl, o) {
   const url = new URL(rawUrl);
   const file = cachePath(deps.env, rawUrl);
   if (!o.noCache) {
-    const hit = file === null ? null : readCache(deps, file);
+    const hit = file === null ? null : readCache(deps, file, rawUrl);
     const fits = hit !== null && (o.wait === null || hit.wait !== null && hit.wait >= o.wait);
     if (hit && fits) {
       const r = shape2(rawUrl, "ok", `cache(${hit.via})`, hit.wait, [], { text: hit.text, title: hit.title }, file, o);
-      if (!o.pin)
-        return r;
-      let raw;
-      try {
-        raw = readFileSync3(file, "utf8");
-      } catch (e) {
-        return { ...r, pinError: e instanceof Error ? e.message : String(e) };
-      }
-      return withPin(r, o, parseCacheFile(raw)?.header.url ?? rawUrl, raw);
+      return withPin(deps, r, o, hit.raw);
     }
   }
   const plan = planRun(deps, url, o.wait);
@@ -7103,11 +7326,11 @@ async function fetchOne(deps, rawUrl, o) {
   const redact = makeRedactor(deps);
   const page = { text: redact(run.page.text), title: redact(run.page.title) };
   const total = page.text.length;
-  const header = redact(`# web fetch status=ok url=${rawUrl} via=${run.via}${waitField(o.wait)} tried=${triedText(run.tried)} chars=${total}/${total} truncated=no title="${cleanTitle(page.title)}" file=${file}`);
+  const header = redact(`# web fetch status=ok url=${rawUrl.replace(/\s/g, encodeURIComponent)} via=${run.via}${waitField(o.wait)} tried=${triedText(run.tried)} chars=${total}/${total} truncated=no title="${cleanTitle(page.title)}" file=${file}`);
   const written = writeCache(deps, file, `${header}
 ${page.text}`);
   const r = { ...shape2(rawUrl, "ok", run.via, o.wait, run.tried, page, written ? file : null, o), skipped: plan.skipped };
-  return withPin(r, o, parseCacheHeader(header)?.url ?? rawUrl, `${header}
+  return withPin(deps, r, o, `${header}
 ${page.text}`);
 }
 function waitField(wait) {
@@ -7135,7 +7358,7 @@ function headerLine(r) {
 function renderText(r) {
   const lines = [headerLine(r)];
   if (r.status === "blocked")
-    lines.push("Every route was tried. Record this source as blocked, with the tried list.");
+    lines.push("Only the routes in tried= ran; providers counted in skipped= and routes after a deadline did not. Read the source by a second, independent route, or record it as blocked with the tried list.");
   if (r.status === "ok") {
     if (r.text.length > 0)
       lines.push(r.text);
@@ -7161,7 +7384,11 @@ async function fetchAll(deps, urls, o, onResult) {
   const worker = async () => {
     while (next < urls.length) {
       const i = next++;
-      results[i] = await fetchOne(deps, urls[i], o);
+      try {
+        results[i] = await fetchOne(deps, urls[i], o);
+      } catch {
+        results[i] = { url: urls[i], status: "failed", via: null, tried: [], chars: 0, total: 0, truncated: false, title: "", file: null, wait: o.wait, matches: null, text: "", reason: "internal-error" };
+      }
       flush();
     }
   };
@@ -7188,10 +7415,11 @@ async function runSearch(deps, q, forced, onWarn, kind = null) {
   const skipped = [];
   const exhausted = new Set;
   const warnings = [];
+  const redact = makeRedactor(deps);
   const answered = (p, hits) => ({
     provider: p,
     tried,
-    results: hits.slice(0, q.n),
+    results: hits.slice(0, q.n).map((h) => ({ title: redact(h.title), url: redact(h.url), date: h.date, snippet: redact(h.snippet) })),
     requested: q.n,
     sinceIgnored: q.since !== null && !datesHonoured(deps, p),
     untilIgnored: q.until !== null && !datesHonoured(deps, p),
@@ -7199,6 +7427,7 @@ async function runSearch(deps, q, forced, onWarn, kind = null) {
     skipped
   });
   let zeroAt = -1;
+  const eligible = (x) => !exhausted.has(serviceId(deps, x)) && missing(deps, x, "search") === null;
   for (let i = 0;i < order.length; i++) {
     const p = order[i];
     if (exhausted.has(serviceId(deps, p))) {
@@ -7241,7 +7470,7 @@ async function runSearch(deps, q, forced, onWarn, kind = null) {
       exhausted.add(serviceId(deps, p));
     if (zero)
       zeroAt = tried.length - 1;
-    const next = order.slice(i + 1).find((x) => missing(deps, x, "search") === null);
+    const next = order.slice(i + 1).find(eligible);
     if (next !== undefined || !zero) {
       const line = `WARN provider=${p} ${zero ? "results=0" : `http=${http}`} trying=${next ?? "none"}`;
       warnings.push(line);
@@ -7349,7 +7578,7 @@ function intIn(sub, name, v, min, max) {
 }
 function dateOpt(p, name) {
   const v = one(p, "search", name) ?? null;
-  if (v !== null && (!/^\d{4}-\d{2}-\d{2}$/.test(v) || Number.isNaN(Date.parse(v)))) {
+  if (v !== null && !isIsoDay(v)) {
     throw new UsageError(`web search: ${name} must be YYYY-MM-DD, got "${v}"`);
   }
   return v;
@@ -7362,6 +7591,8 @@ async function cmdSearch(deps, io, p) {
   const kind = kindRaw ?? null;
   if (p.positional.length !== 1 || p.positional[0].trim() === "")
     throw new UsageError("web search: give exactly one query in quotes");
+  if (holdsKey(deps, p.positional[0]))
+    throw new UsageError("web search: the query holds a key value; remove it (the query is sent to the search provider)");
   const nRaw = one(p, "search", "-n");
   const n = nRaw === undefined ? 5 : intIn("search", "-n", nRaw, 1, 20);
   const since = dateOpt(p, "--since");
@@ -7414,16 +7645,20 @@ async function cmdSearch(deps, io, p) {
 async function cmdFetch(deps, io, p) {
   if (p.positional.length === 0)
     throw new UsageError("web fetch: give at least one URL");
-  for (const u of p.positional) {
-    let ok = false;
+  for (const [i, u] of p.positional.entries()) {
+    let x = null;
     try {
-      const x = new URL(u);
-      ok = x.protocol === "http:" || x.protocol === "https:";
+      x = new URL(u);
     } catch {
-      ok = false;
+      x = null;
     }
-    if (!ok)
+    if (x === null || x.protocol !== "http:" && x.protocol !== "https:")
       throw new UsageError(`web fetch: not an http(s) URL: "${u}"`);
+    if (x.username !== "" || x.password !== "" || /^[a-z][a-z0-9+.-]*:\/*[^/?#]*@/i.test(u.trim())) {
+      throw new UsageError(`web fetch: URL ${i + 1} holds a user name or password (user:pass@host); remove it: URLs go to remote readers as written`);
+    }
+    if (holdsKey(deps, u))
+      throw new UsageError(`web fetch: URL ${i + 1} holds a key value; remove it: URLs go to remote readers as written`);
   }
   const maxRaw = one(p, "fetch", "--max-chars");
   const grepRaw = one(p, "fetch", "--grep");
@@ -7524,7 +7759,7 @@ function cmdProviders(deps, io, p) {
     const partial = ready.length > 0 && ready.length < jobList.length ? ` (${ready.join(", ")} only: ${missingText(deps, name, jobList.find((j) => !ready.includes(j)))})` : "";
     const jobs = [...jobList, ...e.type === "crossref" ? ["retraction"] : []].join(", ");
     const keyInfo = keyText(deps, name);
-    const status = why === null ? e.type.startsWith("monid") ? "CLI present; active account not checked (Monid bills the CLI's stored login)" : keyInfo || "ready" : `${missingText(deps, name, firstJob)}${keyInfo ? `; ${keyInfo}` : ""}`;
+    const status = why === null ? e.type.startsWith("monid") ? "CLI present; active account not checked (Monid bills the CLI's active key)" : keyInfo || "ready" : `${missingText(deps, name, firstJob)}${keyInfo ? `; ${keyInfo}` : ""}`;
     return { name, type: e.type, configured: why === null, ready, missing: why, why: status + partial, serves: jobs };
   });
   const searchO = searchPlan(deps);
@@ -7580,9 +7815,21 @@ function readText(file) {
     return null;
   }
 }
-function savedPages(env, reportFile) {
+function sameFile(a, b) {
+  try {
+    const x = statSync3(a);
+    const y = statSync3(b);
+    return x.dev === y.dev && x.ino === y.ino;
+  } catch {
+    return false;
+  }
+}
+function savedPages(env, reportFile, redact) {
   const urls = makeSavedCopy(env);
   const self2 = resolve(reportFile);
+  const own = (path) => path === self2 || sameFile(path, self2);
+  const masked = (t) => t === null ? null : redact(t);
+  const refused = { refused: "a report cannot be its own source" };
   const stem = basename2(self2).replace(/\.md$/i, "").replace(/(?:\.evidence)?$/, ".evidence");
   const pinned = [...new Set([stem, basename2(self2) + ".evidence"])].map((d) => makePinnedCopy(join6(dirname(self2), d)));
   return (src) => {
@@ -7590,21 +7837,23 @@ function savedPages(env, reportFile) {
       for (const p of pinned) {
         const t = p(src);
         if (t !== null)
-          return t;
+          return masked(t);
       }
-      return urls(src);
+      return masked(urls(src));
     }
     const path = src.startsWith("~/") ? join6(env.HOME ?? "~", src.slice(2)) : resolve(dirname(self2), src);
-    if (path === self2)
-      return { refused: "a report cannot be its own source" };
+    if (own(path))
+      return refused;
     const t = readText(path);
     if (t !== null || !/%[0-9a-f]{2}/i.test(path))
-      return t;
+      return masked(t);
+    let decoded;
     try {
-      return readText(decodeURIComponent(path));
+      decoded = decodeURIComponent(path);
     } catch {
       return null;
     }
+    return own(decoded) ? refused : masked(readText(decoded));
   };
 }
 function cmdCheck(deps, io, p) {
@@ -7629,7 +7878,8 @@ function cmdCheck(deps, io, p) {
     } catch {}
     const d = new Date(written);
     const today = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-    const r = checkReport(text, savedPages(deps.env, file), { today });
+    const redact = makeRedactor(deps);
+    const r = checkReport(redact(text), savedPages(deps.env, file, redact), { today });
     reports.push({ file, open: r.open.length, brief: r.brief, rows: r.rows, quotes: r.quotes, items: r.open, error: null });
     if (!json)
       io.out(renderCheck(file, r));
