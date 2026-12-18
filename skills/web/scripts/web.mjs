@@ -4352,14 +4352,14 @@ var NAMED_NUMBERS = new RegExp([
   String.raw`(?<=\b(?:Regulation|Directive|Decision|Reg\.|Dir\.|No\.?)\s*(?:\((?:EU|EC|EEC|Euratom)\)\s*)?)\d{2,4}\/\d{1,5}(?:\/(?:EU|EC|EEC))?\b`,
   String.raw`\b(?:19|20)\d{2}\/\d{1,5}(?:\/[A-Z]{2,4})?\b`,
   String.raw`\b\d{1,4}(?:\([0-9a-z]{1,4}\))+`,
-  String.raw`(?:\b(?:Arts?|Articles?|Sec|Sections?|Paras?|Paragraphs?|Recitals?|Annex(?:es)?|Chapters?|Clauses?|Rules?|Tables?|Fig|Figures?|Appendix|Items?|Parts?|Schedules?|Titles?|Points?)\.?|§+)\s*\(?\d+[A-Za-z]?(?:\.\d+)*(?:\s*\([\w.]+\))*(?:\s*(?:,|and|to|-|–)\s*(?:\d+[A-Za-z]?(?:\.\d+)*(?:\s*\([\w.]+\))*|(?:\([\w.]+\))+))*`
+  String.raw`(?:\b(?:[Aa]rts?|[Aa]rticles?|[Ss]ec|[Ss]ections?|[Pp]aras?|[Pp]aragraphs?|[Rr]ecitals?|[Aa]nnex(?:es)?|[Cc]hapters?|[Cc]lauses?|Rules?|[Tt]ables?|[Ff]ig|[Ff]igures?|[Aa]ppendix|Items?|Parts?|Schedules?|Titles?|Points?)\.?|§+)\s*\(?\d+[A-Za-z]?(?:\.\d+)*(?:\s*\([\w.]+\))*(?:\s*(?:,|and|to|-|–)\s*(?:\d+[A-Za-z]?(?:\.\d+)*(?:\s*\([\w.]+\))*|(?:\([\w.]+\))+))*`
 ].join("|"), "gu");
 var DATE_WORDS = String.raw`(?:\d{4}-\d{2}-\d{2}|\d{1,2}\.\d{1,2}\.\d{4}|\d{1,2}\s+[A-Za-z]{3,9}\.?,?\s+\d{4}|[A-Za-z]{3,9}\.?\s+\d{1,2},?\s+\d{4})`;
 var SOURCE_LABELS = new RegExp([
   String.raw`(?<=\b(?!(?:In|By|On|From|Since|Until|As|At|For|Of|To|After|Before|During|And|Or|The|A|An|Q[1-4]|H[12]|FY|CY|Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec|January|February|March|April|June|July|August|September|October|November|December)\b)[A-Z][\p{L}'’-]+(?:\s+et\s+al\.?)?(?:\s+and\s+[A-Z][\p{L}'’-]+)?\s)(?:19|20)\d{2}\b(?![\s-]*(?:%|-\d))(?!\s*(?:${UNIT_AFTER}))`,
   String.raw`\b(?:key\s+)?findings?\s+#?\d{1,9}(?:\s*(?:,|and|-|–|to)\s*#?\d{1,9})*`,
   String.raw`\bNo\.\s*\d+`,
-  String.raw`(?<=\b[A-Z][\p{L}\p{N}'’.-]*(?:\s+et\s+al\.?)?\s)\((?:19|20)\d{2}[a-z]?\)`,
+  String.raw`(?<=\b(?!(?:In|By|On|From|Since|Until|As|At|For|Of|To|After|Before|During|And|Or|The|A|An)\b)[A-Z][\p{L}\p{N}'’.-]*(?:\s+et\s+al\.?)?\s)\((?:19|20)\d{2}[a-z]?\)`,
   String.raw`\b(?:COM|SWD|C|JOIN)\s*\(\d{4}\)\s*\d+`,
   String.raw`(?<![\p{L}\p{N}])#\d+`,
   String.raw`\blines?\s+\d+(?:\s*(?:-|–|to|and)\s*\d+)?`,
