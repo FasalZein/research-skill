@@ -1,6 +1,6 @@
 // The JSON schema of the settings file, built from the parser's own definitions (settings.ts), so the two
 // cannot drift: `bun run schema` writes schema/settings.schema.json and test/last-push.test.ts checks it.
-import { ARGV_JOBS, CAN, defaultProviders, KEY_PATTERN, KEYED_TYPES, KIND_JOBS, KINDS, MAX_RETRY_AFTER_DEFAULT, NAME_PATTERN, PROVIDER_TYPES, RATE_TYPES, RESERVED, SINGLE_TYPES, type ProviderType } from "./settings.ts";
+import { ARGV_JOBS, CAN, defaultProviders, KEY_PATTERN, KEYED_TYPES, KIND_JOBS, KINDS, MAX_RETRY_AFTER_DEFAULT, NAME_PATTERN, SETTINGS_VERSION, PROVIDER_TYPES, RATE_TYPES, RESERVED, SINGLE_TYPES, type ProviderType } from "./settings.ts";
 
 /** An order for one job: provider names, each once; no built-in step and no built-in provider that cannot do the job. */
 function order(job: "search" | "fetch"): Record<string, unknown> {
@@ -47,6 +47,7 @@ export function settingsSchema(): Record<string, unknown> {
     type: "object", additionalProperties: false,
     properties: {
       $schema: { type: "string" },
+      version: { const: SETTINGS_VERSION, description: `The settings format version. Optional: a file without it is read as version ${SETTINGS_VERSION}; any other version is refused.` },
       profile: { type: "string", pattern: NAME_PATTERN, description: "Profile used when neither --profile nor RESEARCH_SKILL_PROFILE is given. Default: research." },
       profiles: {
         type: "object", description: "Job profiles by name. 'research' exists by default; a profile you define starts from it.",

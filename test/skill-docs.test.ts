@@ -35,17 +35,38 @@ describe("10/11: evidence stays with each brief and the merge points at it", () 
       const out = await run(f, ["fetch", url, "--pin", join(runDir, nn, "report.evidence")]);
       expect(out).toContain(" pin=./report.evidence/");
     }
-    const merged = (links: boolean) => [
+    // Each brief had its own D1 (answered) and D2 (a gap); the merge prefixes them with the brief number.
+    const merged = (links: boolean, prefix = true) => [
       "# Research: plan", "", "## Key Findings",
       `1. The fee is $25 a seat a month [Pricing](https://example.org/pricing)${links ? " ([copy](./01-fee/report.evidence/example-org-pricing.md))" : ""} quote: "The fee is $25 per month for each seat."`,
       `2. A plan holds up to 40 seats [Seats](https://example.com/seats)${links ? " ([copy](./02-seats/report.evidence/example-com-seats.md))" : ""} quote: "Each plan includes up to 40 seats per team."`,
-      "", "## Brief check", "- [x] D1 fee: Key Findings 1", "- [x] D2 seats: Key Findings 2", "",
+      "", "## Gap pass", "| Open item | First route | Second route | Outcome |", "|---|---|---|---|",
+      `| ${prefix ? "B1-" : ""}D2 refund terms | pricing page searched for refund | help centre searched for refund | not published |`,
+      `| ${prefix ? "B2-" : ""}D2 seat limit per plan tier | seats page read | plan comparison page read | tiers not named |`,
+      "", "## Brief check",
+      `- [x] ${prefix ? "B1-" : ""}D1 fee: Key Findings 1`, `- [x] ${prefix ? "B1-" : ""}D2 refund terms: gap`,
+      `- [x] ${prefix ? "B2-" : ""}D1 seats: Key Findings 2`, `- [x] ${prefix ? "B2-" : ""}D2 seat limit per plan tier: gap`, "",
     ].join("\n");
     const emptyCache = fakeDeps();
     writeFileSync(join(runDir, "report.md"), merged(false));
-    expect(await run(emptyCache, ["check", join(runDir, "report.md")])).not.toContain("open=0");
+    expect(await run(emptyCache, ["check", join(runDir, "report.md")])).not.toMatch(/ open=0 /);
     writeFileSync(join(runDir, "report.md"), merged(true));
-    expect(await run(emptyCache, ["check", join(runDir, "report.md")])).toContain("open=0");
+    expect(await run(emptyCache, ["check", join(runDir, "report.md")])).toMatch(/ open=0 /);
+    // Without the brief prefixes each D2 gap tick shares its ID with the other brief's: open.
+    writeFileSync(join(runDir, "report.md"), merged(true, false));
+    const unprefixed = await run(emptyCache, ["check", join(runDir, "report.md")]);
+    expect(unprefixed).not.toMatch(/ open=0 /);
+    expect(unprefixed).toContain("give each brief's deliverables their own IDs (B1-D1, B2-D1)");
+  });
+
+  test("settings version: absent or 1 is read; any other version fails naming the supported one", () => {
+    expect(parses({})).toBe(true);
+    expect(parses({ version: 1 })).toBe(true);
+    for (const v of [2, 0, "1", null, 1.5]) {
+      expect(parses({ version: v })).toBe(false);
+      expect(() => parseSettings({ version: v })).toThrow("reads version 1");
+    }
+    expect(pythonVerdicts([{}, { version: 1 }, { version: 2 }, { version: "1" }])).toEqual([true, true, false, false]);
   });
 
   test("a re-read pinned into read-2/ keeps the first copy, and each copy is citable", async () => {
@@ -64,7 +85,7 @@ describe("10/11: evidence stays with each brief and the merge points at it", () 
       `1. The register changed between reads [Register](${url}) ([copy](./report.evidence/example-org-register.md)) quote: "authorised since 2019 by the regulator" and ([copy](./report.evidence/read-2/example-org-register.md)) quote: "authorisation cancelled in 2026 by the regulator"`,
       "", "## Brief check", "- [x] D1 status: Key Findings 1", "",
     ].join("\n"));
-    expect(await run(fakeDeps(), ["check", join(dir, "report.md")])).toContain("open=0");
+    expect(await run(fakeDeps(), ["check", join(dir, "report.md")])).toMatch(/ open=0 /);
   });
 });
 

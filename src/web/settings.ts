@@ -61,6 +61,9 @@ export const NAME_PATTERN = "^[A-Za-z0-9][A-Za-z0-9._-]*$";
 
 export const MAX_RETRY_AFTER_DEFAULT = 30;
 
+/** The settings format version this command reads. A file without "version" is read as this version. */
+export const SETTINGS_VERSION = 1;
+
 /** Types that exist once, under their own name (the commands use that name). */
 export const SINGLE_TYPES: readonly ProviderType[] = ["crossref"];
 
@@ -159,7 +162,11 @@ function onlyKeys(o: Record<string, unknown>, allowed: string[], field: string):
 /** Parses and checks a settings document; every error names its field. Missing parts take the defaults. */
 export function parseSettings(raw: unknown): Settings {
   if (!isObj(raw)) throw new SettingsError("settings: the file must hold one JSON object");
-  onlyKeys(raw, ["$schema", "profile", "profiles", "providers"], "settings");
+  onlyKeys(raw, ["$schema", "version", "profile", "profiles", "providers"], "settings");
+  if (raw.version !== undefined && raw.version !== SETTINGS_VERSION) {
+    const got = typeof raw.version === "number" ? String(raw.version) : typeof raw.version === "string" ? `"${shown(raw.version)}"` : `a ${raw.version === null ? "null" : typeof raw.version}`;
+    throw new SettingsError(`settings: version ${got} is not supported; this web command reads version ${SETTINGS_VERSION} (or a file without version)`);
+  }
   if (raw.$schema !== undefined && typeof raw.$schema !== "string") throw new SettingsError("settings: $schema must be a string");
   const providers = defaultProviders();
   if (raw.providers !== undefined) {

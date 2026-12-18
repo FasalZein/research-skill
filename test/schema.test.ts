@@ -16,7 +16,7 @@ test("the starter settings file parses", () => {
 test("the schema lists every provider type and the same top-level fields as the parser", () => {
   const schema = read("schema/settings.schema.json");
   expect(schema.properties.providers.additionalProperties.properties.type.enum).toEqual(PROVIDER_TYPES.filter((t) => t !== "crossref"));
-  expect(Object.keys(schema.properties).sort()).toEqual(["$schema", "profile", "profiles", "providers"]);
+  expect(Object.keys(schema.properties).sort()).toEqual(["$schema", "profile", "profiles", "providers", "version"]);
   expect(Object.keys(CAN).sort()).toEqual([...PROVIDER_TYPES].sort());
 });
 
