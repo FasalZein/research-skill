@@ -13,21 +13,21 @@ Unusual features:
 - Net loss of $104.0B for the nine months ended 2026-09-30, driven by non-cash fair-value charges.
 
 ## Brief check
-- [x] offer price: TL;DR
+- [x] offer price: (1)
 - [x] price range history: Gap pass row 2
-- [x] shares offered: TL;DR
-- [x] gross proceeds: TL;DR
+- [x] shares offered: (1)
+- [x] gross proceeds: (1)
 - [x] valuation, basic and fully diluted: gap (Gap pass row 4)
-- [x] ticker and exchange: Key Findings
-- [x] first trade date: Key Findings
-- [x] underwriters: Key Findings
-- [x] share classes and voting structure: Key Findings
-- [x] Long-Term Benefit Trust and governance terms: Key Findings
+- [x] ticker and exchange: (1)
+- [x] first trade date: (1)
+- [x] underwriters: (1)
+- [x] share classes and voting structure: (1)
+- [x] Long-Term Benefit Trust and governance terms: (1)
 - [ ] lock-ups
-- [x] use of proceeds: Key Findings
-- [x] key financials: revenue, losses, growth: Key Findings
+- [x] use of proceeds: (1)
+- [x] key financials: revenue, losses, growth: (1)
 - [ ] risk factors that stand out
-- [x] what is unusual versus a normal IPO: Unusual vs a normal IPO
+- [x] what is unusual versus a normal IPO: (1)
 
 ## Key Findings
 
