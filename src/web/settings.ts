@@ -120,7 +120,7 @@ export function defaultProviders(): Record<string, ProviderEntry> {
 }
 
 export function defaultSettings(): Settings {
-  return { providers: defaultProviders(), profiles: { research: DEFAULT_PROFILE }, defaultProfile: "research" };
+  return { providers: defaultProviders(), profiles: { research: structuredClone(DEFAULT_PROFILE) }, defaultProfile: "research" };
 }
 
 export class SettingsError extends Error {}
@@ -222,7 +222,7 @@ export function parseSettings(raw: unknown): Settings {
       providers[name] = e;
     }
   }
-  const profiles: Record<string, Profile> = { research: DEFAULT_PROFILE };
+  const profiles: Record<string, Profile> = { research: structuredClone(DEFAULT_PROFILE) };
   if (raw.profiles !== undefined) {
     if (!isObj(raw.profiles)) throw new SettingsError("settings: profiles must be an object of name -> profile");
     for (const [name, v] of Object.entries(raw.profiles)) {
