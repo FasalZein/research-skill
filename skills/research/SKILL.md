@@ -59,7 +59,7 @@ For each brief's folder:
 
 One report: answer from it and give its path. Several reports: write `<run folder>/report.md`:
 
-- Deliverables renumbered for the whole question (brief 01's D1 and brief 02's D1 become two IDs). Keep a map old ID → new ID per report, and rewrite every table, tick and Gap pass row by it.
+- Deliverable IDs prefixed with their brief's number in the merged Brief check, tables and Gap pass rows: brief 01's D1 becomes B1-D1, brief 02's D1 becomes B2-D1. `W check` reports a gap tick whose ID stands on two Brief check lines as open.
 - The TL;DR, then every table, section and verdict the deliverables name, by new deliverable ID, with each brief's bounds (as-of date, version, region) and its `After <date>` facts kept apart.
 - `## Key Findings`: every finding copied whole, with its source and quote, numbered anew. Keep a map old number → new number per report, and rewrite every reference by it, the references inside `own:` lines included.
 - Evidence stays in each brief's folder, and the merge points at it, since `W check` on the merge reads only `<run folder>/report.evidence/` and the shared cache. Rewrite every relative path from the brief's folder to the run folder (`./report.evidence/x.md` → `./NN-<slug>/report.evidence/x.md`). Give every URL source a copy link beside it: `[title](url) ([copy](./NN-<slug>/report.evidence/<name>.md))`, the file in that brief's evidence folder whose first line holds `url=<the URL>`; a URL with no such file keeps its finding open in the merge.

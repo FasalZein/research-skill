@@ -8,6 +8,10 @@
     "$schema": {
       "type": "string"
     },
+    "version": {
+      "const": 1,
+      "description": "The settings format version. Optional: a file without it is read as version 1; any other version is refused."
+    },
     "profile": {
       "type": "string",
       "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$",

@@ -83,6 +83,7 @@ One JSON file, a public interface (schema: `schema/settings.schema.json`; starte
 }
 ```
 
+- **Version.** An optional top-level `"version": 1`. A file without `version` is read as version 1; any other value is exit 2, `settings: version 2 is not supported; this web command reads version 1 (or a file without version)`. A later format that changes the meaning of a field gets a new version.
 - **One snapshot.** The file is read once per run, with `--profile` when given; `--profile` beats `RESEARCH_SKILL_PROFILE`, and an invalid environment value is an error only when no flag is given. `web check` reads no provider: with a broken file it prints a warning and runs.
 - **Schema.** `schema/settings.schema.json` is generated from the parser's definitions (`bun run schema`); a test checks the file matches.
 - **By type.** Behaviour follows a provider's type, not its name: a renamed Firecrawl gets its own stealth step (`<name>-stealth`), a renamed bird or browse-x keeps the short-post rule, and a command provider is ready for a job when that job's program is on PATH.
