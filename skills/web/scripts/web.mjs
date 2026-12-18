@@ -4324,8 +4324,8 @@ var SOURCE_LABELS = new RegExp([
   String.raw`\b(?:COM|SWD|C|JOIN)\s*\(\d{4}\)\s*\d+`,
   String.raw`(?<![\p{L}\p{N}])#\d+`,
   String.raw`\blines?\s+\d+(?:\s*(?:-|–|to|and)\s*\d+)?`,
-  String.raw`\bas\s+of\s+${DATE_WORDS}`,
-  String.raw`\b(?:last\s+)?(?:updated|dated|published|modified)(?:\s+on)?:?\s+${DATE_WORDS}`,
+  String.raw`\b[Aa]s\s+of\s+${DATE_WORDS}`,
+  String.raw`\b(?:[Ll]ast\s+)?(?:[Uu]pdated|[Dd]ated|[Pp]ublished|[Mm]odified)(?:\s+on)?:?\s+${DATE_WORDS}`,
   String.raw`\(\s*${DATE_WORDS}\s*\)`
 ].join("|"), "gu");
 function claimText(rest) {

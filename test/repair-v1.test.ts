@@ -93,6 +93,8 @@ test("i: source labels, finding names, number words and dotted dates from the re
   expect(f("Open issue #11888 says so.")).toEqual([]);
   expect(f("The test is at line 242.")).toEqual([]);
   expect(f("Versions as of 2026-12-18.")).toEqual([]);
+  expect(f("Supabase backups doc (Updated Nov 12, 2026).")).toEqual([]);
+  expect(f("As of 2026-12-18 the issue is open.")).toEqual([]);
   expect(f("Paper dated 23 Jul 2024.")).toEqual([]);
   expect(f("A trial of 24 weeks.", "This is a 24-week trial")).toEqual([]);
   expect(f("Render 1 CPU with 2 GB.", "| 1 CPU | 2GB RAM |")).toEqual([]);
