@@ -7,7 +7,7 @@ set -euo pipefail
 
 readonly BASE_URL="https://alphaxiv.org"
 readonly MAX_RETRIES=2
-readonly RETRY_DELAY=2
+readonly RETRY_DELAY="${ALPHAXIV_RETRY_DELAY:-2}"
 
 # Extract paper ID from various input formats
 extract_paper_id() {
@@ -44,18 +44,20 @@ do_fetch() {
         http_code="${response: -3}"
         response="${response%???}"
 
+        # Every request counts against MAX_RETRIES, an empty or null 200 included.
+        attempt=$((attempt + 1))
         case "$http_code" in
             200)
                 if [[ -n "$response" && "$response" != "null" ]]; then
                     echo "$response"
                     return 0
                 fi
+                [[ $attempt -lt $MAX_RETRIES ]] && sleep "$RETRY_DELAY"
                 ;;
             404)
                 return 1
                 ;;
             429|500|502|503|504)
-                attempt=$((attempt + 1))
                 [[ $attempt -lt $MAX_RETRIES ]] && sleep "$RETRY_DELAY"
                 ;;
             *)

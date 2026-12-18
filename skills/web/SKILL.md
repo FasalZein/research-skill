@@ -5,13 +5,13 @@ description: Search the web and read pages through one command that picks the pr
 
 # web
 
-`W` is the absolute path of `scripts/web` in this skill's folder: write it out in full in every shell call, from any working directory. Use `W` for every search and page read. It falls back across providers by itself, caches pages for 60 minutes and never prints more than you ask for.
+`W` is the absolute path of `scripts/web` in this skill's folder (native Windows `cmd` or PowerShell: `scripts\web.cmd`): write it out in full in every shell call, quoted when it holds a space, from any working directory. Use `W` for every search and page read. It falls back across providers by itself, caches pages for 60 minutes and never prints more than you ask for.
 
 - Search: `W search "xstate v5 setup" -n 5 --since 2026-01-01 --until 2026-06-30`
 - Fetch (several URLs run in parallel): `W fetch https://stately.ai/docs/setup --grep "createMachine"`
-- Fetch and keep a copy for citing: `W fetch <url>... --pin <evidence folder>` saves each page whole into that folder and ends the header with `pin=./evidence/<name>.md`, the path to cite as `([copy](./evidence/<name>.md))`. The cache file behind `file=` is shared and a later read replaces it; the pinned copy stays.
+- Fetch and keep a copy for citing: `W fetch <url>... --pin <evidence folder>` saves each page whole into that folder and ends the header with `pin=./evidence/<name>.md`, the path to cite as `([copy](./evidence/<name>.md))`. The cache file behind `file=` is shared and a later read replaces it; the pinned copy stays until a later read of the same URL into the same folder, so pin a re-read (`--wait`, `--no-cache`) into another folder to keep both.
 - Slow or script-heavy page (a regulator register): `W fetch "https://register.fca.org.uk/s/firm?id=001b000000MfF1EAAV" --wait 6000` (only Firecrawl and the browser can wait; the header shows `wait=6000`)
-- What is set up, the settings file path and the order: `W providers` (on Windows the launcher is `scripts/web.cmd`)
+- What is set up, the settings file path and the order: `W providers`
 - Papers: `W search "llm agents tool use" --kind papers --since 2023-01-01` (OpenAlex, arXiv, Semantic Scholar, then Exa only when those found nothing; hits link the DOI or arXiv page when the source has one; an arXiv hit names its AlphaXiv overview link, a pointer to the paper, not the paper). Before you cite a paper: `W retraction <doi>...` (Crossref notices: `status=retracted` means do not use it as evidence without saying so).
 - X search: `W search "from:handle topic" --kind x` (bird when `bird check` finds the owner's X login, read only, one page; else browse-x, public; `tried=bird:no-login` says which)
 - X: a status link or a profile link (`https://x.com/<handle>`, recent posts) is read through bird without a login, then browse-x. A search with zero results from one provider tries the next (`tried=exa:0`).

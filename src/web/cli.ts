@@ -250,7 +250,7 @@ function cmdProviders(deps: Deps, io: Io, p: Parsed): number {
     const partial = ready.length > 0 && ready.length < jobList.length ? ` (${ready.join(", ")} only: ${missingText(deps, name, jobList.find((j) => !ready.includes(j)))})` : "";
     const jobs = [...jobList, ...(e.type === "crossref" ? ["retraction"] : [])].join(", ");
     const keyInfo = keyText(deps, name);
-    const status = why === null ? (e.type.startsWith("monid") ? "CLI present; active account not checked (Monid bills the CLI's stored login)" : keyInfo || "ready") : `${missingText(deps, name, firstJob)}${keyInfo ? `; ${keyInfo}` : ""}`;
+    const status = why === null ? (e.type.startsWith("monid") ? "CLI present; active account not checked (Monid bills the CLI's active key)" : keyInfo || "ready") : `${missingText(deps, name, firstJob)}${keyInfo ? `; ${keyInfo}` : ""}`;
     return { name, type: e.type, configured: why === null, ready, missing: why, why: status + partial, serves: jobs };
   });
   const searchO = searchPlan(deps);

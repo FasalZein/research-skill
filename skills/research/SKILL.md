@@ -5,7 +5,7 @@ description: Research a multi-source question or produce a sourced brief. Use we
 
 Brief one **reader** per independent angle, keep working while they read, and accept each report through `web check` and a scope pass.
 
-`S` is the folder this file was loaded from. The reader's steps are in `S/reader.md`; kind pages are in `S/kinds/`. `W` is `S/../web/scripts/web`. Write both as literal absolute paths in every brief.
+`S` is the folder this file was loaded from. The reader's steps are in `S/reader.md`; kind pages are in `S/kinds/`. `W` is the `web` launcher for this machine's shell: `S/../web/scripts/web` with a POSIX shell (macOS, Linux, WSL, Git Bash), `S\..\web\scripts\web.cmd` in native Windows `cmd` or PowerShell. Choose it once per run and write `S` and `W` as literal absolute paths in every brief, quoted for that shell when they hold a space.
 
 ## 1. Run folder
 
@@ -25,7 +25,7 @@ A focused question is one brief. A question with independent angles (each answer
 
 ## 3. Launch
 
-On first use on a machine run `W providers`. When its search order is `none`, ask the user to export one of `TINYFISH_API_KEY`, `EXA_API_KEY` or `FIRECRAWL_API_KEY`, and stop.
+Before the first launch of a run, run `W providers`. Each order line lists ready providers by name and unready ones in brackets with the reason, `(exa: no-key)`. A brief is ready when the order its job uses has a name outside brackets: `search order:` for general web search, `kind papers: search` for papers (ready with no key). For a brief that is not ready, tell the user the bracketed providers of that order and what each needs (the key variable or program the provider line names), and launch the ready briefs meanwhile.
 
 Every launched reader gets the same launch text, paths filled in:
 
@@ -59,8 +59,10 @@ For each brief's folder:
 
 One report: answer from it and give its path. Several reports: write `<run folder>/report.md`:
 
-- The TL;DR, then every table, section and verdict the deliverables name, by deliverable number, with each brief's bounds (as-of date, version, region) and its `After <date>` facts kept apart.
+- Deliverables renumbered for the whole question (brief 01's D1 and brief 02's D1 become two IDs). Keep a map old ID → new ID per report, and rewrite every table, tick and Gap pass row by it.
+- The TL;DR, then every table, section and verdict the deliverables name, by new deliverable ID, with each brief's bounds (as-of date, version, region) and its `After <date>` facts kept apart.
 - `## Key Findings`: every finding copied whole, with its source and quote, numbered anew. Keep a map old number → new number per report, and rewrite every reference by it, the references inside `own:` lines included.
+- Evidence stays in each brief's folder, and the merge points at it, since `W check` on the merge reads only `<run folder>/report.evidence/` and the shared cache. Rewrite every relative path from the brief's folder to the run folder (`./report.evidence/x.md` → `./NN-<slug>/report.evidence/x.md`). Give every URL source a copy link beside it: `[title](url) ([copy](./NN-<slug>/report.evidence/<name>.md))`, the file in that brief's evidence folder whose first line holds `url=<the URL>`; a URL with no such file keeps its finding open in the merge.
 - Where two reports disagree on a fact, a finding that states both with their sources.
 - The Gap pass rows of every report, and `## Brief check` with one line per deliverable of the whole question, ending in its new finding numbers or `gap`.
 
