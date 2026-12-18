@@ -31,7 +31,7 @@ An unknown subcommand, option or option value exits 2 and prints the accepted li
 
 ## Providers
 
-A provider is **set up** when its condition holds. Detection makes no network call (bird search runs `bird check`, which reads local cookies only). A provider that is not set up is not run: the header counts it as `skipped=N` (after `tried=`), and `web providers` names it with the reason. `tried=` lists only routes that ran.
+A provider is **set up** when its condition holds. Detection makes no network call (bird search runs `bird check`, which reads local cookies only). A provider that is not set up is not run: the header counts it as `skipped=N` (after `tried=`), and `web providers` names it with the reason. `tried=` lists the routes that ran, plus, in search, an alias skipped as `same-service` (see 429 below).
 
 A remote provider receives the whole URL or query as given. `web fetch` refuses a URL with a user name or password (`user:pass@host`) and `web fetch` and `web search` refuse any URL or query holding a configured key value, before any request; a loopback, private or `.local` URL is read by local routes only, never sent to a remote reader. Provider API calls never follow a redirect (`provider-redirect`). The cache is one folder per user (`web-cache-<uid>`, 0700, files 0600); a pinned copy carries no `file=` path.
 
