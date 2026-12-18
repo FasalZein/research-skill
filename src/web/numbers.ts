@@ -17,7 +17,10 @@ const MDY = new RegExp(String.raw`(?<![\p{L}\p{N}])${MON}\s+(\d{1,2})(?:st|nd|rd
 // A number: grouped (1,234) or plain digits, an optional decimal part, an optional multiplier or percent.
 // Not part of an identifier: no letter or letter-hyphen before it (S-1, GPT-4, Q3, v5), no letter after it
 // other than a multiplier (424B4, 10x is kept as 10).
-const NUM = /(?<![\p{L}\p{N}_]|\p{L}-|\d[.,])(\d{1,3}(?:,\d{3})+|\d+)(\.\d+)?(?:\s?(%|percent\b|per cent\b|thousand\b|million\b|billion\b|trillion\b|bn\b|mn\b|[kKmMbBtT](?![\p{L}\p{N}])))?(?![\p{L}\p{N}]|[.,]\d)/gu;
+const NUM = /(?<![\p{L}\p{N}_]|\p{L}-|\d[.,])(\d{1,3}(?:,\d{3})+|\d+)(\.\d+)?(?:\s?(%|percent\b|per cent\b|thousand\b|million\b|billion\b|trillion\b|bn\b|mn\b|[kKmMbBtT](?![\p{L}\p{N}])))?(?![\p{L}\p{N}]|[.,]\d|-\p{L})/gu;
+// Day.month.year as European documents write it: "19.11.2025".
+const DOTTED = /(?<![\p{L}\p{N}.])(\d{1,2})\.(\d{1,2})\.(\d{4})(?![\p{N}]|\.\d)/gu;
+const WORDS: Record<string, number> = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, thirteen: 13, fourteen: 14, fifteen: 15, sixteen: 16, seventeen: 17, eighteen: 18, nineteen: 19, twenty: 20, thirty: 30, forty: 40, fifty: 50, sixty: 60, seventy: 70, eighty: 80, ninety: 90, hundred: 100 };
 const MULT: Record<string, number> = { k: 1e3, thousand: 1e3, m: 1e6, mn: 1e6, million: 1e6, b: 1e9, bn: 1e9, billion: 1e9, t: 1e12, trillion: 1e12 };
 
 function pad(n: number): string {
@@ -49,6 +52,7 @@ export function extractNumbers(text: string): NumToken[] {
   };
   take(ISO, (m) => dateKey(Number(m[1]), Number(m[2]), Number(m[3])));
   take(DMY, (m) => dateKey(Number(m[3]), MONTHS.indexOf(m[2]!.slice(0, 3).toLowerCase()) + 1, Number(m[1])));
+  take(DOTTED, (m) => dateKey(Number(m[3]), Number(m[2]), Number(m[1])));
   take(MDY, (m) => dateKey(Number(m[3]), MONTHS.indexOf(m[1]!.slice(0, 3).toLowerCase()) + 1, Number(m[2])));
   NUM.lastIndex = 0;
   for (const m of rest.matchAll(NUM)) {
@@ -60,9 +64,10 @@ export function extractNumbers(text: string): NumToken[] {
   return out;
 }
 
-/** The keys a quote supplies: its numbers and dates, and the year, month and day of each date. */
+/** The keys a quote supplies: its numbers and dates, the year, month and day of each date, and numbers written as words ("six studies"). */
 export function quoteKeys(quote: string): Set<string> {
   const keys = new Set<string>();
+  for (const w of quote.toLowerCase().match(/\p{L}+/gu) ?? []) if (w in WORDS) keys.add(numKey(WORDS[w]!));
   for (const t of extractNumbers(quote)) {
     keys.add(t.key);
     if (t.kind === "date") for (const part of t.key.slice(2).split("-")) keys.add(numKey(Number(part)));

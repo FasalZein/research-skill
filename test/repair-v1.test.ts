@@ -76,3 +76,20 @@ test("d2: a tick that names a finding number in a report with no numbered findin
   expect(checkReport("## Brief check\n- [x] price: (1)\n").open[0]!.text).toContain("no numbered finding");
   expect(tickRefs("- [x] range: Gap pass row 2")).toMatchObject({ numbers: [], gap: true });
 });
+
+test("i: source labels, finding names, number words and dotted dates from the replay sample are not false opens (part 2)", () => {
+  const f = (s: string, q = "words with no figure at all") => kinds("## Brief check\n- [x] a: (1)\n## Key Findings\n1. " + s + ' [p](https://x.com/a) quote: "' + q + '"\n').filter((k) => k === "number-not-in-quote");
+  expect(f("Avgerinos 2018 review.")).toEqual([]);
+  expect(f("Xu et al. 2024 pooled effects.")).toEqual([]);
+  expect(f("Further wording of finding 7.")).toEqual([]);
+  expect(f("Amendment No. 2 set the range.")).toEqual([]);
+  expect(f("Supabase backups doc, updated Nov 12, 2026.")).toEqual([]);
+  expect(f("Requests for information (9 Oct 2026).")).toEqual([]);
+  expect(f("The 8-K reports it.")).toEqual([]);
+  expect(f("Avgerinos included 6 RCTs.", "Six studies met our criteria")).toEqual([]);
+  expect(f("Dated 19 Nov 2025.", "Brussels, 19.11.2025")).toEqual([]);
+  // still open: a figure or a claimed event date the quote does not hold
+  expect(f("In 2025 revenue grew.")).toEqual(["number-not-in-quote"]);
+  expect(f("Enforcement started on 2 August 2026.")).toEqual(["number-not-in-quote"]);
+  expect(f("Avgerinos included 7 RCTs.", "Six studies met our criteria")).toEqual(["number-not-in-quote"]);
+});

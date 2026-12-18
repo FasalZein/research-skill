@@ -326,6 +326,25 @@ export const NAMED_NUMBERS = new RegExp(
   "gu",
 );
 
+const DATE_WORDS = String.raw`(?:\d{4}-\d{2}-\d{2}|\d{1,2}\s+[A-Za-z]{3,9}\.?,?\s+\d{4}|[A-Za-z]{3,9}\.?\s+\d{1,2},?\s+\d{4})`;
+/**
+ * Labels that name a source or a finding rather than state a figure (rule i, repair round part 2, from the
+ * 40-item replay sample): an author-year or body-year label (Avgerinos 2018, Xu et al. 2024, EFSA 2024), a
+ * finding named in words (finding 7, Key Findings 2 and 4), a document number (Amendment No. 2), and a page's
+ * own date given as provenance (updated Nov 12, 2026; last updated 2026-12-14; dated ...; a date alone in
+ * parentheses after a source).
+ */
+const SOURCE_LABELS = new RegExp(
+  [
+    String.raw`(?<=\b(?!(?:In|By|On|From|Since|Until|As|At|For|Of|To|After|Before|During|And|Or|The|A|An|Q[1-4]|H[12]|FY|CY)\b)[A-Z][\p{L}'’-]+(?:\s+et\s+al\.?)?(?:\s+and\s+[A-Z][\p{L}'’-]+)?\s)(?:19|20)\d{2}\b(?![\s-]*(?:%|-\d))`,
+    String.raw`\b(?:key\s+)?findings?\s+#?\d{1,4}(?:\s*(?:,|and|-|–|to)\s*#?\d{1,4})*`,
+    String.raw`\bNo\.\s*\d+`,
+    String.raw`\b(?:last\s+)?(?:updated|dated|published|modified)(?:\s+on)?:?\s+${DATE_WORDS}`,
+    String.raw`\(\s*${DATE_WORDS}\s*\)`,
+  ].join("|"),
+  "gu",
+);
+
 /** The claim text of a finding for rule i: no list marker, quotes, links, URLs, paths, finding references or read dates. */
 function claimText(rest: string): string {
   return rest
@@ -334,6 +353,7 @@ function claimText(rest: string): string {
     .replace(/https?:\/\/\S+/gi, " ")
     .replace(/\b(?:arXiv:?\s*)?\d{4}\.\d{4,5}(?:v\d+)?\b|\b10\.\d{4,9}\/\S+/gi, " ") // arXiv IDs and DOIs name a source
     .replace(NAMED_NUMBERS, " ")
+    .replace(SOURCE_LABELS, " ")
     .replace(/(^|[\s(`])(?:~|\.{1,2})?\/[^\s`)]+/g, "$1 ")
     .replace(/\((?:see |cf\.? )?(?:(?:key )?findings? |KF )?#?\d{1,4}(?:\s*(?:,|-|–|and)\s*#?\d{1,4})*\)/gi, " ")
     .replace(/\b(?:read|accessed|retrieved|fetched|checked)(?: on)?:?\s+(?:\d{4}-\d{2}-\d{2}|\d{1,2}\s+[A-Za-z]{3,9}\.?,?\s+\d{4}|[A-Za-z]{3,9}\.?\s+\d{1,2},?\s+\d{4})(?:[ T]\d{1,2}:\d{2}(?::\d{2})?\s*(?:UTC|Z)?)?/gi, " ");

@@ -4011,7 +4011,9 @@ var MON = String.raw`(jan|feb|mar|apr|may|jun|jul|aug|sept?|oct|nov|dec)[a-z]*\.
 var ISO = /(?<![\p{L}\p{N}])(\d{4})-(\d{2})-(\d{2})(?![\p{L}\p{N}])/gu;
 var DMY = new RegExp(String.raw`(?<![\p{L}\p{N}])(\d{1,2})(?:st|nd|rd|th)?\s+${MON},?\s+(\d{4})(?![\p{L}\p{N}])`, "giu");
 var MDY = new RegExp(String.raw`(?<![\p{L}\p{N}])${MON}\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})(?![\p{L}\p{N}])`, "giu");
-var NUM = /(?<![\p{L}\p{N}_]|\p{L}-|\d[.,])(\d{1,3}(?:,\d{3})+|\d+)(\.\d+)?(?:\s?(%|percent\b|per cent\b|thousand\b|million\b|billion\b|trillion\b|bn\b|mn\b|[kKmMbBtT](?![\p{L}\p{N}])))?(?![\p{L}\p{N}]|[.,]\d)/gu;
+var NUM = /(?<![\p{L}\p{N}_]|\p{L}-|\d[.,])(\d{1,3}(?:,\d{3})+|\d+)(\.\d+)?(?:\s?(%|percent\b|per cent\b|thousand\b|million\b|billion\b|trillion\b|bn\b|mn\b|[kKmMbBtT](?![\p{L}\p{N}])))?(?![\p{L}\p{N}]|[.,]\d|-\p{L})/gu;
+var DOTTED = /(?<![\p{L}\p{N}.])(\d{1,2})\.(\d{1,2})\.(\d{4})(?![\p{N}]|\.\d)/gu;
+var WORDS = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, thirteen: 13, fourteen: 14, fifteen: 15, sixteen: 16, seventeen: 17, eighteen: 18, nineteen: 19, twenty: 20, thirty: 30, forty: 40, fifty: 50, sixty: 60, seventy: 70, eighty: 80, ninety: 90, hundred: 100 };
 var MULT = { k: 1000, thousand: 1000, m: 1e6, mn: 1e6, million: 1e6, b: 1e9, bn: 1e9, billion: 1e9, t: 1000000000000, trillion: 1000000000000 };
 function pad(n) {
   return String(n).padStart(2, "0");
@@ -4040,6 +4042,7 @@ function extractNumbers(text) {
   };
   take(ISO, (m) => dateKey(Number(m[1]), Number(m[2]), Number(m[3])));
   take(DMY, (m) => dateKey(Number(m[3]), MONTHS.indexOf(m[2].slice(0, 3).toLowerCase()) + 1, Number(m[1])));
+  take(DOTTED, (m) => dateKey(Number(m[3]), Number(m[2]), Number(m[1])));
   take(MDY, (m) => dateKey(Number(m[3]), MONTHS.indexOf(m[1].slice(0, 3).toLowerCase()) + 1, Number(m[2])));
   NUM.lastIndex = 0;
   for (const m of rest.matchAll(NUM)) {
@@ -4052,6 +4055,9 @@ function extractNumbers(text) {
 }
 function quoteKeys(quote) {
   const keys = new Set;
+  for (const w of quote.toLowerCase().match(/\p{L}+/gu) ?? [])
+    if (w in WORDS)
+      keys.add(numKey(WORDS[w]));
   for (const t of extractNumbers(quote)) {
     keys.add(t.key);
     if (t.kind === "date")
@@ -4305,8 +4311,16 @@ var NAMED_NUMBERS = new RegExp([
   String.raw`\b\d{2,4}\/\d{1,5}(?:\/(?:EU|EC|EEC))?\b`,
   String.raw`(?:\b(?:Arts?|Articles?|Sec|Sections?|Paras?|Paragraphs?|Recitals?|Annex(?:es)?|Chapters?|Clauses?|Rules?|Tables?|Fig|Figures?|Appendix|Items?|Parts?|Schedules?|Titles?|Points?)\.?|§+)\s*\d+[A-Za-z]?(?:\.\d+)*(?:\s*\([\w.]+\))*(?:\s*(?:,|and|to|-|–)\s*\d+[A-Za-z]?(?:\.\d+)*(?:\s*\([\w.]+\))*)*`
 ].join("|"), "gu");
+var DATE_WORDS = String.raw`(?:\d{4}-\d{2}-\d{2}|\d{1,2}\s+[A-Za-z]{3,9}\.?,?\s+\d{4}|[A-Za-z]{3,9}\.?\s+\d{1,2},?\s+\d{4})`;
+var SOURCE_LABELS = new RegExp([
+  String.raw`(?<=\b(?!(?:In|By|On|From|Since|Until|As|At|For|Of|To|After|Before|During|And|Or|The|A|An|Q[1-4]|H[12]|FY|CY)\b)[A-Z][\p{L}'’-]+(?:\s+et\s+al\.?)?(?:\s+and\s+[A-Z][\p{L}'’-]+)?\s)(?:19|20)\d{2}\b(?![\s-]*(?:%|-\d))`,
+  String.raw`\b(?:key\s+)?findings?\s+#?\d{1,4}(?:\s*(?:,|and|-|–|to)\s*#?\d{1,4})*`,
+  String.raw`\bNo\.\s*\d+`,
+  String.raw`\b(?:last\s+)?(?:updated|dated|published|modified)(?:\s+on)?:?\s+${DATE_WORDS}`,
+  String.raw`\(\s*${DATE_WORDS}\s*\)`
+].join("|"), "gu");
 function claimText(rest) {
-  return rest.replace(/^\s*(?:[-*+]|\d{1,9}[.)])\s/, " ").replace(/!?\[[^\]\n]*\]\([^)\n]*\)/g, " ").replace(/https?:\/\/\S+/gi, " ").replace(/\b(?:arXiv:?\s*)?\d{4}\.\d{4,5}(?:v\d+)?\b|\b10\.\d{4,9}\/\S+/gi, " ").replace(NAMED_NUMBERS, " ").replace(/(^|[\s(`])(?:~|\.{1,2})?\/[^\s`)]+/g, "$1 ").replace(/\((?:see |cf\.? )?(?:(?:key )?findings? |KF )?#?\d{1,4}(?:\s*(?:,|-|–|and)\s*#?\d{1,4})*\)/gi, " ").replace(/\b(?:read|accessed|retrieved|fetched|checked)(?: on)?:?\s+(?:\d{4}-\d{2}-\d{2}|\d{1,2}\s+[A-Za-z]{3,9}\.?,?\s+\d{4}|[A-Za-z]{3,9}\.?\s+\d{1,2},?\s+\d{4})(?:[ T]\d{1,2}:\d{2}(?::\d{2})?\s*(?:UTC|Z)?)?/gi, " ");
+  return rest.replace(/^\s*(?:[-*+]|\d{1,9}[.)])\s/, " ").replace(/!?\[[^\]\n]*\]\([^)\n]*\)/g, " ").replace(/https?:\/\/\S+/gi, " ").replace(/\b(?:arXiv:?\s*)?\d{4}\.\d{4,5}(?:v\d+)?\b|\b10\.\d{4,9}\/\S+/gi, " ").replace(NAMED_NUMBERS, " ").replace(SOURCE_LABELS, " ").replace(/(^|[\s(`])(?:~|\.{1,2})?\/[^\s`)]+/g, "$1 ").replace(/\((?:see |cf\.? )?(?:(?:key )?findings? |KF )?#?\d{1,4}(?:\s*(?:,|-|–|and)\s*#?\d{1,4})*\)/gi, " ").replace(/\b(?:read|accessed|retrieved|fetched|checked)(?: on)?:?\s+(?:\d{4}-\d{2}-\d{2}|\d{1,2}\s+[A-Za-z]{3,9}\.?,?\s+\d{4}|[A-Za-z]{3,9}\.?\s+\d{1,2},?\s+\d{4})(?:[ T]\d{1,2}:\d{2}(?::\d{2})?\s*(?:UTC|Z)?)?/gi, " ");
 }
 function checkQuotes(lines, fenced, headings, lookup) {
   const items = [];

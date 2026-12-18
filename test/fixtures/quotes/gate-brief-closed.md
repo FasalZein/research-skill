@@ -32,11 +32,11 @@ Unusual features:
 ## Key Findings
 
 ### Confirmed, first-party
-- More than 11,900 customers each brought in over $100,000 of revenue in the trailing twelve months. [424B4 excerpt](./pages/424b4-excerpt.txt) quote: "more than 11,900 customers that each contributed over $100,000 in revenue"
-- Revenue for the nine months was $21.9 billion. [424B4 excerpt](./pages/424b4-excerpt.txt) quote: "Revenue | $21.9 billion"
-- The offer price is $83.00 per share, and the shares list on Nasdaq as ANT. [424B4 excerpt](./pages/424b4-excerpt.txt) quote: "The initial public offering price is $83.00 per share" and quote: "under the symbol 'ANT.'"
-- Officers and directors are locked up for 180 days, subject to exceptions. [424B4 excerpt](./pages/424b4-excerpt.txt) quote: "subject to certain exceptions, not to sell shares for 180 days"
-- Basic value at the offer price is about $1.10 trillion. own: 13.22 billion shares times $83.00
+1. More than 11,900 customers each brought in over $100,000 of revenue in the trailing twelve months. [424B4 excerpt](./pages/424b4-excerpt.txt) quote: "more than 11,900 customers that each contributed over $100,000 in revenue"
+2. Revenue for the nine months was $21.9 billion. [424B4 excerpt](./pages/424b4-excerpt.txt) quote: "Revenue | $21.9 billion"
+3. The offer price is $83.00 per share, and the shares list on Nasdaq as ANT. [424B4 excerpt](./pages/424b4-excerpt.txt) quote: "The initial public offering price is $83.00 per share" and quote: "under the symbol 'ANT.'"
+4. Officers and directors are locked up for 180 days, subject to exceptions. [424B4 excerpt](./pages/424b4-excerpt.txt) quote: "subject to certain exceptions, not to sell shares for 180 days"
+5. Basic value at the offer price is about $1.10 trillion. own: 13.22 billion shares times $83.00
 ## Unusual vs a normal IPO
 - Priced 6.4% above the top of the range ($83 vs $78), with the base share count raised 19% (825M → 980M). These two ratios are my calculation.
 - Founder LLC voting share (Class F, 50.1%) is separate from economic ownership, and a trust holds the right to elect a board majority.
