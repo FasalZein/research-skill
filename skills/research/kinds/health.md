@@ -16,5 +16,6 @@ Read before the first search when the brief asks what the medical or nutrition e
 - A trial's dose was taken from a review's table of trials and came out ten times too high. Take a trial's dose, size and duration from its own abstract or registry record.
 - A superseded estimate was quoted as current. Quote the corrected figure and name the correction.
 - A scientific opinion and a legal decision were merged (the agency assessed; the Commission refused the claim). Name each body with its own document.
+- A registry record was read to its first matching paragraph and the subgroup was reported as not planned. Grep the saved record for the subgroup's word. (Judge errors r01, r09.)
 - A subgroup effect was reported as a finding. Say whether the protocol named the subgroup in advance, from the registry record.
 - Grade by outcome and population (healthy adults, older adults, sleep-deprived), with the review's own certainty rating quoted.

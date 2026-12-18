@@ -19,7 +19,7 @@ Each brief states:
 2. The **deliverables** as a numbered list: each claim to establish, each table with its columns, each verdict. The reader researches what the list names, so an item left out is not researched.
 3. Each bound on the answer: an as-of date, a pinned version, a region, a budget.
 4. The sources already known to be primary for this question, when there are any.
-5. The report path: `<run folder>/<angle-slug>.md`.
+5. The report path: `<run folder>/<angle-slug>.md`, and its evidence path `<run folder>/<angle-slug>.evidence.md` when the brief limits the report to its own sections. Choose every path before the first launch: `report.md` is reserved for the merge, and no two briefs share a slug.
 
 A focused question is one brief. A question with independent angles (each answerable without the others) gets one brief per angle, each with its own deliverables and report path; definitions and units shared by the angles are written the same way in every brief.
 

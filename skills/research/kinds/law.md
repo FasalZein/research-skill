@@ -13,5 +13,6 @@ Read before the first search when the brief asks what a law, regulation or offic
 **Traps seen in runs**
 - A power an amending act had repealed was described as still available. Quote the current wording and name the act that changed it.
 - A draft annex was cited as the final guideline. Give the document number and date of the adopted text.
+- An indicative threshold or a presumption was reported as the test. Quote the word that grades it (indicative, presumed, may). (Judge errors r06, r22, r07.)
 - An obligation lost its conditions and exceptions. Quote the paragraph with them.
 - "No delegated act, no ruling found" from a web search. Name the register you searched (the Commission's register, CURIA, the official journal's search) and what it returned.

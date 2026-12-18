@@ -15,4 +15,5 @@ Read before the first search when the brief asks about a company's offering, res
 - A customer count was put in a revenue tier ten times too high. Quote the sentence that holds the number and its threshold.
 - A lock-up or voting rule lost its conditions ("certain holders", "the earlier of"). Quote the clause.
 - A valuation was presented as a fact. Share count times price is `own:` with both inputs quoted; a press figure is a report.
+- A filing was dated by the pricing day. Take the filing date from the EDGAR filing index. (Judge errors r17, r12.)
 - A market price or ratio had no date. Give the date and the source of the quote.
