@@ -29,19 +29,19 @@ class UsageError extends Error {}
 
 const USAGE = `usage:
   web search "<query>" [-n N] [--domain D]... [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--kind papers|x] [--provider NAME] [--profile P] [--json]
-  web fetch <url>... [--max-chars N] [--grep PATTERN] [--full] [--no-cache] [--wait MS] [--profile P] [--json]
+  web fetch <url>... [--max-chars N] [--grep PATTERN] [--full] [--no-cache] [--wait MS] [--pin DIR] [--profile P] [--json]
   web retraction <doi>... [--json]
   web providers [--profile P] [--json]
   web check <report.md>... [--json]`;
 
 const ACCEPTED: Record<string, string[]> = {
   search: ["-n", "--domain", "--since", "--until", "--provider", "--kind", "--profile", "--json"],
-  fetch: ["--max-chars", "--grep", "--full", "--no-cache", "--wait", "--profile", "--json"],
+  fetch: ["--max-chars", "--grep", "--full", "--no-cache", "--wait", "--pin", "--profile", "--json"],
   retraction: ["--json"],
   providers: ["--profile", "--json"],
   check: ["--json"],
 };
-const TAKES_VALUE = new Set(["-n", "--domain", "--since", "--until", "--provider", "--kind", "--profile", "--max-chars", "--grep", "--wait"]);
+const TAKES_VALUE = new Set(["-n", "--domain", "--since", "--until", "--provider", "--kind", "--profile", "--max-chars", "--grep", "--wait", "--pin"]);
 
 interface Parsed {
   positional: string[];
@@ -175,6 +175,8 @@ async function cmdFetch(deps: Deps, io: Io, p: Parsed): Promise<number> {
   const maxRaw = one(p, "fetch", "--max-chars");
   const grepRaw = one(p, "fetch", "--grep");
   const waitRaw = one(p, "fetch", "--wait");
+  const pinRaw = one(p, "fetch", "--pin");
+  if (pinRaw !== undefined && pinRaw.trim() === "") throw new UsageError("web fetch: --pin needs the evidence folder");
   let grep: FetchOptions["grep"] = null;
   if (grepRaw !== undefined) {
     let re: RegExp | null;
@@ -191,6 +193,7 @@ async function cmdFetch(deps: Deps, io: Io, p: Parsed): Promise<number> {
     grep,
     noCache: p.opts.has("--no-cache"),
     wait: waitRaw === undefined ? null : intIn("fetch", "--wait", waitRaw, 1, 30_000),
+    pin: pinRaw === undefined ? null : resolve(pinRaw),
   };
   const json = p.opts.has("--json");
   const results = await fetchAll(deps, p.positional, o, (r) => {
@@ -201,6 +204,7 @@ async function cmdFetch(deps: Deps, io: Io, p: Parsed): Promise<number> {
       results: results.map((r) => ({
         url: r.url, status: r.status, via: r.via, tried: r.tried, skipped: r.skipped ?? [], chars: r.chars, total: r.total,
         truncated: r.truncated, title: r.title, file: r.file, wait: r.wait, matches: r.matches, text: r.text, reason: r.reason,
+        pin: r.pin ?? null, pinError: r.pinError ?? null,
       })),
     }));
   }

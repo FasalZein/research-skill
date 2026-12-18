@@ -17,8 +17,10 @@ Your brief gives three paths in one folder: the **report** (`report.md`, what th
 **3. Search and read.**
 - Search wide first: a query of 2 to 5 words, then narrow.
 - In one call, run every search and fetch every page that the next decision needs, when they do not depend on each other.
-- `fetch` prints the start of a page and saves all of it at `file=`. Read the rest there: `$W fetch <url> --grep "<words>"`, or the file itself.
-- **Pin each page a finding rests on**: copy its `file=` into the evidence folder when you read it (`cp <file> <evidence folder>/<short-name>.md`), and cite the copy beside the URL: `[title](url) ([copy](./evidence/<short-name>.md))`. The cache slot behind `file=` is shared and can be replaced by a later read. When a header says the cache could not be written, save the page with `--full` into the evidence folder instead.
+- Fetch every page with `--pin <evidence folder>`: `$W fetch <url>... --pin <evidence folder>`. Each page is saved whole into the evidence folder in that same call, and its header ends with `pin=./evidence/<name>.md`. The cache slot behind `file=` is shared and a later read can replace it; the pinned copy is yours.
+- `fetch` prints the start of a page. Read the rest in the pinned copy: `$W fetch <url> --grep "<words>"`, or the copy itself.
+- Cite a page by its URL and the `pin=` path its header gave: `[title](url) ([copy](./evidence/<name>.md))`. Pages you read and do not cite keep their copies in the folder.
+- A header with `pin-error=` has no copy: fetch that page again with `--pin`, or save it with `--full` into the evidence folder.
 - Cite the **primary** source: the party's own document, record, code or statement. A summary, a news copy, an aggregator and a search snippet are pointers to it.
 - A fact with no primary source rests on two independent sources; a reprint, a syndicated copy and a page that cites the first source count as the first source.
 - When sources conflict, record the conflict as a finding.

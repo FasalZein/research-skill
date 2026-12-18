@@ -115,7 +115,7 @@ test("check: open items and the closing text, exit 1; a closed report, exit 0", 
 test("an unknown option exits 2 and prints the accepted list", async () => {
   const r = await web("fetch", "http://127.0.0.1/", "--max");
   expect(r.code).toBe(2);
-  expect(r.err).toContain("Accepted: --max-chars --grep --full --no-cache --wait --profile --json");
+  expect(r.err).toContain("Accepted: --max-chars --grep --full --no-cache --wait --pin --profile --json");
 });
 
 // Review of ddcf3df, items 1-4 and 7, through the launcher.

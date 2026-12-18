@@ -1,7 +1,7 @@
 // web fetch: route planning, the route runner, cache and output.
 import { createHash } from "node:crypto";
 import { closeSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { createActor } from "xstate";
 import { fetchMachine, isStealth } from "./fetch-machine.ts";
 import { tempBase } from "./keys.ts";
@@ -389,6 +389,8 @@ export interface FetchOptions {
   noCache: boolean;
   /** --wait MS, or null. */
   wait: number | null;
+  /** --pin DIR: the absolute evidence folder each page read is also saved into, or null. */
+  pin?: string | null;
 }
 
 export interface FetchResult {
@@ -408,6 +410,65 @@ export interface FetchResult {
   matches: number | null;
   text: string;
   reason: string | null;
+  /** With --pin: the saved copy's path as the evidence file cites it (./<pin folder name>/<name>.md). */
+  pin?: string;
+  /** With --pin: why the copy could not be written. */
+  pinError?: string;
+}
+
+/**
+ * The file name (without .md) a pinned copy of url gets: host without www., path and query, lower-case,
+ * every run of other characters made one hyphen, at most PIN_NAME_MAX characters; "page" when nothing is left.
+ */
+export const PIN_NAME_MAX = 80;
+export function pinName(url: string): string {
+  let s = url;
+  try {
+    const x = new URL(url);
+    s = x.hostname.replace(/^www\./, "") + x.pathname + x.search;
+  } catch {
+    // not a URL: the string itself is named
+  }
+  const slug = s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+/, "").slice(0, PIN_NAME_MAX).replace(/-+$/, "");
+  return slug === "" ? "page" : slug;
+}
+
+/**
+ * Saves a page's copy (its cache-file content: header line and page text) into the evidence folder dir, at
+ * <pinName>.md, or <pinName>-2.md, -3.md, ... when that name holds a copy of another URL or a file that is
+ * no saved copy: a copy is replaced only by a later read of its own URL, and the reader's own files never.
+ * Gives the path as the evidence file beside dir cites it, ./<dir name>/<name>.md, or the reason it failed.
+ */
+export function pinPage(dir: string, headerUrl: string, url: string, content: string, pid = process.pid): { pin: string } | { error: string } {
+  try {
+    mkdirSync(dir, { recursive: true });
+    const base = pinName(url);
+    for (let n = 1; n <= 1000; n++) {
+      const name = n === 1 ? base : `${base}-${n}`;
+      const target = join(dir, name + ".md");
+      let owner: string | null | undefined; // undefined: no file there
+      try {
+        owner = parseCacheHeader(firstLine(target))?.url ?? null;
+      } catch {
+        owner = undefined;
+      }
+      if (owner !== undefined && owner !== headerUrl) continue;
+      const tmp = `${target}.${pid}.tmp`;
+      writeFileSync(tmp, content);
+      renameSync(tmp, target);
+      return { pin: `./${basename(dir)}/${name}.md` };
+    }
+    return { error: "no free name" };
+  } catch (e) {
+    return { error: e instanceof Error ? e.message : String(e) };
+  }
+}
+
+/** Adds the --pin copy to an ok result. */
+function withPin(r: FetchResult, o: FetchOptions, headerUrl: string, content: string): FetchResult {
+  if (!o.pin) return r;
+  const p = pinPage(o.pin, headerUrl, r.url, content);
+  return "pin" in p ? { ...r, pin: p.pin } : { ...r, pinError: p.error };
 }
 
 function cleanTitle(t: string): string {
@@ -566,7 +627,17 @@ export async function fetchOne(deps: Deps, rawUrl: string, o: FetchOptions): Pro
     const hit = file === null ? null : readCache(deps, file);
     // A saved page answers a --wait call only when it was read with a wait of at least MS.
     const fits = hit !== null && (o.wait === null || (hit.wait !== null && hit.wait >= o.wait));
-    if (hit && fits) return shape(rawUrl, "ok", `cache(${hit.via})`, hit.wait, [], { text: hit.text, title: hit.title }, file, o);
+    if (hit && fits) {
+      const r = shape(rawUrl, "ok", `cache(${hit.via})`, hit.wait, [], { text: hit.text, title: hit.title }, file, o);
+      if (!o.pin) return r;
+      let raw: string;
+      try {
+        raw = readFileSync(file!, "utf8");
+      } catch (e) {
+        return { ...r, pinError: e instanceof Error ? e.message : String(e) };
+      }
+      return withPin(r, o, parseCacheFile(raw)?.header.url ?? rawUrl, raw);
+    }
   }
   const plan = planRun(deps, url, o.wait);
   const routes = plan.routes;
@@ -583,7 +654,8 @@ export async function fetchOne(deps: Deps, rawUrl: string, o: FetchOptions): Pro
   // The whole header line is masked (URL, via, tried, title and the file path, which WEB_CACHE_DIR can hold).
   const header = redact(`# web fetch status=ok url=${rawUrl} via=${run.via}${waitField(o.wait)} tried=${triedText(run.tried)} chars=${total}/${total} truncated=no title="${cleanTitle(page.title)}" file=${file}`);
   const written = writeCache(deps, file, `${header}\n${page.text}`);
-  return { ...shape(rawUrl, "ok", run.via, o.wait, run.tried, page, written ? file : null, o), skipped: plan.skipped };
+  const r: FetchResult = { ...shape(rawUrl, "ok", run.via, o.wait, run.tried, page, written ? file : null, o), skipped: plan.skipped };
+  return withPin(r, o, parseCacheHeader(header)?.url ?? rawUrl, `${header}\n${page.text}`);
 }
 
 function waitField(wait: number | null): string {
@@ -596,13 +668,20 @@ function skippedField(r: FetchResult): string {
   return n > 0 ? ` skipped=${n}` : "";
 }
 
+/** pin=<path the evidence file cites>, or pin-error="<why>" when the copy could not be written; nothing without --pin. */
+function pinField(r: FetchResult): string {
+  if (r.pin !== undefined) return ` pin=${r.pin}`;
+  if (r.pinError !== undefined) return ` pin-error="${r.pinError.replace(/"/g, "'").replace(/\s+/g, " ")}"`;
+  return "";
+}
+
 export function headerLine(r: FetchResult): string {
   if (r.status !== "ok") {
     return `# web fetch status=${r.status} url=${r.url}${waitField(r.wait)} tried=${triedText(r.tried)}${skippedField(r)}${r.reason ? ` reason=${r.reason}` : ""}`;
   }
   const matches = r.matches === null ? "" : ` matches=${r.matches}`;
   const file = r.file === null ? "" : ` file=${r.file}`;
-  return `# web fetch status=ok url=${r.url} via=${r.via}${waitField(r.wait)} tried=${triedText(r.tried)}${skippedField(r)} chars=${r.chars}/${r.total} truncated=${r.truncated ? "yes" : "no"}${matches} title="${r.title}"${file}`;
+  return `# web fetch status=ok url=${r.url} via=${r.via}${waitField(r.wait)} tried=${triedText(r.tried)}${skippedField(r)} chars=${r.chars}/${r.total} truncated=${r.truncated ? "yes" : "no"}${matches} title="${r.title}"${file}${pinField(r)}`;
 }
 
 export function renderText(r: FetchResult): string {

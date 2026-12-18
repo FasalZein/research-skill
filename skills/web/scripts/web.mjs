@@ -4940,7 +4940,7 @@ function renderCheck(file, r) {
 // src/web/fetch.ts
 import { createHash as createHash3 } from "node:crypto";
 import { closeSync as closeSync2, mkdirSync as mkdirSync2, openSync as openSync2, readdirSync as readdirSync2, readFileSync as readFileSync3, readSync, renameSync, statSync as statSync2, unlinkSync as unlinkSync2, writeFileSync } from "node:fs";
-import { join as join5 } from "node:path";
+import { basename, join as join5 } from "node:path";
 
 // node_modules/xstate/dist/xstate.development.cjs.mjs
 var import_xstate_development_cjs = __toESM(require_xstate_development_cjs(), 1);
@@ -6859,6 +6859,47 @@ function makeSavedCopy(env) {
     return file === null ? null : readPage(file);
   };
 }
+var PIN_NAME_MAX = 80;
+function pinName(url) {
+  let s = url;
+  try {
+    const x = new URL(url);
+    s = x.hostname.replace(/^www\./, "") + x.pathname + x.search;
+  } catch {}
+  const slug = s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+/, "").slice(0, PIN_NAME_MAX).replace(/-+$/, "");
+  return slug === "" ? "page" : slug;
+}
+function pinPage(dir, headerUrl, url, content, pid = process.pid) {
+  try {
+    mkdirSync2(dir, { recursive: true });
+    const base = pinName(url);
+    for (let n = 1;n <= 1000; n++) {
+      const name = n === 1 ? base : `${base}-${n}`;
+      const target = join5(dir, name + ".md");
+      let owner;
+      try {
+        owner = parseCacheHeader(firstLine(target))?.url ?? null;
+      } catch {
+        owner = undefined;
+      }
+      if (owner !== undefined && owner !== headerUrl)
+        continue;
+      const tmp = `${target}.${pid}.tmp`;
+      writeFileSync(tmp, content);
+      renameSync(tmp, target);
+      return { pin: `./${basename(dir)}/${name}.md` };
+    }
+    return { error: "no free name" };
+  } catch (e) {
+    return { error: e instanceof Error ? e.message : String(e) };
+  }
+}
+function withPin(r, o, headerUrl, content) {
+  if (!o.pin)
+    return r;
+  const p = pinPage(o.pin, headerUrl, r.url, content);
+  return "pin" in p ? { ...r, pin: p.pin } : { ...r, pinError: p.error };
+}
 function cleanTitle(t) {
   return t.replace(/\s+/g, " ").replace(/"/g, "'").trim().slice(0, 200);
 }
@@ -6990,8 +7031,18 @@ async function fetchOne(deps, rawUrl, o) {
   if (!o.noCache) {
     const hit = file === null ? null : readCache(deps, file);
     const fits = hit !== null && (o.wait === null || hit.wait !== null && hit.wait >= o.wait);
-    if (hit && fits)
-      return shape2(rawUrl, "ok", `cache(${hit.via})`, hit.wait, [], { text: hit.text, title: hit.title }, file, o);
+    if (hit && fits) {
+      const r = shape2(rawUrl, "ok", `cache(${hit.via})`, hit.wait, [], { text: hit.text, title: hit.title }, file, o);
+      if (!o.pin)
+        return r;
+      let raw;
+      try {
+        raw = readFileSync3(file, "utf8");
+      } catch (e) {
+        return { ...r, pinError: e instanceof Error ? e.message : String(e) };
+      }
+      return withPin(r, o, parseCacheFile(raw)?.header.url ?? rawUrl, raw);
+    }
   }
   const plan = planRun(deps, url, o.wait);
   const routes = plan.routes;
@@ -7006,7 +7057,9 @@ async function fetchOne(deps, rawUrl, o) {
   const header = redact(`# web fetch status=ok url=${rawUrl} via=${run.via}${waitField(o.wait)} tried=${triedText(run.tried)} chars=${total}/${total} truncated=no title="${cleanTitle(page.title)}" file=${file}`);
   const written = writeCache(deps, file, `${header}
 ${page.text}`);
-  return { ...shape2(rawUrl, "ok", run.via, o.wait, run.tried, page, written ? file : null, o), skipped: plan.skipped };
+  const r = { ...shape2(rawUrl, "ok", run.via, o.wait, run.tried, page, written ? file : null, o), skipped: plan.skipped };
+  return withPin(r, o, parseCacheHeader(header)?.url ?? rawUrl, `${header}
+${page.text}`);
 }
 function waitField(wait) {
   return wait === null ? "" : ` wait=${wait}`;
@@ -7015,13 +7068,20 @@ function skippedField(r) {
   const n = r.skipped?.length ?? 0;
   return n > 0 ? ` skipped=${n}` : "";
 }
+function pinField(r) {
+  if (r.pin !== undefined)
+    return ` pin=${r.pin}`;
+  if (r.pinError !== undefined)
+    return ` pin-error="${r.pinError.replace(/"/g, "'").replace(/\s+/g, " ")}"`;
+  return "";
+}
 function headerLine(r) {
   if (r.status !== "ok") {
     return `# web fetch status=${r.status} url=${r.url}${waitField(r.wait)} tried=${triedText(r.tried)}${skippedField(r)}${r.reason ? ` reason=${r.reason}` : ""}`;
   }
   const matches = r.matches === null ? "" : ` matches=${r.matches}`;
   const file = r.file === null ? "" : ` file=${r.file}`;
-  return `# web fetch status=ok url=${r.url} via=${r.via}${waitField(r.wait)} tried=${triedText(r.tried)}${skippedField(r)} chars=${r.chars}/${r.total} truncated=${r.truncated ? "yes" : "no"}${matches} title="${r.title}"${file}`;
+  return `# web fetch status=ok url=${r.url} via=${r.via}${waitField(r.wait)} tried=${triedText(r.tried)}${skippedField(r)} chars=${r.chars}/${r.total} truncated=${r.truncated ? "yes" : "no"}${matches} title="${r.title}"${file}${pinField(r)}`;
 }
 function renderText(r) {
   const lines = [headerLine(r)];
@@ -7175,18 +7235,18 @@ class UsageError extends Error {
 }
 var USAGE = `usage:
   web search "<query>" [-n N] [--domain D]... [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--kind papers|x] [--provider NAME] [--profile P] [--json]
-  web fetch <url>... [--max-chars N] [--grep PATTERN] [--full] [--no-cache] [--wait MS] [--profile P] [--json]
+  web fetch <url>... [--max-chars N] [--grep PATTERN] [--full] [--no-cache] [--wait MS] [--pin DIR] [--profile P] [--json]
   web retraction <doi>... [--json]
   web providers [--profile P] [--json]
   web check <report.md>... [--json]`;
 var ACCEPTED = {
   search: ["-n", "--domain", "--since", "--until", "--provider", "--kind", "--profile", "--json"],
-  fetch: ["--max-chars", "--grep", "--full", "--no-cache", "--wait", "--profile", "--json"],
+  fetch: ["--max-chars", "--grep", "--full", "--no-cache", "--wait", "--pin", "--profile", "--json"],
   retraction: ["--json"],
   providers: ["--profile", "--json"],
   check: ["--json"]
 };
-var TAKES_VALUE = new Set(["-n", "--domain", "--since", "--until", "--provider", "--kind", "--profile", "--max-chars", "--grep", "--wait"]);
+var TAKES_VALUE = new Set(["-n", "--domain", "--since", "--until", "--provider", "--kind", "--profile", "--max-chars", "--grep", "--wait", "--pin"]);
 function parse(sub, args) {
   const accepted = ACCEPTED[sub];
   const positional = [];
@@ -7319,6 +7379,9 @@ async function cmdFetch(deps, io, p) {
   const maxRaw = one(p, "fetch", "--max-chars");
   const grepRaw = one(p, "fetch", "--grep");
   const waitRaw = one(p, "fetch", "--wait");
+  const pinRaw = one(p, "fetch", "--pin");
+  if (pinRaw !== undefined && pinRaw.trim() === "")
+    throw new UsageError("web fetch: --pin needs the evidence folder");
   let grep = null;
   if (grepRaw !== undefined) {
     let re;
@@ -7334,7 +7397,8 @@ async function cmdFetch(deps, io, p) {
     full: p.opts.has("--full"),
     grep,
     noCache: p.opts.has("--no-cache"),
-    wait: waitRaw === undefined ? null : intIn("fetch", "--wait", waitRaw, 1, 30000)
+    wait: waitRaw === undefined ? null : intIn("fetch", "--wait", waitRaw, 1, 30000),
+    pin: pinRaw === undefined ? null : resolve(pinRaw)
   };
   const json = p.opts.has("--json");
   const results = await fetchAll(deps, p.positional, o, (r) => {
@@ -7357,7 +7421,9 @@ async function cmdFetch(deps, io, p) {
         wait: r.wait,
         matches: r.matches,
         text: r.text,
-        reason: r.reason
+        reason: r.reason,
+        pin: r.pin ?? null,
+        pinError: r.pinError ?? null
       }))
     });
   }
