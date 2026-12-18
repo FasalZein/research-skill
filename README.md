@@ -108,7 +108,7 @@ Build and test: `bun install && bun run build && bun test test/`.
 
 ## Release scope
 
-This is the v1 baseline: the research skill, `reader.md`, and the `web` command with the providers above (keys from environment variables, built-in order). The owner's provider release is a separate, later change and is not in this repo yet: one JSON settings file with the user's provider order, keys as `$ENV_VAR` references taken in turn, command providers (such as Scrapling), Monid built in, the default order TinyFish, Firecrawl, Monid, then Exa, papers search (Semantic Scholar, OpenAlex, Crossref retractions), X routes, and a Windows launcher. Until then, docs/web-command.md describes what is built, not that release.
+This is the v1 baseline: the research skill, `reader.md`, and the `web` command with the providers above (keys from environment variables, built-in order). The owner's provider release is a separate, later change and is not in this repo yet (one JSON settings file, keys as `$ENV_VAR` references, command providers, Monid, papers search, X routes, a Windows launcher); its provider order is the per-command decision recorded with the owner's decisions, not stated here. Until then, docs/web-command.md describes what is built, not that release.
 
 ## OS Compatibility
 

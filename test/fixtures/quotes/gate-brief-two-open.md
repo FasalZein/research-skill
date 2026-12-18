@@ -32,8 +32,8 @@ Unusual features:
 ## Key Findings
 
 ### Confirmed, first-party
-1. More than 11,900 customers each brought in over $100,000 of revenue in the trailing twelve months. [424B4 excerpt](./pages/424b4-excerpt.txt) quote: "more than 11,900 customers that each contributed over $100,000 in revenue"
-2. Revenue for the nine months was $21.9 billion. [424B4 excerpt](./pages/424b4-excerpt.txt) quote: "Revenue | $21.9 billion"
+1. More than 11,900 customers each brought in over $100,000 of revenue in the trailing twelve months. [424B4 excerpt](./pages/424b4-excerpt.txt) quote: "more than 11,900 customers that each contributed over $100,000 in revenue over the trailing twelve months"
+2. Revenue for the nine months was $21.9 billion. [424B4 excerpt](./pages/424b4-excerpt.txt) quote: "Nine months ended September 30, 2026" and quote: "Revenue | $21.9 billion"
 3. The offer price is $83.00 per share, and the shares list on Nasdaq as ANT. [424B4 excerpt](./pages/424b4-excerpt.txt) quote: "The initial public offering price is $83.00 per share" and quote: "under the symbol 'ANT.'"
 4. Officers and directors are locked up for 180 days, subject to exceptions. [424B4 excerpt](./pages/424b4-excerpt.txt) quote: "subject to certain exceptions, not to sell shares for 180 days"
 5. Basic value at the offer price is about $1.10 trillion. own: 13.22 billion shares times $83.00

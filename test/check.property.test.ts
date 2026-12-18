@@ -6,8 +6,7 @@
 import { test } from "bun:test";
 import * as hegel from "@hegeldev/hegel";
 import * as gs from "@hegeldev/hegel/generators";
-import { mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { renderCheck } from "../src/web/check.ts";
 import { checkReport, FILL } from "./fill.ts";

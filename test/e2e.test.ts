@@ -1,8 +1,9 @@
 // End to end through the launcher skills/web/scripts/web and the committed bundle,
 // against a local HTTP server. PATH holds only the JS runtime, so no browser, no bird.
 import { afterAll, beforeAll, expect, test } from "bun:test";
+import { QUOTE_NUDGE } from "../src/web/quotes.ts";
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { scratch } from "./helpers.ts";
@@ -77,17 +78,34 @@ test("check: open items and the closing text, exit 1; a closed report, exit 0", 
   const a = await web("check", join(fx, "gate-brief-two-open.md"));
   expect(a.code).toBe(1);
   const al = a.out.trimEnd().split("\n");
-  expect(al.slice(0, 3)).toEqual([`# web check file=${join(fx, "gate-brief-two-open.md")} open=2 brief=13/15 quotes=5/5 rows=10`, "- line 26: - [ ] lock-ups", "- line 29: - [ ] risk factors that stand out"]);
+  expect(al.slice(0, 3)).toEqual([`# web check file=${join(fx, "gate-brief-two-open.md")} open=2 brief=13/15 quotes=6/6 rows=10`, "- line 26: - [ ] lock-ups", "- line 29: - [ ] risk factors that stand out"]);
   expect(al.length).toBe(4);
   // The closing text the owner wrote for the Brief check amendment, word for word; no quote item, so no quote block.
   const quoteBlock = ('For a quote the saved page does not hold: open the saved copy (web fetch <url> --grep "<two or three words of it>"), copy the sentence as the page has it, and correct the finding to what the page says. For a source with no saved copy: fetch it, then check again. A finding that is your own arithmetic or inference is marked own: with the inputs, not quoted.');
   expect(al).not.toContain(quoteBlock);
   expect(al[3]).toBe('Each line above is work this run can still do. Take each by a route not used yet for it: the primary page, the saved copy (web fetch <url> --grep "<words>"), a second search, or a browser read (web fetch <url> --wait 6000). When a route answers the item, put the finding in the report and tick its Brief check line. When the second route fails too, add a row under Gap pass that names both routes and what each returned, and tick the line as a gap. Then run web check again: the report is done when it prints open=0.');
+  // A numeric mismatch (rule i) through the launcher: exactly one item and the quote block alone, word for word.
+  const mm = join(scratch("web-e2e-mismatch-"), "evidence.md");
+  writeFileSync(mm, "## Key Findings\n1. The offer price is $84.00 per share. [424B4 excerpt](" + join(fx, "pages", "424b4-excerpt.txt") + ') quote: "The initial public offering price is $83.00 per share"\n## Brief check\n- [x] offer price: (1)\n');
+  const m = await web("check", mm);
+  expect(m.code).toBe(1);
+  const ml = m.out.trimEnd().split("\n");
+  expect(ml[0]).toBe(`# web check file=${mm} open=1 brief=1/1 quotes=1/1 rows=0`);
+  expect(ml[1]).toContain("finding states $84.00 but its quote does not");
+  expect(ml.slice(2)).toEqual([QUOTE_NUDGE]);
+  // Missing ID, first-only omission and a gap tick without its row, through the launcher (closure review Q).
+  const ev = join(scratch("web-e2e-cases-"), "evidence.md");
+  writeFileSync(ev, ["## Key Findings", "1. Two times three own: 2 x 3 = 6", "## Brief check", "- [x] D1 product: (1, 2)", "- [x] D2 fee: gap", "- [x] D3 tax: gap", "## Gap pass", "| Open item | First route | Second route | Outcome |", "|---|---|---|---|", "| D2 fee | not tried | archive | none |", ""].join("\n"));
+  const cs = await web("check", ev);
+  expect(cs.code).toBe(1);
+  const cl = cs.out.trimEnd().split("\n");
+  expect(cl[0]).toBe(`# web check file=${ev} open=3 brief=3/3 quotes=0/0 rows=1`);
+  expect(cl.slice(1, 4)).toEqual(["- line 4: - [x] D1 product: (1, 2) ← no finding numbered 2", "- line 6: - [x] D3 tax: gap ← ticked as gap, but no Gap pass row names it: add the row with both routes and what each returned", "- line 10: | D2 fee | not tried | archive | none |"]);
   // The closed case with gap rows, restored: Brief check all ticked, 10 gap rows, every finding quoted.
   const closed = join(fx, "gate-brief-closed.md");
   const b = await web("check", closed);
   expect(b.code).toBe(0);
-  expect(b.out).toBe(`# web check file=${closed} open=0 brief=15/15 quotes=5/5 rows=10\n`);
+  expect(b.out).toBe(`# web check file=${closed} open=0 brief=15/15 quotes=6/6 rows=10\n`);
   const c = await web("check", join(fx, "closed.md"));
   expect(c.out).toBe(`# web check file=${join(fx, "closed.md")} open=0 brief=2/2 quotes=3/3 rows=0\n`);
 });

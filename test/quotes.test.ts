@@ -1,8 +1,7 @@
 // web check rules e to h: each finding carries a quote, the quote has a source, the source has a saved
 // copy, and the quote is in it (spec "check", amendment 2026-12-03 after three blind reviews found wrong facts).
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { checkReport, FILL } from "./fill.ts";
 import type { Lookup } from "../src/web/quotes.ts";

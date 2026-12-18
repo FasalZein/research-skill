@@ -1,8 +1,7 @@
 // Behaviour of main() paths the other suites do not reach: argument forms,
 // providers output, unreadable inputs, entity decoding, odd provider and bird answers.
 import { expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { main } from "../src/web/cli.ts";
 import { cacheDir, grepWrapped } from "../src/web/fetch.ts";
@@ -79,15 +78,22 @@ test("check reads a percent-escaped local source by its decoded path, and an unr
     "",
     "## Key Findings",
     "",
-    '- The sky was blue. [page](./my%20page.txt) quote: "the sky over the harbour was a clear and bright blue"',
-    '- Not saved. [gone](./gone%20page.txt) quote: "a sentence that no saved page holds at all here"',
-    '- Broken escape. [bad](./bad%E0%A4%A.txt) quote: "a sentence that no saved page holds at all here"',
+    '1. The sky was blue. [page](./my%20page.txt) quote: "the sky over the harbour was a clear and bright blue"',
+    '2. Not saved. [gone](./gone%20page.txt) quote: "a sentence that no saved page holds at all here"',
+    '3. Broken escape. [bad](./bad%E0%A4%A.txt) quote: "a sentence that no saved page holds at all here"',
+    "## Brief check",
+    "- [x] sky: (1)",
+    "- [x] other: (2, 3)",
     "",
   ].join("\n"));
   const r = await web(fakeDeps(), "check", report, "--json");
-  const j = JSON.parse(r.out) as { reports: Array<{ quotes: { found: number; total: number }; items: Array<{ line: number }> }> };
-  expect(j.reports[0]!.quotes.found).toBe(1);
-  expect(j.reports[0]!.items.map((i) => i.line)).not.toContain(5);
+  const j = JSON.parse(r.out) as { reports: Array<{ quotes: { found: number; total: number }; items: Array<{ kind: string; line: number; text: string }>; error: string | null }> };
+  expect(j.reports[0]!.error).toBeNull();
+  expect(j.reports[0]!.quotes).toEqual({ found: 1, total: 3 });
+  // exactly the two sources with no readable copy are open, each named (closure review: assert the diagnostics, not an absence)
+  expect(j.reports[0]!.items.map((i) => [i.kind, i.line])).toEqual([["quote-no-copy", 6], ["quote-no-copy", 7]]);
+  expect(j.reports[0]!.items[0]!.text).toContain("file not found: ./gone%20page.txt");
+  expect(j.reports[0]!.items[1]!.text).toContain("file not found: ./bad%E0%A4%A.txt");
   expect(r.code).toBe(1);
 });
 
@@ -121,12 +127,15 @@ test("bird: a status bird reports as not found is missing; any other failure is 
 test("check with no cache folder yet: a URL source has no saved copy", async () => {
   const dir = scratch("web-check-nocache-");
   const report = join(dir, "r.md");
-  writeFileSync(report, '# R\n\n## Key Findings\n\n- x [s](https://example.org/a) quote: "some words that are here"\n');
+  writeFileSync(report, '# R\n\n## Key Findings\n\n1. x [s](https://example.org/a) quote: "some words that are here"\n## Brief check\n- [x] x: (1)\n');
   const f = fakeDeps();
   f.deps.env.WEB_CACHE_DIR = join(dir, "does-not-exist");
   const r = await web(f, "check", report, "--json");
-  const j = JSON.parse(r.out) as { reports: Array<{ quotes: { found: number; total: number } }> };
+  const j = JSON.parse(r.out) as { reports: Array<{ quotes: { found: number; total: number }; items: Array<{ kind: string; line: number; text: string }>; error: string | null }> };
+  expect(j.reports[0]!.error).toBeNull();
   expect(j.reports[0]!.quotes).toEqual({ found: 0, total: 1 });
+  expect(j.reports[0]!.items.map((i) => [i.kind, i.line])).toEqual([["quote-no-copy", 5]]);
+  expect(j.reports[0]!.items[0]!.text).toContain("no saved copy of https://example.org/a: web fetch https://example.org/a");
   expect(r.code).toBe(1);
 });
 

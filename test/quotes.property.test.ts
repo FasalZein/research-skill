@@ -8,8 +8,7 @@ import { checkReport } from "./fill.ts";
 import { main } from "../src/web/cli.ts";
 import { extractQuotes, normalise, quoteIn, sourcesOf } from "../src/web/quotes.ts";
 import { fakeDeps, io, scratch } from "./helpers.ts";
-import { mkdtempSync, utimesSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 function fail(msg: string): never {

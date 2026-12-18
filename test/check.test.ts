@@ -1,7 +1,7 @@
 // web check through main() and checkReport: the verdicts on real reports, the phrase rules,
 // output shape, exit codes and the unreadable-file error (spec "check").
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { checkReport, FILL } from "./fill.ts";
