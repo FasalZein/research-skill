@@ -162,13 +162,33 @@ export function listCounts(quote: string): Set<number> {
   return out;
 }
 
-/** The numbers and dates of a finding that its quotes do not hold, each raw spelling once. */
-export function numbersNotInQuotes(finding: string, quotes: string[]): string[] {
+/**
+ * The counts a finding shows itself (final fixes): a list it writes out ("three proposals: A, B and C") and a
+ * reference to findings by number ("findings 7 and 9 cover two of these"). A count word equal to one of them
+ * is derived from items the reader can see, not a figure from a page.
+ */
+export function ownCounts(text: string): Set<number> {
+  const out = listCounts(text);
+  for (const m of text.matchAll(/\b[Ff]indings?\s+#?\d{1,9}((?:\s*(?:,\s*(?:and\s+)?|and\s+)#?\d{1,9})+)/g)) out.add(1 + (m[1]!.match(/\d{1,9}/g) ?? []).length);
+  return out;
+}
+
+/**
+ * The numbers and dates of a finding that its quotes do not hold, each raw spelling once. own: the finding's
+ * own text (links taken out), whose counts (ownCounts) supply a count word of the same value.
+ */
+export function numbersNotInQuotes(finding: string, quotes: string[], own = ""): string[] {
   const have = new Set<string>();
+  const derived = new Set([...ownCounts(own)].map(intKey));
   for (const q of quotes) for (const k of quoteKeys(q)) have.add(k);
   // A plain count (no unit, no decimal) a quote shows by listing that many items.
   for (const q of quotes) for (const n of listCounts(q)) have.add(intKey(n));
   const missing: string[] = [];
-  for (const t of extractNumbers(finding, "counts")) if (!have.has(t.key) && !missing.includes(t.raw.trim())) missing.push(t.raw.trim());
+  for (const t of extractNumbers(finding, "counts")) {
+    if (have.has(t.key) || missing.includes(t.raw.trim())) continue;
+    // A count in words (two, three) the finding's own list or finding references show.
+    if (/^\p{L}/u.test(t.raw) && derived.has(t.key)) continue;
+    missing.push(t.raw.trim());
+  }
   return missing;
 }

@@ -6,7 +6,7 @@ Successor of deep-research-skill (frozen). What changed in v1: one shared reader
 
 ## Tested on
 
-Run only in [pi](https://github.com/earendil-works/pi) on macOS. Claude Code, Codex, Linux and Windows are unverified: the install steps below follow each tool's documentation, and the automated tests (`bun test`) run on macOS only so far.
+Run only in [pi](https://github.com/earendil-works/pi) on macOS: two blind-judged benchmark rounds (2026-12-18 and 2026-12-19) of six briefs each (papers, a durable-workflow runtime choice, health evidence, product pricing, EU law, an IPO filing), plus the automated tests. Claude Code, Codex, Linux and Windows are unverified: the install steps below follow each tool's documentation, and the automated tests (`bun test`) run on macOS only so far.
 
 ## Layout
 
@@ -168,6 +168,10 @@ None is required. Each adds calls that `web` leaves out; the research skill uses
 | [Exa](https://github.com/edxeth/superlight-exa-skill) | `npx skills add edxeth/superlight-exa-skill` | Similar-page trails, category and date-range search, AI answers |
 | [Firecrawl](https://github.com/edxeth/superlight-firecrawl-skill) | `npx skills add edxeth/superlight-firecrawl-skill` | Site maps, batch scrape, recursive crawl, structured JSON extraction |
 | [TinyFish](https://github.com/edxeth/superlight-tinyfish-skill) | `npx skills add edxeth/superlight-tinyfish-skill` | Direct TinyFish calls |
+
+## Troubleshooting
+
+- **The model refuses while writing the report** (seen once, on a health brief: a model's safety filter stopped the run at the report step, with the evidence already complete). Resume the same run with the message `write the report from the evidence file`.
 
 ## License
 

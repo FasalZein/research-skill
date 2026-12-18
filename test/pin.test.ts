@@ -98,6 +98,23 @@ describe("fetch --pin", () => {
     await main({ ...f.deps, env: { ...f.deps.env, WEB_CACHE_DIR: join(run, "empty-cache") } }, ["check", file], o.io);
     expect(o.out.join("\n")).toContain("quotes=1/1");
   });
+
+  test("bug (final fixes): a URL citation is checked against the copy pinned in <report>.evidence/, not the cache slot a later read replaced", async () => {
+    const run = scratch("pin-run-");
+    let page = "The fee is $25 per month for each seat.";
+    const f = fakeDeps({ on: () => text(HTML(page)) });
+    await fetchPin(f, ["https://example.org/fees", "--pin", join(run, "report.evidence")]);
+    page = "Prices changed: see the new plans.";
+    await fetchPin(f, ["https://example.org/fees", "--no-cache"]); // another reader's later read replaces the cache slot
+    const body = `# Research: fees\n\n## Key Findings\n1. The fee is $25 a seat. [Fees](https://example.org/fees) quote: "The fee is $25 per month for each seat."\n`;
+    for (const name of ["report.md", "report.evidence.md"]) {
+      const file = join(run, name);
+      writeFileSync(file, body);
+      const o = io();
+      await main(f.deps, ["check", file], o.io);
+      expect(o.out.join("\n")).toContain("quotes=1/1");
+    }
+  });
 });
 
 describe("pin names (property)", () => {

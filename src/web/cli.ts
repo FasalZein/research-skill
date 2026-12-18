@@ -1,9 +1,9 @@
 // Argument parsing and the four subcommands.
 import { readFileSync, statSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { type CheckResult, checkReport, closingText, type OpenItem, renderCheck } from "./check.ts";
 import type { Lookup } from "./quotes.ts";
-import { makeSavedCopy } from "./fetch.ts";
+import { makePinnedCopy, makeSavedCopy } from "./fetch.ts";
 import { fetchAll, type FetchOptions, renderText } from "./fetch.ts";
 import { canDo, checkRetraction, entryOf, keysOf, loaded, makeEnvRedactor, makeRedactor, missing, secretVars } from "./providers.ts";
 import { lastLine, NO_PROVIDER_MESSAGE, renderSearch, runSearch, searchOrder, searchPlan, shapeHit } from "./search.ts";
@@ -308,16 +308,28 @@ function readText(file: string): string | null {
 }
 
 /**
- * Saved pages for the quote check (spec "check", rule g). A URL: its saved copy in the web cache
- * (fetch.ts makeSavedCopy). A local path ("/", "~/", "./", "../") is read as the file itself, relative
+ * Saved pages for the quote check (spec "check", rule g). A URL: its copy pinned by web fetch --pin in the
+ * evidence folder beside the report (<report name>.evidence/ for report.md or report.evidence.md alike, or report.md.evidence/),
+ * else its saved copy in the web cache (fetch.ts makeSavedCopy): the pinned copy is the page the reader read,
+ * while the cache slot can be replaced by a later read of the URL. A local path ("/", "~/", "./", "../") is read as the file itself, relative
  * paths from the report's folder, percent-escapes decoded when the literal path is not there. The report
  * itself is refused: a report cannot be its own source.
  */
 function savedPages(env: Record<string, string | undefined>, reportFile: string): Lookup {
   const urls = makeSavedCopy(env);
   const self = resolve(reportFile);
+  // <report name>.evidence/ (report.md -> report.evidence/, report.evidence.md -> report.evidence/), and
+  // report.md.evidence/, the name some readers gave the folder in the 2026-12-19 benchmark.
+  const stem = basename(self).replace(/\.md$/i, "").replace(/(?:\.evidence)?$/, ".evidence");
+  const pinned = [...new Set([stem, basename(self) + ".evidence"])].map((d) => makePinnedCopy(join(dirname(self), d)));
   return (src) => {
-    if (/^https?:\/\//i.test(src)) return urls(src);
+    if (/^https?:\/\//i.test(src)) {
+      for (const p of pinned) {
+        const t = p(src);
+        if (t !== null) return t;
+      }
+      return urls(src);
+    }
     const path = src.startsWith("~/") ? join(env.HOME ?? "~", src.slice(2)) : resolve(dirname(self), src);
     if (path === self) return { refused: "a report cannot be its own source" };
     const t = readText(path);
