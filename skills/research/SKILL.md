@@ -19,7 +19,7 @@ Each brief states:
 2. The **deliverables** as a numbered list (D1, D2, ...): each claim to establish, each table with its columns, each section and verdict, and each route the user requires (a named register, a named source, a date range). The reader researches what the list names, so an item left out is not researched.
 3. Each bound on the answer: an as-of date, a pinned version, a region, a budget.
 4. The sources already known to be primary for this question, when there are any.
-5. The paths, all inside the brief's own folder. Brief `NN` (its two-digit number in the run, 01, 02, ...) with slug `<slug>` (lower-case letters, digits and hyphens) has the folder `<run folder>/NN-<slug>/`, the report `<run folder>/NN-<slug>/report.md`, the evidence file `<run folder>/NN-<slug>/evidence.md` and the evidence folder `<run folder>/NN-<slug>/evidence/`. The merge is `<run folder>/report.md`. The number makes every brief's folder its own, so no two readers and no merge share a path.
+5. The report path, inside the brief's own folder. Brief `NN` (its two-digit number in the run, 01, 02, ...) with slug `<slug>` (lower-case letters, digits and hyphens) has the folder `<run folder>/NN-<slug>/` and the report `<run folder>/NN-<slug>/report.md`. The reader saves command output to the evidence folder beside it, `<run folder>/NN-<slug>/report.evidence/`, and, only when the brief limits the report to its own sections, puts Key Findings, Gap pass and Brief check in `<run folder>/NN-<slug>/report.evidence.md`. The merge is `<run folder>/report.md`. The number makes every brief's folder its own, so no two readers and no merge share a path.
 
 A focused question is one brief. A question with independent angles (each answerable without the others) gets one brief per angle, each with its own deliverables and report path; definitions and units shared by the angles are written the same way in every brief.
 
@@ -31,29 +31,27 @@ Every launched reader gets the same launch text, paths filled in:
 
 ```
 Read <S>/reader.md and follow it. W=<W>
-Mode: fresh | missing | resume
-Final message: the report path, the evidence path, the answer in one to three sentences, and one line per Gap pass row.
 
 <the brief>
 ```
 
-The mode is `fresh` for a first launch, `missing` when an earlier launch of this brief left no file at its paths (the reader starts fresh at the same paths), and `resume` for a follow-up on files that exist.
+The reader's final message ends with its `REPORT:`, `SUMMARY:` and `OPEN:` lines (reader.md step 6).
 
 Take the first branch the harness supports, and launch all briefs of the run together when it runs agents in parallel. A subagent branch needs the reader to share this machine's files and the web cache and to have a shell; otherwise take the last branch.
 
-- **pi:** the agent whose file names `<S>/reader.md` and `<W>` (on the author's machine `researcher-v1`); the launch text is its task. An agent file that names neither is an older reader: give it no brief.
+- **pi:** the agent installed from this repository's `agents/researcher.md` (named `researcher`); the launch text is its task. An agent file that does not send the agent to `reader.md` is an older reader: give it no brief.
 - **Any other subagent or background task tool** (Claude Code, Codex, Cursor, OpenCode, Gemini CLI): one fresh-context agent per brief, with the launch text.
 - **No such tool:** read `S/reader.md` and follow it yourself, one brief after the other, with the same files, the same checks and the same evidence bar.
 
-A reader that returns no report path, or a path with no file, gets the same brief once more with `Mode: missing`. A second missing report is an open item for the user.
+A reader that returns no report path, or a path with no file, gets the same brief once more, at the same path. A second missing report is an open item for the user.
 
 ## 4. Accept
 
 For each brief's folder:
 
-1. Run `W check <evidence file>`, on the file only. Done when it prints `open=0`.
-2. **Scope pass**: step 5 of reader.md, on the TL;DR, the brief's tables and the reader's final message. Then check each deliverable of the brief by its number: it has a finding, or a Gap pass row that names what both routes did and returned.
-3. Open work (check lines, a sentence wider than its quote, a missing deliverable, a gap that matters to the user's task) goes back as a **follow-up** brief with `Mode: resume`: both paths, each open item, and the routes its Gap pass row already lists. A follow-up takes a route not tried yet. An item whose routes are all tried, or which comes back open from one follow-up, stays a Gap pass row and is reported to the user as open; it gets no further brief.
+1. Run `W check <report>` (on `report.evidence.md` when the brief limited the report), on the file only. Done when it prints `open=0`.
+2. **Scope pass**: read each TL;DR sentence, each row and sentence of the brief's tables, and the reader's final message beside the quote of the finding it points at. The pass is done when every number, date and name in them, and every word of extent (only, all, none, every, first, largest, always), stands in that quote or in an `own:` line with its inputs, every condition the quote sets ("certain holders", "the earlier of", "indicative") stands in the sentence, and no fact later than the brief's as-of date stands outside its `After <date>` section. Then check each deliverable of the brief by its number: it has a finding, or a Gap pass row that names what both routes did and returned.
+3. Open work (check lines, a sentence wider than its quote, a missing deliverable, a gap that matters to the user's task) goes back as a **follow-up** brief to a new reader at the same report path, opening with "The report exists: keep every closed finding, row and tick, and work only the items below", then each open item and the routes its Gap pass row already lists. A follow-up takes a route not tried yet. An item whose routes are all tried, or which comes back open from one follow-up, stays a Gap pass row and is reported to the user as open; it gets no further brief.
 
 `web check` proves the quoted words are on the saved page; the scope pass is what ties the answer to them.
 

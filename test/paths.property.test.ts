@@ -1,5 +1,5 @@
 // Evidence handoff (closure review A): the path templates in skills/research/SKILL.md give every reader a
-// report, an evidence file and an evidence folder that no other reader and no merge can share, by
+// report, an evidence folder and (when the brief limits the report) an evidence file that no other reader and no merge can share, by
 // construction (a folder per brief, named by its unique two-digit number). The test reads the templates
 // from the skill text itself, so a change to the text is what it checks.
 import { expect, test } from "bun:test";
@@ -12,8 +12,8 @@ const SKILL = readFileSync(join(import.meta.dir, "..", "skills", "research", "SK
 const brief = [...new Set([...SKILL.matchAll(/`(<run folder>\/NN-<slug>\/[^`]*)`/g)].map((m) => m[1]!))];
 const merge = [...SKILL.matchAll(/`(<run folder>\/report\.md)`/g)].map((m) => m[1]!);
 
-test("SKILL.md names a folder, report, evidence file and evidence folder per brief, and the merge path", () => {
-  expect(brief).toEqual(["<run folder>/NN-<slug>/", "<run folder>/NN-<slug>/report.md", "<run folder>/NN-<slug>/evidence.md", "<run folder>/NN-<slug>/evidence/"]);
+test("SKILL.md names a folder, report, evidence folder and evidence file per brief, and the merge path", () => {
+  expect(brief).toEqual(["<run folder>/NN-<slug>/", "<run folder>/NN-<slug>/report.md", "<run folder>/NN-<slug>/report.evidence/", "<run folder>/NN-<slug>/report.evidence.md"]);
   expect(merge.length).toBeGreaterThan(0);
 });
 
