@@ -308,6 +308,9 @@ export function findingIds(lines: string[], fenced: Set<number>, headings: Map<n
   return ids;
 }
 
+// Words that make the number before them a quantity, not part of a name (Cost 3.4 kg, Price 2025 dollars).
+const UNIT_AFTER = String.raw`%|percent\b|[kKmMbBtT]\b|thousand\b|million\b|billion\b|trillion\b|x\b|kg\b|g\b|mg\b|lb\b|GB\b|MB\b|TB\b|ms\b|s\b|h\b|hours?\b|days?\b|weeks?\b|months?\b|years?\b|USD\b|EUR\b|GBP\b|dollars?\b|euros?\b|pounds?\b|per\b|\/`;
+
 /**
  * Numbers that are part of a name, not figures (rule i): a version of three or more parts (Bun 1.4.4,
  * effect 4.2.1, v2.0.1), a two-part version right after a capitalised name (Gemini 1.5 Pro, Claude 3.5,
@@ -317,10 +320,11 @@ export function findingIds(lines: string[], fenced: Set<number>, headings: Map<n
  */
 export const NAMED_NUMBERS = new RegExp(
   [
-    String.raw`\bv?\d+\.\d+\.\d+(?:[-.+][\w.]+)?\b`,
-    String.raw`(?<=\b[A-Z][\p{L}]*[-\s])v?\d+\.\d+\b(?!\s*(?:%|percent|[kKmMbBtT]\b|million|billion|x\b))`,
+    String.raw`\b(?!\d{1,2}\.\d{1,2}\.(?:19|20)\d{2}\b)v?\d+\.\d+\.\d+(?:[-.+][\w.]+)?\b`,
+    String.raw`(?<=\b[A-Z][\p{L}]*[-\s])v?\d+\.\d+\b(?!\.\d)(?!\s*(?:${UNIT_AFTER}))`,
     String.raw`\b(?:ISO(?:\/IEC)?|IEC|EN|RFC|NIST(?:\s+SP)?|SP|SOC|PCI(?:\s+DSS)?|IEEE|ECMA|ANSI|BS|FIPS|CWE|CVE)[\s-]+\d[\d.:-]*(?:\(\w+\))*`,
-    String.raw`\b\d{2,4}\/\d{1,5}(?:\/(?:EU|EC|EEC))?\b`,
+    String.raw`(?<=\b(?:Regulation|Directive|Decision|Reg\.|Dir\.|No\.?)\s*(?:\((?:EU|EC|EEC|Euratom)\)\s*)?)\d{2,4}\/\d{1,5}(?:\/(?:EU|EC|EEC))?\b`,
+    String.raw`\b\d{1,4}(?:\([0-9a-z]{1,4}\))+`,
     String.raw`(?:\b(?:Arts?|Articles?|Sec|Sections?|Paras?|Paragraphs?|Recitals?|Annex(?:es)?|Chapters?|Clauses?|Rules?|Tables?|Fig|Figures?|Appendix|Items?|Parts?|Schedules?|Titles?|Points?)\.?|§+)\s*\d+[A-Za-z]?(?:\.\d+)*(?:\s*\([\w.]+\))*(?:\s*(?:,|and|to|-|–)\s*\d+[A-Za-z]?(?:\.\d+)*(?:\s*\([\w.]+\))*)*`,
   ].join("|"),
   "gu",
@@ -336,8 +340,8 @@ const DATE_WORDS = String.raw`(?:\d{4}-\d{2}-\d{2}|\d{1,2}\s+[A-Za-z]{3,9}\.?,?\
  */
 const SOURCE_LABELS = new RegExp(
   [
-    String.raw`(?<=\b(?!(?:In|By|On|From|Since|Until|As|At|For|Of|To|After|Before|During|And|Or|The|A|An|Q[1-4]|H[12]|FY|CY|Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec|January|February|March|April|June|July|August|September|October|November|December)\b)[A-Z][\p{L}'’-]+(?:\s+et\s+al\.?)?(?:\s+and\s+[A-Z][\p{L}'’-]+)?\s)(?:19|20)\d{2}\b(?![\s-]*(?:%|-\d))`,
-    String.raw`\b(?:(?:key\s+)?findings?|see|cf\.?)\s+#?\d{1,4}(?:\s*(?:,|and|-|–|to)\s*#?\d{1,4})*`,
+    String.raw`(?<=\b(?!(?:In|By|On|From|Since|Until|As|At|For|Of|To|After|Before|During|And|Or|The|A|An|Q[1-4]|H[12]|FY|CY|Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec|January|February|March|April|June|July|August|September|October|November|December)\b)[A-Z][\p{L}'’-]+(?:\s+et\s+al\.?)?(?:\s+and\s+[A-Z][\p{L}'’-]+)?\s)(?:19|20)\d{2}\b(?![\s-]*(?:%|-\d))(?!\s*(?:${UNIT_AFTER}))`,
+    String.raw`\b(?:key\s+)?findings?\s+#?\d{1,9}(?:\s*(?:,|and|-|–|to)\s*#?\d{1,9})*`,
     String.raw`\bNo\.\s*\d+`,
     String.raw`\b(?:COM|SWD|C|JOIN)\s*\(\d{4}\)\s*\d+`,
     String.raw`(?<![\p{L}\p{N}])#\d+`,
@@ -349,17 +353,32 @@ const SOURCE_LABELS = new RegExp(
   "gu",
 );
 
+/** A unit's own text with links and URLs taken out: where an authored own: marker is looked for. */
+function authored(rest: string): string {
+  return rest.replace(/!?\[[^\]\n]*\]\([^)\n]*\)/g, " ").replace(/https?:\/\/\S+/gi, " ");
+}
+
+// A reference to findings in parentheses or after "see"/"cf.", read with the full ID grammar; it is removed
+// only when every ID it names is a finding of the report, so "(10000)" stays a figure when there is no
+// finding 10000.
+const REF_GROUP = /\((?:see |cf\.? )?(?:(?:key )?findings? |KF )?#?\d{1,9}(?:\s*(?:,|-|–|and|to)\s*#?\d{1,9})*\)|\b(?:see|cf\.?)\s+#?\d{1,9}(?:\s*(?:,|-|–|and|to)\s*#?\d{1,9})*/gi;
+
 /** The claim text of a finding for rule i: no list marker, quotes, links, URLs, paths, finding references or read dates. */
-function claimText(rest: string): string {
+function claimText(rest: string, ids: Set<number>): string {
   return rest
     .replace(/^\s*(?:[-*+]|\d{1,9}[.)])\s/, " ")
     .replace(/!?\[[^\]\n]*\]\([^)\n]*\)/g, " ")
     .replace(/https?:\/\/\S+/gi, " ")
-    .replace(/\b(?:arXiv:?\s*)?\d{4}\.\d{4,5}(?:v\d+)?\b|\b10\.\d{4,9}\/\S+/gi, " ") // arXiv IDs and DOIs name a source
+    .replace(REF_GROUP, (m) => {
+      const ns = [...m.matchAll(/\d{1,9}/g)].map((x) => Number(x[0]));
+      const range = /\d\s*(?:-|–|to)\s*#?\d/.test(m);
+      const all = range ? ns.length === 2 && Array.from({ length: Math.max(0, ns[1]! - ns[0]! + 1) }, (_, i) => ns[0]! + i).every((n) => ids.has(n)) : ns.every((n) => ids.has(n));
+      return all && ns.length > 0 ? " " : m;
+    })
+    .replace(/\barXiv:?\s*\d{4}\.\d{4,5}(?:v\d+)?\b|\b10\.\d{4,9}\/\S+/gi, " ") // arXiv IDs (named as such) and DOIs name a source
     .replace(NAMED_NUMBERS, " ")
     .replace(SOURCE_LABELS, " ")
     .replace(/(^|[\s(`])(?:~|\.{1,2})?\/[^\s`)]+/g, "$1 ")
-    .replace(/\((?:see |cf\.? )?(?:(?:key )?findings? |KF )?#?\d{1,4}(?:\s*(?:,|-|–|and)\s*#?\d{1,4})*\)/gi, " ")
     .replace(/\b(?:read|accessed|retrieved|fetched|checked)(?: on)?:?\s+(?:\d{4}-\d{2}-\d{2}|\d{1,2}\s+[A-Za-z]{3,9}\.?,?\s+\d{4}|[A-Za-z]{3,9}\.?\s+\d{1,2},?\s+\d{4})(?:[ T]\d{1,2}:\d{2}(?::\d{2})?\s*(?:UTC|Z)?)?/gi, " ");
 }
 
@@ -385,6 +404,7 @@ export function checkQuotes(lines: string[], fenced: Set<number>, headings: Map<
     return isUrl(src) ? "no saved copy of " + src + ": web fetch " + src : "file not found: " + src;
   };
   const all = units(lines, fenced, headings);
+  const ids = findingIds(lines, fenced, headings);
   // Rule e, section case: a findings section that holds text but no list item and no quote anywhere (its
   // findings are tables or paragraphs) is one item. A section with list items is covered item by item.
   for (const s of new Set(all.flatMap((u) => (u.section === null ? [] : [u.section])))) {
@@ -401,8 +421,8 @@ export function checkQuotes(lines: string[], fenced: Set<number>, headings: Map<
       items.push({ kind: "finding-no-quote", line, text: cut("finding without a quote or own: " + first) });
     }
     if (quotes.length === 0) continue;
-    if (u.finding && !OWN.test(u.text)) {
-      const missing = numbersNotInQuotes(claimText(rest), quotes);
+    if (u.finding && !OWN.test(authored(rest))) {
+      const missing = numbersNotInQuotes(claimText(rest, ids), quotes);
       if (missing.length > 0) items.push({ kind: "number-not-in-quote", line, text: cut("finding states " + missing.join(", ") + " but its quote does not: quote the sentence that holds each, or mark the finding own: with its inputs") });
     }
     const sources = sourcesOf(rest);

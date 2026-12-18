@@ -4011,10 +4011,14 @@ var MON = String.raw`(jan|feb|mar|apr|may|jun|jul|aug|sept?|oct|nov|dec)[a-z]*\.
 var ISO = /(?<![\p{L}\p{N}])(\d{4})-(\d{2})-(\d{2})(?=T\d|[^\p{L}\p{N}]|$)/gu;
 var DMY = new RegExp(String.raw`(?<![\p{L}\p{N}])(\d{1,2})(?:st|nd|rd|th)?\s+${MON},?\s+(\d{4})(?![\p{L}\p{N}])`, "giu");
 var MDY = new RegExp(String.raw`(?<![\p{L}\p{N}])${MON}\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})(?![\p{L}\p{N}])`, "giu");
-var NUM = /(?<![\p{L}\p{N}_]|\p{L}-|\d[.,])(\d{1,3}(?:,\d{3})+|\d+)(\.\d+)?(?:\s?(%|percent\b|per cent\b|thousand\b|million\b|billion\b|trillion\b|bn\b|mn\b|[kKmMbBtT](?![\p{L}\p{N}])))?(?:(?:[KMGTP]i?B|kb|[kKMG]Hz|ms|GB|MB|KB|TB|vCPU|CPU|CU|px|kg|mg|ml|km|cm|mm|h|s|x)(?![\p{L}\p{N}]))?(?![\p{L}\p{N}]|[.,]\d|-\p{Lu})/gu;
 var DOTTED = /(?<![\p{L}\p{N}.])(\d{1,2})\.(\d{1,2})\.(\d{4})(?![\p{N}]|\.\d)/gu;
-var WORDS = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, thirteen: 13, fourteen: 14, fifteen: 15, sixteen: 16, seventeen: 17, eighteen: 18, nineteen: 19, twenty: 20, thirty: 30, forty: 40, fifty: 50, sixty: 60, seventy: 70, eighty: 80, ninety: 90, hundred: 100 };
-var MULT = { k: 1000, thousand: 1000, m: 1e6, mn: 1e6, million: 1e6, b: 1e9, bn: 1e9, billion: 1e9, t: 1000000000000, trillion: 1000000000000 };
+var MULT_WORDS = "[Tt]housand|[Mm]illion|[Bb]illion|[Tt]rillion|bn|mn|BN|MN";
+var NUM = new RegExp(String.raw`(?:(?<![\p{L}\p{N}])([-−]))?[$€£]?(?<![\p{L}\p{N}_]|\p{L}-|\d[.,])(\d{1,3}(?:,\d{3})+|\d+)(\.\d+)?(?:\s?(%|[Pp]ercent\b|[Pp]er cent\b|(?:${MULT_WORDS})\b|[kKmMbBtT](?![\p{L}\p{N}])))?(?:(?:[KMGTP]i?B|kb|[kKMG]Hz|ms|vCPU|CPU|CU|px|kg|mg|ml|km|cm|mm|h|s|x)(?![\p{L}\p{N}]))?(?![\p{L}\p{N}]|[.,]\d|-\p{Lu})`, "gu");
+var MULT = new Map([["k", 3], ["thousand", 3], ["m", 6], ["mn", 6], ["million", 6], ["b", 9], ["bn", 9], ["billion", 9], ["t", 12], ["trillion", 12]]);
+var UNITS = new Map(Object.entries({ zero: 0, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, thirteen: 13, fourteen: 14, fifteen: 15, sixteen: 16, seventeen: 17, eighteen: 18, nineteen: 19 }));
+var TENS = new Map(Object.entries({ twenty: 20, thirty: 30, forty: 40, fifty: 50, sixty: 60, seventy: 70, eighty: 80, ninety: 90 }));
+var WORD_NAMES = [...UNITS.keys(), ...TENS.keys(), "hundred"].join("|");
+var WORD_NUM = new RegExp(String.raw`(?<![\p{L}\p{N}-])(${WORD_NAMES})(?:-(${WORD_NAMES}))?(?:\s+(hundred|${MULT_WORDS}))?(?![\p{L}\p{N}]|-\p{L})`, "giu");
 function pad(n) {
   return String(n).padStart(2, "0");
 }
@@ -4023,10 +4027,36 @@ function dateKey(y, m, d) {
     return null;
   return "d:" + y + "-" + pad(m) + "-" + pad(d);
 }
-function numKey(v) {
-  return "n:" + Number(v.toPrecision(12));
+function exactKey(negative, digits, exp, unit) {
+  let d = digits.replace(/^0+/, "");
+  if (d === "")
+    return "n:0e0" + unit;
+  while (d.endsWith("0")) {
+    d = d.slice(0, -1);
+    exp++;
+  }
+  return "n:" + (negative ? "-" : "") + d + "e" + exp + unit;
 }
-function extractNumbers(text) {
+function intKey(n) {
+  return exactKey(false, String(n), 0, "");
+}
+function wordValue(a, b, mult) {
+  const lo = (s) => s.toLowerCase();
+  let v;
+  if (b === undefined)
+    v = UNITS.get(lo(a)) ?? TENS.get(lo(a)) ?? (lo(a) === "hundred" ? 100 : NaN);
+  else if (TENS.has(lo(a)) && UNITS.has(lo(b)) && UNITS.get(lo(b)) < 10 && UNITS.get(lo(b)) > 0)
+    v = TENS.get(lo(a)) + UNITS.get(lo(b));
+  else
+    return null;
+  if (Number.isNaN(v))
+    return null;
+  const m = mult === undefined ? undefined : lo(mult);
+  if (m === "hundred")
+    return { value: v * 100, exp: 0 };
+  return { value: v, exp: m === undefined ? 0 : MULT.get(m) };
+}
+function extractNumbers(text, words = "none") {
   const out = [];
   let rest = text;
   const blank = (s, at, len) => s.slice(0, at) + " ".repeat(len) + s.slice(at + len);
@@ -4046,28 +4076,33 @@ function extractNumbers(text) {
   take(MDY, (m) => dateKey(Number(m[3]), MONTHS.indexOf(m[1].slice(0, 3).toLowerCase()) + 1, Number(m[2])));
   NUM.lastIndex = 0;
   for (const m of rest.matchAll(NUM)) {
-    const mant = Number(m[1].replace(/,/g, "") + (m[2] ?? ""));
-    const unit = (m[3] ?? "").toLowerCase();
-    const v = unit in MULT ? mant * MULT[unit] : mant;
-    out.push({ raw: m[0], kind: "number", key: numKey(v) });
+    const int = m[2].replace(/,/g, "");
+    const frac = (m[3] ?? "").slice(1);
+    const unit = (m[4] ?? "").toLowerCase();
+    const percent = unit === "%" || unit.startsWith("per");
+    const exp = (MULT.get(unit) ?? 0) - frac.length;
+    out.push({ raw: m[0], kind: "number", key: exactKey(m[1] !== undefined, int + frac, exp, percent ? "%" : "") });
+  }
+  if (words !== "none") {
+    WORD_NUM.lastIndex = 0;
+    for (const m of text.matchAll(WORD_NUM)) {
+      const w = wordValue(m[1], m[2], m[3]);
+      if (w === null)
+        continue;
+      if (words === "counts" && w.value === 1 && m[3] === undefined)
+        continue;
+      out.push({ raw: m[0], kind: "number", key: exactKey(false, String(w.value), w.exp, "") });
+    }
   }
   return out;
 }
 function quoteKeys(quote) {
   const keys = new Set;
-  for (const w of quote.toLowerCase().match(/\p{L}+(?:-\p{L}+)?/gu) ?? []) {
-    const [a, b] = w.split("-");
-    if (a in WORDS && b !== undefined && b in WORDS && WORDS[a] >= 20 && WORDS[b] < 10)
-      keys.add(numKey(WORDS[a] + WORDS[b]));
-    for (const p of [a, b])
-      if (p !== undefined && p in WORDS)
-        keys.add(numKey(WORDS[p]));
-  }
-  for (const t of extractNumbers(quote)) {
+  for (const t of extractNumbers(quote, "all")) {
     keys.add(t.key);
     if (t.kind === "date")
       for (const part of t.key.slice(2).split("-"))
-        keys.add(numKey(Number(part)));
+        keys.add(intKey(Number(part)));
   }
   return keys;
 }
@@ -4077,7 +4112,7 @@ function numbersNotInQuotes(finding, quotes) {
     for (const k of quoteKeys(q))
       have.add(k);
   const missing = [];
-  for (const t of extractNumbers(finding))
+  for (const t of extractNumbers(finding, "counts"))
     if (!have.has(t.key) && !missing.includes(t.raw.trim()))
       missing.push(t.raw.trim());
   return missing;
@@ -4309,17 +4344,19 @@ function findingIds(lines, fenced, headings) {
   }
   return ids;
 }
+var UNIT_AFTER = String.raw`%|percent\b|[kKmMbBtT]\b|thousand\b|million\b|billion\b|trillion\b|x\b|kg\b|g\b|mg\b|lb\b|GB\b|MB\b|TB\b|ms\b|s\b|h\b|hours?\b|days?\b|weeks?\b|months?\b|years?\b|USD\b|EUR\b|GBP\b|dollars?\b|euros?\b|pounds?\b|per\b|\/`;
 var NAMED_NUMBERS = new RegExp([
-  String.raw`\bv?\d+\.\d+\.\d+(?:[-.+][\w.]+)?\b`,
-  String.raw`(?<=\b[A-Z][\p{L}]*[-\s])v?\d+\.\d+\b(?!\s*(?:%|percent|[kKmMbBtT]\b|million|billion|x\b))`,
+  String.raw`\b(?!\d{1,2}\.\d{1,2}\.(?:19|20)\d{2}\b)v?\d+\.\d+\.\d+(?:[-.+][\w.]+)?\b`,
+  String.raw`(?<=\b[A-Z][\p{L}]*[-\s])v?\d+\.\d+\b(?!\.\d)(?!\s*(?:${UNIT_AFTER}))`,
   String.raw`\b(?:ISO(?:\/IEC)?|IEC|EN|RFC|NIST(?:\s+SP)?|SP|SOC|PCI(?:\s+DSS)?|IEEE|ECMA|ANSI|BS|FIPS|CWE|CVE)[\s-]+\d[\d.:-]*(?:\(\w+\))*`,
-  String.raw`\b\d{2,4}\/\d{1,5}(?:\/(?:EU|EC|EEC))?\b`,
+  String.raw`(?<=\b(?:Regulation|Directive|Decision|Reg\.|Dir\.|No\.?)\s*(?:\((?:EU|EC|EEC|Euratom)\)\s*)?)\d{2,4}\/\d{1,5}(?:\/(?:EU|EC|EEC))?\b`,
+  String.raw`\b\d{1,4}(?:\([0-9a-z]{1,4}\))+`,
   String.raw`(?:\b(?:Arts?|Articles?|Sec|Sections?|Paras?|Paragraphs?|Recitals?|Annex(?:es)?|Chapters?|Clauses?|Rules?|Tables?|Fig|Figures?|Appendix|Items?|Parts?|Schedules?|Titles?|Points?)\.?|§+)\s*\d+[A-Za-z]?(?:\.\d+)*(?:\s*\([\w.]+\))*(?:\s*(?:,|and|to|-|–)\s*\d+[A-Za-z]?(?:\.\d+)*(?:\s*\([\w.]+\))*)*`
 ].join("|"), "gu");
 var DATE_WORDS = String.raw`(?:\d{4}-\d{2}-\d{2}|\d{1,2}\s+[A-Za-z]{3,9}\.?,?\s+\d{4}|[A-Za-z]{3,9}\.?\s+\d{1,2},?\s+\d{4})`;
 var SOURCE_LABELS = new RegExp([
-  String.raw`(?<=\b(?!(?:In|By|On|From|Since|Until|As|At|For|Of|To|After|Before|During|And|Or|The|A|An|Q[1-4]|H[12]|FY|CY|Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec|January|February|March|April|June|July|August|September|October|November|December)\b)[A-Z][\p{L}'’-]+(?:\s+et\s+al\.?)?(?:\s+and\s+[A-Z][\p{L}'’-]+)?\s)(?:19|20)\d{2}\b(?![\s-]*(?:%|-\d))`,
-  String.raw`\b(?:(?:key\s+)?findings?|see|cf\.?)\s+#?\d{1,4}(?:\s*(?:,|and|-|–|to)\s*#?\d{1,4})*`,
+  String.raw`(?<=\b(?!(?:In|By|On|From|Since|Until|As|At|For|Of|To|After|Before|During|And|Or|The|A|An|Q[1-4]|H[12]|FY|CY|Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec|January|February|March|April|June|July|August|September|October|November|December)\b)[A-Z][\p{L}'’-]+(?:\s+et\s+al\.?)?(?:\s+and\s+[A-Z][\p{L}'’-]+)?\s)(?:19|20)\d{2}\b(?![\s-]*(?:%|-\d))(?!\s*(?:${UNIT_AFTER}))`,
+  String.raw`\b(?:key\s+)?findings?\s+#?\d{1,9}(?:\s*(?:,|and|-|–|to)\s*#?\d{1,9})*`,
   String.raw`\bNo\.\s*\d+`,
   String.raw`\b(?:COM|SWD|C|JOIN)\s*\(\d{4}\)\s*\d+`,
   String.raw`(?<![\p{L}\p{N}])#\d+`,
@@ -4328,8 +4365,17 @@ var SOURCE_LABELS = new RegExp([
   String.raw`\b(?:[Ll]ast\s+)?(?:[Uu]pdated|[Dd]ated|[Pp]ublished|[Mm]odified)(?:\s+on)?:?\s+${DATE_WORDS}`,
   String.raw`\(\s*${DATE_WORDS}\s*\)`
 ].join("|"), "gu");
-function claimText(rest) {
-  return rest.replace(/^\s*(?:[-*+]|\d{1,9}[.)])\s/, " ").replace(/!?\[[^\]\n]*\]\([^)\n]*\)/g, " ").replace(/https?:\/\/\S+/gi, " ").replace(/\b(?:arXiv:?\s*)?\d{4}\.\d{4,5}(?:v\d+)?\b|\b10\.\d{4,9}\/\S+/gi, " ").replace(NAMED_NUMBERS, " ").replace(SOURCE_LABELS, " ").replace(/(^|[\s(`])(?:~|\.{1,2})?\/[^\s`)]+/g, "$1 ").replace(/\((?:see |cf\.? )?(?:(?:key )?findings? |KF )?#?\d{1,4}(?:\s*(?:,|-|–|and)\s*#?\d{1,4})*\)/gi, " ").replace(/\b(?:read|accessed|retrieved|fetched|checked)(?: on)?:?\s+(?:\d{4}-\d{2}-\d{2}|\d{1,2}\s+[A-Za-z]{3,9}\.?,?\s+\d{4}|[A-Za-z]{3,9}\.?\s+\d{1,2},?\s+\d{4})(?:[ T]\d{1,2}:\d{2}(?::\d{2})?\s*(?:UTC|Z)?)?/gi, " ");
+function authored(rest) {
+  return rest.replace(/!?\[[^\]\n]*\]\([^)\n]*\)/g, " ").replace(/https?:\/\/\S+/gi, " ");
+}
+var REF_GROUP = /\((?:see |cf\.? )?(?:(?:key )?findings? |KF )?#?\d{1,9}(?:\s*(?:,|-|–|and|to)\s*#?\d{1,9})*\)|\b(?:see|cf\.?)\s+#?\d{1,9}(?:\s*(?:,|-|–|and|to)\s*#?\d{1,9})*/gi;
+function claimText(rest, ids) {
+  return rest.replace(/^\s*(?:[-*+]|\d{1,9}[.)])\s/, " ").replace(/!?\[[^\]\n]*\]\([^)\n]*\)/g, " ").replace(/https?:\/\/\S+/gi, " ").replace(REF_GROUP, (m) => {
+    const ns = [...m.matchAll(/\d{1,9}/g)].map((x) => Number(x[0]));
+    const range = /\d\s*(?:-|–|to)\s*#?\d/.test(m);
+    const all = range ? ns.length === 2 && Array.from({ length: Math.max(0, ns[1] - ns[0] + 1) }, (_, i) => ns[0] + i).every((n) => ids.has(n)) : ns.every((n) => ids.has(n));
+    return all && ns.length > 0 ? " " : m;
+  }).replace(/\barXiv:?\s*\d{4}\.\d{4,5}(?:v\d+)?\b|\b10\.\d{4,9}\/\S+/gi, " ").replace(NAMED_NUMBERS, " ").replace(SOURCE_LABELS, " ").replace(/(^|[\s(`])(?:~|\.{1,2})?\/[^\s`)]+/g, "$1 ").replace(/\b(?:read|accessed|retrieved|fetched|checked)(?: on)?:?\s+(?:\d{4}-\d{2}-\d{2}|\d{1,2}\s+[A-Za-z]{3,9}\.?,?\s+\d{4}|[A-Za-z]{3,9}\.?\s+\d{1,2},?\s+\d{4})(?:[ T]\d{1,2}:\d{2}(?::\d{2})?\s*(?:UTC|Z)?)?/gi, " ");
 }
 function checkQuotes(lines, fenced, headings, lookup) {
   const items = [];
@@ -4354,6 +4400,7 @@ function checkQuotes(lines, fenced, headings, lookup) {
     return isUrl(src) ? "no saved copy of " + src + ": web fetch " + src : "file not found: " + src;
   };
   const all = units(lines, fenced, headings);
+  const ids = findingIds(lines, fenced, headings);
   for (const s of new Set(all.flatMap((u) => u.section === null ? [] : [u.section]))) {
     const inSec = all.filter((u) => u.section === s);
     if (!inSec.some((u) => u.finding) && !inSec.some((u) => extractQuotes(u.text).quotes.length > 0 || OWN.test(u.text))) {
@@ -4370,8 +4417,8 @@ function checkQuotes(lines, fenced, headings, lookup) {
     }
     if (quotes.length === 0)
       continue;
-    if (u.finding && !OWN.test(u.text)) {
-      const missing = numbersNotInQuotes(claimText(rest), quotes);
+    if (u.finding && !OWN.test(authored(rest))) {
+      const missing = numbersNotInQuotes(claimText(rest, ids), quotes);
       if (missing.length > 0)
         items.push({ kind: "number-not-in-quote", line, text: cut("finding states " + missing.join(", ") + " but its quote does not: quote the sentence that holds each, or mark the finding own: with its inputs") });
     }
@@ -4431,7 +4478,7 @@ function cellValue(c) {
   return v;
 }
 function headKey(c) {
-  return cellValue(c).toLowerCase().replace(/[^a-z]+/g, " ").trim();
+  return cellValue(c).toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 }
 function splitRow(line) {
   let s = line.trim();
@@ -4515,56 +4562,121 @@ var GAP_PASS = /^gap pass\b/i;
 var BRIEF_CHECK = /^brief check/i;
 var TASK = /^\s*(?:[-*+]|\d{1,9}[.)])\s+\[([ xX])\](?:\s|$)/;
 var GAPS = /^gaps/i;
-var ID = String.raw`#?\d{1,9}`;
-var PREFIX = String.raw`(?:(?:key\s+)?(?:findings?|claims?)\s*|KF\s*)`;
-var RANGE_SEP = String.raw`\s*(?:-|–|—|\bto\b)\s*`;
-var REF = String.raw`${PREFIX}?${ID}(?:${RANGE_SEP}${ID})?`;
-var ATOM = String.raw`(?:gaps?(?:\s+pass)?(?:\s+rows?(?:\s+\d{1,9})?)?\b|${REF}(?![\p{L}\p{N}]))`;
-var SEP = String.raw`(?:\s*(?:,|;|&|\+|\band\b)\s*|\s+)`;
-var INNER = `${ATOM}(?:${SEP}${ATOM})*`;
-var ITEM = String.raw`(?:\(\s*${INNER}\s*\)|${INNER})`;
-var ANSWER = new RegExp(String.raw`^${ITEM}(?:${SEP}?${ITEM})*\s*\.?$`, "iu");
-var PARTS = new RegExp(String.raw`\b(gaps?)(?:\s+pass)?(?:\s+rows?(?:\s+\d{1,9})?)?\b|${PREFIX}?(${ID})(?:${RANGE_SEP}(${ID}))?`, "giu");
+var PREFIX_RE = /^(?:(?:key\s+)?(?:findings?|claims?)|KF)\s*/iu;
+var GAP_RE = /^gaps?(?:\s+pass)?(?:\s+rows?(?:\s+\d{1,9})?)?(?![\p{L}\p{N}])/iu;
+var ID_RE = /^#?(\d{1,9})(?![\p{L}\p{N}])/u;
+var RANGE_SEP_RE = /^\s*(?:-|–|—|to(?![\p{L}]))\s*/iu;
+var LIST_SEP_RE = /^\s*(?:,|;|&|\+|and(?![\p{L}]))\s*|^\s+/iu;
+var BAD_ID_RE = /^#?\d/u;
 function parseAnswer(s) {
-  if (!ANSWER.test(s))
-    return null;
-  const numbers = new Set;
-  const ranges = [];
-  let gap = false;
-  for (const m of s.matchAll(PARTS)) {
-    if (m[1]) {
-      gap = true;
+  const refs = { numbers: new Set, ranges: [], gap: false };
+  let i = 0;
+  let items = 0;
+  const atom = () => {
+    const rest = s.slice(i);
+    const g = GAP_RE.exec(rest);
+    if (g) {
+      refs.gap = true;
+      i += g[0].length;
+      return true;
+    }
+    const p = PREFIX_RE.exec(rest);
+    const at = i + (p ? p[0].length : 0);
+    const id = ID_RE.exec(s.slice(at));
+    if (!id)
+      return p || BAD_ID_RE.test(rest) ? null : false;
+    let j = at + id[0].length;
+    const lo = Number(id[1]);
+    const sep = RANGE_SEP_RE.exec(s.slice(j));
+    if (sep) {
+      const hi = ID_RE.exec(s.slice(j + sep[0].length));
+      if (hi) {
+        if (Number(hi[1]) < lo)
+          return null;
+        j += sep[0].length + hi[0].length;
+        if (Number(hi[1]) === lo)
+          refs.numbers.add(lo);
+        else
+          refs.ranges.push([lo, Number(hi[1])]);
+        i = j;
+        return true;
+      }
+      if (BAD_ID_RE.test(s.slice(j + sep[0].length)))
+        return null;
+    }
+    refs.numbers.add(lo);
+    i = j;
+    return true;
+  };
+  const item = () => {
+    if (s[i] !== "(")
+      return atom();
+    const open = i;
+    i++;
+    while (s[i] === " ")
+      i++;
+    let n = 0;
+    for (;; ) {
+      const r = atom();
+      if (r === null)
+        return null;
+      if (r === false)
+        break;
+      n++;
+      const sep = LIST_SEP_RE.exec(s.slice(i));
+      const after = sep ? s.slice(i + sep[0].length) : "";
+      if (sep && after[0] !== ")" && after !== "") {
+        const save = i;
+        i += sep[0].length;
+        const peek = s.slice(i);
+        if (GAP_RE.test(peek) || PREFIX_RE.test(peek) || ID_RE.test(peek))
+          continue;
+        if (BAD_ID_RE.test(peek))
+          return null;
+        i = save;
+      }
+      break;
+    }
+    while (s[i] === " ")
+      i++;
+    if (n > 0 && s[i] === ")") {
+      i++;
+      return true;
+    }
+    i = open;
+    return false;
+  };
+  for (;; ) {
+    const r = item();
+    if (r === null)
+      return null;
+    if (r === false)
+      break;
+    items++;
+    const sep = LIST_SEP_RE.exec(s.slice(i));
+    if (!sep)
+      break;
+    const next = s.slice(i + sep[0].length);
+    if (next === "") {
+      i += sep[0].length;
+      break;
+    }
+    if (GAP_RE.test(next) || PREFIX_RE.test(next) || ID_RE.test(next) || next[0] === "(" && /^\(\s*(?:gaps?|(?:(?:key\s+)?(?:findings?|claims?)|KF)?\s*#?\d)/iu.test(next)) {
+      i += sep[0].length;
       continue;
     }
-    const lo = Number(m[2].replace("#", ""));
-    if (m[3] === undefined)
-      numbers.add(lo);
-    else {
-      const hi = Number(m[3].replace("#", ""));
-      if (hi < lo)
-        return null;
-      if (hi === lo)
-        numbers.add(lo);
-      else
-        ranges.push([lo, hi]);
-    }
+    if (BAD_ID_RE.test(next))
+      return null;
+    break;
   }
-  return { numbers: [...numbers].sort((x, y) => x - y), ranges, gap };
-}
-var ANSWER_START = new RegExp(String.raw`^(?:\(|gaps?\b|${PREFIX}#?\d|#\d)`, "iu");
-var NOTE = /\s*(?:\(|[;,]\s*(?=[\p{L}"'])|\s+and\s+(?=[\p{L}])|\s+[—–]\s*)/gu;
-function leadingAnswer(s) {
-  const whole = parseAnswer(s.trim());
-  if (whole)
-    return { refs: whole, text: s.trim(), note: "" };
-  for (const m of s.matchAll(NOTE)) {
-    const head = s.slice(0, m.index).trim();
-    const r = head === "" ? null : parseAnswer(head);
-    if (r)
-      return { refs: r, text: head, note: s.slice(m.index).trim() };
-  }
+  if (items === 0)
+    return null;
+  const tail = s.slice(i);
+  if (/^\s*\.?\s*$/u.test(tail) || /^\s*(?:\(|[;,]\s*[\p{L}"'“]|\s(?:-|–|—)\s|(?:–|—)\s*)/u.test(tail))
+    return { refs, end: i };
   return null;
 }
+var ANSWER_START = /^(?:\(|gaps?(?![\p{L}])|(?:(?:key\s+)?(?:findings?|claims?)|KF)\s*#?\d|#\d)/iu;
 function tickRefs(text) {
   const after = text.replace(TASK, "").replace(/[*_`]/g, "").trim();
   let colon = -1;
@@ -4578,21 +4690,27 @@ function tickRefs(text) {
     else if (c === ":" && depth === 0 && (i + 1 === after.length || /\s/.test(after[i + 1])))
       colon = i;
   }
-  const region = colon === -1 ? after : after.slice(colon + 1);
   const label = colon === -1 ? "" : after.slice(0, colon).trim();
+  const lead = colon === -1 ? 0 : colon + 1;
+  const region = after.slice(lead).replace(/^\s+/, "");
+  const none = { numbers: [], ranges: [], gap: false, answer: null, item: colon === -1 ? after : label };
   for (let i = 0;i < region.length; i++) {
     if (i > 0 && !/[\s(]/.test(region[i - 1]) && region[i] !== "(")
       continue;
-    const tail = region.slice(i);
-    const dashed = /[—–→=-]\s*$/.test(region.slice(0, i));
-    const atStart = colon !== -1 && region.slice(0, i).trim() === "";
-    if (!atStart && !dashed && !ANSWER_START.test(tail))
+    const before = region.slice(0, i);
+    const dashed = /[—–→=-]\s*$/.test(before);
+    const atStart = i === 0 && (colon !== -1 || ANSWER_START.test(region) || /^#?\d/.test(region));
+    if (!atStart && !dashed && !ANSWER_START.test(region.slice(i)))
       continue;
-    const r = leadingAnswer(tail);
-    if (r)
-      return { ...r.refs, answer: r.text, item: [label, region.slice(0, i).replace(/[—–→=-]\s*$/, "").trim(), r.note].filter((x) => x !== "").join(" ") };
+    const r = parseAnswer(region.slice(i));
+    if (r) {
+      const words = [label, before.replace(/[—–→=-]\s*$/, "").trim()].filter((x) => x !== "").join(" ");
+      return { numbers: [...r.refs.numbers].sort((x, y) => x - y), ranges: r.refs.ranges, gap: r.refs.gap, answer: region.slice(i, i + r.end).trim(), item: words };
+    }
+    if (i === 0 && colon !== -1 && /^#?\d/.test(region))
+      return none;
   }
-  return { numbers: [], ranges: [], gap: false, answer: null, item: after };
+  return none;
 }
 function unknownIds(refs, ids) {
   const out = refs.numbers.filter((n) => !ids.has(n));
@@ -4605,7 +4723,21 @@ function unknownIds(refs, ids) {
 }
 var STOP = new Set(["the", "and", "for", "with", "from", "gap", "gaps", "not", "any", "are", "was", "its", "this", "that", "per", "all", "each", "what", "which", "how", "does", "did", "has", "have", "into", "over", "under"]);
 function words(s) {
-  return new Set((s.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).filter((w) => w.length >= 3 && !STOP.has(w)));
+  return new Set((s.toLowerCase().match(/\p{L}+/gu) ?? []).filter((w) => w.length >= 3 && !STOP.has(w)));
+}
+function labelKey(s) {
+  return s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+}
+var DELIVERABLE = /\bD(\d{1,4})\b/;
+function gapRowMatches(item, rows) {
+  const d = DELIVERABLE.exec(item);
+  if (d)
+    return rows.some((r) => DELIVERABLE.exec(r)?.[1] === d[1]);
+  const key = labelKey(item);
+  if (key !== "" && rows.some((r) => labelKey(r) === key))
+    return true;
+  const mine = words(item);
+  return rows.some((r) => [...words(r)].some((w) => mine.has(w)));
 }
 function checkReport(report, lookup = NO_PAGES) {
   const lines = report.split(/\r?\n/);
@@ -4644,7 +4776,6 @@ function checkReport(report, lookup = NO_PAGES) {
       }
     }
   }
-  const rowWords = rowItems.map(words);
   if (briefIdx.length === 0) {
     open.push({ kind: "no-brief-check", line: null, text: "no Brief check section: add one unticked line for each thing the brief asks for" });
   }
@@ -4672,8 +4803,7 @@ function checkReport(report, lookup = NO_PAGES) {
       if (unknown.length > 0)
         open.push({ kind: "brief-unlinked", line: t.i + 1, text: cut2(t.text + (findingNumbers.size === 0 ? "  ← the report has no numbered finding: number the Key Findings items 1., 2., ..." : "  ← no finding numbered " + unknown.join(", "))) });
       if (refs.gap) {
-        const mine = words(refs.item);
-        if (!rowWords.some((w) => [...w].some((x) => mine.has(x))))
+        if (!gapRowMatches(refs.item, rowItems))
           open.push({ kind: "gap-no-row", line: t.i + 1, text: cut2(t.text + "  ← ticked as gap, but no Gap pass row names it: add the row with both routes and what each returned") });
       }
     }

@@ -5,7 +5,11 @@
 export interface NumToken {
   raw: string;
   kind: "number" | "date";
-  /** "d:YYYY-MM-DD" for a date, "n:<value>" for a number (multipliers applied, grouping commas dropped). */
+  /**
+   * "d:YYYY-MM-DD" for a date; "n:<sign><digits>e<exponent><unit>" for a number: the exact signed decimal
+   * value (multipliers applied, grouping commas dropped, no rounding) and "%" for a percentage, so 34% and
+   * 34 are different values.
+   */
   key: string;
 }
 
@@ -14,14 +18,25 @@ const MON = String.raw`(jan|feb|mar|apr|may|jun|jul|aug|sept?|oct|nov|dec)[a-z]*
 const ISO = /(?<![\p{L}\p{N}])(\d{4})-(\d{2})-(\d{2})(?=T\d|[^\p{L}\p{N}]|$)/gu;
 const DMY = new RegExp(String.raw`(?<![\p{L}\p{N}])(\d{1,2})(?:st|nd|rd|th)?\s+${MON},?\s+(\d{4})(?![\p{L}\p{N}])`, "giu");
 const MDY = new RegExp(String.raw`(?<![\p{L}\p{N}])${MON}\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})(?![\p{L}\p{N}])`, "giu");
-// A number: grouped (1,234) or plain digits, an optional decimal part, an optional multiplier or percent.
-// Not part of an identifier: no letter or letter-hyphen before it (S-1, GPT-4, Q3, v5), no letter after it
-// other than a multiplier (424B4, 10x is kept as 10).
-const NUM = /(?<![\p{L}\p{N}_]|\p{L}-|\d[.,])(\d{1,3}(?:,\d{3})+|\d+)(\.\d+)?(?:\s?(%|percent\b|per cent\b|thousand\b|million\b|billion\b|trillion\b|bn\b|mn\b|[kKmMbBtT](?![\p{L}\p{N}])))?(?:(?:[KMGTP]i?B|kb|[kKMG]Hz|ms|GB|MB|KB|TB|vCPU|CPU|CU|px|kg|mg|ml|km|cm|mm|h|s|x)(?![\p{L}\p{N}]))?(?![\p{L}\p{N}]|[.,]\d|-\p{Lu})/gu;
 // Day.month.year as European documents write it: "19.11.2025".
 const DOTTED = /(?<![\p{L}\p{N}.])(\d{1,2})\.(\d{1,2})\.(\d{4})(?![\p{N}]|\.\d)/gu;
-const WORDS: Record<string, number> = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, thirteen: 13, fourteen: 14, fifteen: 15, sixteen: 16, seventeen: 17, eighteen: 18, nineteen: 19, twenty: 20, thirty: 30, forty: 40, fifty: 50, sixty: 60, seventy: 70, eighty: 80, ninety: 90, hundred: 100 };
-const MULT: Record<string, number> = { k: 1e3, thousand: 1e3, m: 1e6, mn: 1e6, million: 1e6, b: 1e9, bn: 1e9, billion: 1e9, t: 1e12, trillion: 1e12 };
+const MULT_WORDS = "[Tt]housand|[Mm]illion|[Bb]illion|[Tt]rillion|bn|mn|BN|MN";
+// A number: an optional unary minus (one not after a letter or digit, so 70-78 is a range), an optional
+// currency sign, grouped (1,234) or plain digits, an optional decimal part, an optional multiplier or
+// percent (any case), an optional unit written onto it (2GB). Not part of an identifier: no letter or
+// letter-hyphen before the digits (S-1, GPT-4, Q3, v5), no letter after them other than a multiplier or
+// unit (424B4), no digit-hyphen-capital (8-K).
+const NUM = new RegExp(
+  String.raw`(?:(?<![\p{L}\p{N}])([-−]))?[$€£]?(?<![\p{L}\p{N}_]|\p{L}-|\d[.,])(\d{1,3}(?:,\d{3})+|\d+)(\.\d+)?(?:\s?(%|[Pp]ercent\b|[Pp]er cent\b|(?:${MULT_WORDS})\b|[kKmMbBtT](?![\p{L}\p{N}])))?(?:(?:[KMGTP]i?B|kb|[kKMG]Hz|ms|vCPU|CPU|CU|px|kg|mg|ml|km|cm|mm|h|s|x)(?![\p{L}\p{N}]))?(?![\p{L}\p{N}]|[.,]\d|-\p{Lu})`,
+  "gu",
+);
+const MULT = new Map<string, number>([["k", 3], ["thousand", 3], ["m", 6], ["mn", 6], ["million", 6], ["b", 9], ["bn", 9], ["billion", 9], ["t", 12], ["trillion", 12]]);
+const UNITS = new Map<string, number>(Object.entries({ zero: 0, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, thirteen: 13, fourteen: 14, fifteen: 15, sixteen: 16, seventeen: 17, eighteen: 18, nineteen: 19 }));
+const TENS = new Map<string, number>(Object.entries({ twenty: 20, thirty: 30, forty: 40, fifty: 50, sixty: 60, seventy: 70, eighty: 80, ninety: 90 }));
+const WORD_NAMES = [...UNITS.keys(), ...TENS.keys(), "hundred"].join("|");
+// One quantity in words: "six", "twenty-nine", "one million", "two hundred"; consumed whole, so
+// "twenty-nine" gives 29 only.
+const WORD_NUM = new RegExp(String.raw`(?<![\p{L}\p{N}-])(${WORD_NAMES})(?:-(${WORD_NAMES}))?(?:\s+(hundred|${MULT_WORDS}))?(?![\p{L}\p{N}]|-\p{L})`, "giu");
 
 function pad(n: number): string {
   return String(n).padStart(2, "0");
@@ -32,12 +47,38 @@ function dateKey(y: number, m: number, d: number): string | null {
   return "d:" + y + "-" + pad(m) + "-" + pad(d);
 }
 
-function numKey(v: number): string {
-  return "n:" + Number(v.toPrecision(12));
+/** The exact key of sign × digits × 10^exp, digits without leading or trailing zeros. */
+function exactKey(negative: boolean, digits: string, exp: number, unit: string): string {
+  let d = digits.replace(/^0+/, "");
+  if (d === "") return "n:0e0" + unit;
+  while (d.endsWith("0")) {
+    d = d.slice(0, -1);
+    exp++;
+  }
+  return "n:" + (negative ? "-" : "") + d + "e" + exp + unit;
 }
 
-/** The numbers and dates of a text, in order of their kind (dates first), each once per spelling. */
-export function extractNumbers(text: string): NumToken[] {
+function intKey(n: number): string {
+  return exactKey(false, String(n), 0, "");
+}
+
+function wordValue(a: string, b: string | undefined, mult: string | undefined): { value: number; exp: number } | null {
+  const lo = (s: string) => s.toLowerCase();
+  let v: number;
+  if (b === undefined) v = UNITS.get(lo(a)) ?? TENS.get(lo(a)) ?? (lo(a) === "hundred" ? 100 : NaN);
+  else if (TENS.has(lo(a)) && UNITS.has(lo(b)) && UNITS.get(lo(b))! < 10 && UNITS.get(lo(b))! > 0) v = TENS.get(lo(a))! + UNITS.get(lo(b))!;
+  else return null;
+  if (Number.isNaN(v)) return null;
+  const m = mult === undefined ? undefined : lo(mult);
+  if (m === "hundred") return { value: v * 100, exp: 0 };
+  return { value: v, exp: m === undefined ? 0 : MULT.get(m)! };
+}
+
+/**
+ * The numbers and dates of a text, dates first. Number words count when words is "all" (a quote) or
+ * "counts" (a finding: every quantity word except a bare "one", which is mostly a pronoun).
+ */
+export function extractNumbers(text: string, words: "all" | "counts" | "none" = "none"): NumToken[] {
   const out: NumToken[] = [];
   let rest = text;
   const blank = (s: string, at: number, len: number) => s.slice(0, at) + " ".repeat(len) + s.slice(at + len);
@@ -56,25 +97,31 @@ export function extractNumbers(text: string): NumToken[] {
   take(MDY, (m) => dateKey(Number(m[3]), MONTHS.indexOf(m[1]!.slice(0, 3).toLowerCase()) + 1, Number(m[2])));
   NUM.lastIndex = 0;
   for (const m of rest.matchAll(NUM)) {
-    const mant = Number(m[1]!.replace(/,/g, "") + (m[2] ?? ""));
-    const unit = (m[3] ?? "").toLowerCase();
-    const v = unit in MULT ? mant * MULT[unit]! : mant;
-    out.push({ raw: m[0], kind: "number", key: numKey(v) });
+    const int = m[2]!.replace(/,/g, "");
+    const frac = (m[3] ?? "").slice(1);
+    const unit = (m[4] ?? "").toLowerCase();
+    const percent = unit === "%" || unit.startsWith("per");
+    const exp = (MULT.get(unit) ?? 0) - frac.length;
+    out.push({ raw: m[0], kind: "number", key: exactKey(m[1] !== undefined, int + frac, exp, percent ? "%" : "") });
+  }
+  if (words !== "none") {
+    WORD_NUM.lastIndex = 0;
+    for (const m of text.matchAll(WORD_NUM)) {
+      const w = wordValue(m[1]!, m[2], m[3]);
+      if (w === null) continue;
+      if (words === "counts" && w.value === 1 && m[3] === undefined) continue;
+      out.push({ raw: m[0], kind: "number", key: exactKey(false, String(w.value), w.exp, "") });
+    }
   }
   return out;
 }
 
-/** The keys a quote supplies: its numbers and dates, the year, month and day of each date, and numbers written as words ("six studies"). */
+/** The keys a quote supplies: its numbers (digits or words) and dates, and the year, month and day of each date. */
 export function quoteKeys(quote: string): Set<string> {
   const keys = new Set<string>();
-  for (const w of quote.toLowerCase().match(/\p{L}+(?:-\p{L}+)?/gu) ?? []) {
-    const [a, b] = w.split("-");
-    if (a! in WORDS && b !== undefined && b in WORDS && WORDS[a!]! >= 20 && WORDS[b]! < 10) keys.add(numKey(WORDS[a!]! + WORDS[b]!));
-    for (const p of [a, b]) if (p !== undefined && p in WORDS) keys.add(numKey(WORDS[p]!));
-  }
-  for (const t of extractNumbers(quote)) {
+  for (const t of extractNumbers(quote, "all")) {
     keys.add(t.key);
-    if (t.kind === "date") for (const part of t.key.slice(2).split("-")) keys.add(numKey(Number(part)));
+    if (t.kind === "date") for (const part of t.key.slice(2).split("-")) keys.add(intKey(Number(part)));
   }
   return keys;
 }
@@ -84,6 +131,6 @@ export function numbersNotInQuotes(finding: string, quotes: string[]): string[] 
   const have = new Set<string>();
   for (const q of quotes) for (const k of quoteKeys(q)) have.add(k);
   const missing: string[] = [];
-  for (const t of extractNumbers(finding)) if (!have.has(t.key) && !missing.includes(t.raw.trim())) missing.push(t.raw.trim());
+  for (const t of extractNumbers(finding, "counts")) if (!have.has(t.key) && !missing.includes(t.raw.trim())) missing.push(t.raw.trim());
   return missing;
 }

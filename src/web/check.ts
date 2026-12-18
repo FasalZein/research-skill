@@ -83,7 +83,7 @@ function cellValue(c: string): string {
 
 /** A header cell as compared: its value in lower case, letters and spaces only. */
 function headKey(c: string): string {
-  return cellValue(c).toLowerCase().replace(/[^a-z]+/g, " ").trim();
+  return cellValue(c).toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 }
 
 function splitRow(line: string): string[] {
@@ -181,19 +181,6 @@ const BRIEF_CHECK = /^brief check/i;
 /** A GFM task-list item: a bullet (-, *, +) or an ordered marker (1. or 1)), then [ ], [x] or [X], then a space or the line end. */
 const TASK = /^\s*(?:[-*+]|\d{1,9}[.)])\s+\[([ xX])\](?:\s|$)/;
 const GAPS = /^gaps/i;
-/** One finding ID or a range of them, then the separators and groups an answer may use. */
-const ID = String.raw`#?\d{1,9}`;
-const PREFIX = String.raw`(?:(?:key\s+)?(?:findings?|claims?)\s*|KF\s*)`;
-const RANGE_SEP = String.raw`\s*(?:-|–|—|\bto\b)\s*`;
-const REF = String.raw`${PREFIX}?${ID}(?:${RANGE_SEP}${ID})?`;
-const ATOM = String.raw`(?:gaps?(?:\s+pass)?(?:\s+rows?(?:\s+\d{1,9})?)?\b|${REF}(?![\p{L}\p{N}]))`;
-const SEP = String.raw`(?:\s*(?:,|;|&|\+|\band\b)\s*|\s+)`;
-const INNER = `${ATOM}(?:${SEP}${ATOM})*`;
-const ITEM = String.raw`(?:\(\s*${INNER}\s*\)|${INNER})`;
-/** A whole answer: "(3)", "(1-3, 5)", "finding 2 and 4", "#7", "gap", "(2), gap"; a closing full stop is allowed. */
-const ANSWER = new RegExp(String.raw`^${ITEM}(?:${SEP}?${ITEM})*\s*\.?$`, "iu");
-const PARTS = new RegExp(String.raw`\b(gaps?)(?:\s+pass)?(?:\s+rows?(?:\s+\d{1,9})?)?\b|${PREFIX}?(${ID})(?:${RANGE_SEP}(${ID}))?`, "giu");
-
 /** What a ticked Brief check line names: single finding IDs, ranges (each ID inside one is named), gap. */
 export interface TickRefs {
   numbers: number[];
@@ -201,56 +188,131 @@ export interface TickRefs {
   gap: boolean;
   /** The text the answer was read from, or null when the line holds no answer. */
   answer: string | null;
-  /** The line's own words before its answer (what the brief asked for). */
+  /** The line's own words before its answer (what the brief asked for); notes after the answer are not part of it. */
   item: string;
 }
 
-function parseAnswer(s: string): Omit<TickRefs, "answer" | "item"> | null {
-  if (!ANSWER.test(s)) return null;
-  const numbers = new Set<number>();
-  const ranges: Array<[number, number]> = [];
-  let gap = false;
-  for (const m of s.matchAll(PARTS)) {
-    if (m[1]) {
-      gap = true;
+const PREFIX_RE = /^(?:(?:key\s+)?(?:findings?|claims?)|KF)\s*/iu;
+const GAP_RE = /^gaps?(?:\s+pass)?(?:\s+rows?(?:\s+\d{1,9})?)?(?![\p{L}\p{N}])/iu;
+const ID_RE = /^#?(\d{1,9})(?![\p{L}\p{N}])/u;
+const RANGE_SEP_RE = /^\s*(?:-|–|—|to(?![\p{L}]))\s*/iu;
+const LIST_SEP_RE = /^\s*(?:,|;|&|\+|and(?![\p{L}]))\s*|^\s+/iu;
+/** An ID written with a letter or more digits than an ID holds ("6a", "1234567890"): a malformed list, not a note. */
+const BAD_ID_RE = /^#?\d/u;
+
+interface Parsed {
+  numbers: Set<number>;
+  ranges: Array<[number, number]>;
+  gap: boolean;
+}
+
+/**
+ * One left-to-right pass over an answer: items ("(3)", "(1-3, 5)", "finding 2 and 4", "#7", "gap",
+ * "20 to 24") joined by separators, consumed whole before anything else is looked at; it ends at the end
+ * of the text or at a note ("(source)", "; prose", ", prose", " - prose"). It returns null for a malformed
+ * answer: a bad ID ("6a"), a backwards range, an unclosed group, or a note that starts with a digit or "#".
+ */
+function parseAnswer(s: string): { refs: Parsed; end: number } | null {
+  const refs: Parsed = { numbers: new Set(), ranges: [], gap: false };
+  let i = 0;
+  let items = 0;
+  const atom = (): boolean | null => {
+    const rest = s.slice(i);
+    const g = GAP_RE.exec(rest);
+    if (g) {
+      refs.gap = true;
+      i += g[0].length;
+      return true;
+    }
+    const p = PREFIX_RE.exec(rest);
+    const at = i + (p ? p[0].length : 0);
+    const id = ID_RE.exec(s.slice(at));
+    if (!id) return p || BAD_ID_RE.test(rest) ? null : false;
+    let j = at + id[0].length;
+    const lo = Number(id[1]);
+    const sep = RANGE_SEP_RE.exec(s.slice(j));
+    if (sep) {
+      const hi = ID_RE.exec(s.slice(j + sep[0].length));
+      if (hi) {
+        if (Number(hi[1]) < lo) return null;
+        j += sep[0].length + hi[0].length;
+        if (Number(hi[1]) === lo) refs.numbers.add(lo);
+        else refs.ranges.push([lo, Number(hi[1])]);
+        i = j;
+        return true;
+      }
+      if (BAD_ID_RE.test(s.slice(j + sep[0].length))) return null;
+    }
+    refs.numbers.add(lo);
+    i = j;
+    return true;
+  };
+  const item = (): boolean | null => {
+    if (s[i] !== "(") return atom();
+    const open = i;
+    i++;
+    while (s[i] === " ") i++;
+    let n = 0;
+    for (;;) {
+      const r = atom();
+      if (r === null) return null;
+      if (r === false) break;
+      n++;
+      const sep = LIST_SEP_RE.exec(s.slice(i));
+      const after = sep ? s.slice(i + sep[0].length) : "";
+      if (sep && after[0] !== ")" && after !== "") {
+        const save = i;
+        i += sep[0].length;
+        const peek = s.slice(i);
+        if (GAP_RE.test(peek) || PREFIX_RE.test(peek) || ID_RE.test(peek)) continue;
+        if (BAD_ID_RE.test(peek)) return null;
+        i = save;
+      }
+      break;
+    }
+    while (s[i] === " ") i++;
+    if (n > 0 && s[i] === ")") {
+      i++;
+      return true;
+    }
+    i = open; // not an answer group: a note
+    return false;
+  };
+  for (;;) {
+    const r = item();
+    if (r === null) return null;
+    if (r === false) break;
+    items++;
+    const sep = LIST_SEP_RE.exec(s.slice(i));
+    if (!sep) break;
+    const next = s.slice(i + sep[0].length);
+    if (next === "") {
+      i += sep[0].length;
+      break;
+    }
+    if (GAP_RE.test(next) || PREFIX_RE.test(next) || ID_RE.test(next) || (next[0] === "(" && /^\(\s*(?:gaps?|(?:(?:key\s+)?(?:findings?|claims?)|KF)?\s*#?\d)/iu.test(next))) {
+      i += sep[0].length;
       continue;
     }
-    const lo = Number(m[2]!.replace("#", ""));
-    if (m[3] === undefined) numbers.add(lo);
-    else {
-      const hi = Number(m[3].replace("#", ""));
-      if (hi < lo) return null; // a range written backwards is no answer
-      if (hi === lo) numbers.add(lo);
-      else ranges.push([lo, hi]);
-    }
+    if (BAD_ID_RE.test(next)) return null;
+    break;
   }
-  return { numbers: [...numbers].sort((x, y) => x - y), ranges, gap };
+  if (items === 0) return null;
+  const tail = s.slice(i);
+  // What may follow an answer: nothing, a full stop, or a note.
+  if (/^\s*\.?\s*$/u.test(tail) || /^\s*(?:\(|[;,]\s*[\p{L}"'“]|\s(?:-|–|—)\s|(?:–|—)\s*)/u.test(tail)) return { refs, end: i };
+  return null;
 }
 
 // Where an answer may start inside a line: an opening parenthesis, "gap", a finding word or "#".
-const ANSWER_START = new RegExp(String.raw`^(?:\(|gaps?\b|${PREFIX}#?\d|#\d)`, "iu");
-// Where a note after an answer starts: "(", a dash, or a word after ";", "," or "and". A digit or "#"
-// there means the list itself is malformed ("5, 6a, 7a"), so it is no note.
-const NOTE = /\s*(?:\(|[;,]\s*(?=[\p{L}"'])|\s+and\s+(?=[\p{L}])|\s+[—–]\s*)/gu;
-
-/** The answer at the start of s: all of s, or the part before a note. */
-function leadingAnswer(s: string): { refs: Omit<TickRefs, "answer" | "item">; text: string; note: string } | null {
-  const whole = parseAnswer(s.trim());
-  if (whole) return { refs: whole, text: s.trim(), note: "" };
-  for (const m of s.matchAll(NOTE)) {
-    const head = s.slice(0, m.index!).trim();
-    const r = head === "" ? null : parseAnswer(head);
-    if (r) return { refs: r, text: head, note: s.slice(m.index!).trim() };
-  }
-  return null;
-}
+const ANSWER_START = /^(?:\(|gaps?(?![\p{L}])|(?:(?:key\s+)?(?:findings?|claims?)|KF)\s*#?\d|#\d)/iu;
 
 /**
  * The answer of a ticked Brief check line. The answer region is the text after the last colon outside
  * parentheses that a space follows ("FY results (2025): (1)" names 1, "issue #292: gap" says gap), else
- * the whole line. The answer is the region itself, or starts in it at "(", "gap", a finding word or "#",
- * or after a dash; it runs to the end of the line or to a note ("Key Findings 3, 5 (Railway: gap)").
- * Anything else names nothing: "5, 6a, 7a" is no list, "TL;DR" no answer.
+ * the whole line. The answer starts at the start of the region (after a colon), at "(", "gap", a finding
+ * word or "#", or after a dash, and is parsed whole by parseAnswer. A region that opens with an ID-like
+ * token must be an answer there ("6a, #1" names nothing). Anything else names nothing: "TL;DR", "section 7".
  */
 export function tickRefs(text: string): TickRefs {
   const after = text.replace(TASK, "").replace(/[*_`]/g, "").trim();
@@ -262,18 +324,25 @@ export function tickRefs(text: string): TickRefs {
     else if (c === ")") depth = Math.max(0, depth - 1);
     else if (c === ":" && depth === 0 && (i + 1 === after.length || /\s/.test(after[i + 1]!))) colon = i;
   }
-  const region = colon === -1 ? after : after.slice(colon + 1);
   const label = colon === -1 ? "" : after.slice(0, colon).trim();
+  const lead = colon === -1 ? 0 : colon + 1;
+  const region = after.slice(lead).replace(/^\s+/, "");
+  const none: TickRefs = { numbers: [], ranges: [], gap: false, answer: null, item: colon === -1 ? after : label };
   for (let i = 0; i < region.length; i++) {
     if (i > 0 && !/[\s(]/.test(region[i - 1]!) && region[i] !== "(") continue;
-    const tail = region.slice(i);
-    const dashed = /[—–→=-]\s*$/.test(region.slice(0, i));
-    const atStart = colon !== -1 && region.slice(0, i).trim() === "";
-    if (!atStart && !dashed && !ANSWER_START.test(tail)) continue;
-    const r = leadingAnswer(tail);
-    if (r) return { ...r.refs, answer: r.text, item: [label, region.slice(0, i).replace(/[—–→=-]\s*$/, "").trim(), r.note].filter((x) => x !== "").join(" ") };
+    const before = region.slice(0, i);
+    const dashed = /[—–→=-]\s*$/.test(before);
+    const atStart = i === 0 && (colon !== -1 || ANSWER_START.test(region) || /^#?\d/.test(region));
+    if (!atStart && !dashed && !ANSWER_START.test(region.slice(i))) continue;
+    const r = parseAnswer(region.slice(i));
+    if (r) {
+      const words = [label, before.replace(/[—–→=-]\s*$/, "").trim()].filter((x) => x !== "").join(" ");
+      return { numbers: [...r.refs.numbers].sort((x, y) => x - y), ranges: r.refs.ranges, gap: r.refs.gap, answer: region.slice(i, i + r.end).trim(), item: words };
+    }
+    // After a colon, a region that opens with an ID-like token is a malformed answer, not prose before one.
+    if (i === 0 && colon !== -1 && /^#?\d/.test(region)) return none;
   }
-  return { numbers: [], ranges: [], gap: false, answer: null, item: after };
+  return none;
 }
 
 /** The IDs a tick names that no finding has, at most five. */
@@ -286,8 +355,29 @@ function unknownIds(refs: TickRefs, ids: Set<number>): number[] {
 }
 
 const STOP = new Set(["the", "and", "for", "with", "from", "gap", "gaps", "not", "any", "are", "was", "its", "this", "that", "per", "all", "each", "what", "which", "how", "does", "did", "has", "have", "into", "over", "under"]);
+/** Letter-only words of three or more letters, same normal form on both sides (underscores and digits split words). */
 function words(s: string): Set<string> {
-  return new Set((s.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).filter((w) => w.length >= 3 && !STOP.has(w)));
+  return new Set((s.toLowerCase().match(/\p{L}+/gu) ?? []).filter((w) => w.length >= 3 && !STOP.has(w)));
+}
+/** A label compared whole: lower case, letters and digits only. */
+function labelKey(s: string): string {
+  return s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+}
+const DELIVERABLE = /\bD(\d{1,4})\b/;
+
+/**
+ * Rule d3: the Gap pass row a gap tick names. A deliverable ID ("D3") on the tick binds it to the rows
+ * with the same ID; else a row whose first cell equals the tick's item as a whole label ("net_income",
+ * "EU"); else a row whose first cell shares a letter word of three or more letters with the item (a
+ * heuristic: "Paris wages" also matches "Paris rent").
+ */
+function gapRowMatches(item: string, rows: string[]): boolean {
+  const d = DELIVERABLE.exec(item);
+  if (d) return rows.some((r) => DELIVERABLE.exec(r)?.[1] === d[1]);
+  const key = labelKey(item);
+  if (key !== "" && rows.some((r) => labelKey(r) === key)) return true;
+  const mine = words(item);
+  return rows.some((r) => [...words(r)].some((w) => mine.has(w)));
 }
 
 export function checkReport(report: string, lookup: Lookup = NO_PAGES): CheckResult {
@@ -333,7 +423,7 @@ export function checkReport(report: string, lookup: Lookup = NO_PAGES): CheckRes
       }
     }
   }
-  const rowWords = rowItems.map(words);
+
   if (briefIdx.length === 0) {
     open.push({ kind: "no-brief-check", line: null, text: "no Brief check section: add one unticked line for each thing the brief asks for" });
   }
@@ -360,8 +450,7 @@ export function checkReport(report: string, lookup: Lookup = NO_PAGES): CheckRes
       const unknown = unknownIds(refs, findingNumbers);
       if (unknown.length > 0) open.push({ kind: "brief-unlinked", line: t.i + 1, text: cut(t.text + (findingNumbers.size === 0 ? "  ← the report has no numbered finding: number the Key Findings items 1., 2., ..." : "  ← no finding numbered " + unknown.join(", "))) });
       if (refs.gap) {
-        const mine = words(refs.item);
-        if (!rowWords.some((w) => [...w].some((x) => mine.has(x)))) open.push({ kind: "gap-no-row", line: t.i + 1, text: cut(t.text + "  ← ticked as gap, but no Gap pass row names it: add the row with both routes and what each returned") });
+        if (!gapRowMatches(refs.item, rowItems)) open.push({ kind: "gap-no-row", line: t.i + 1, text: cut(t.text + "  ← ticked as gap, but no Gap pass row names it: add the row with both routes and what each returned") });
       }
     }
   }

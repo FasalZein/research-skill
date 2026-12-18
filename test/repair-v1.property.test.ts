@@ -64,19 +64,26 @@ test("numbers: every spelling of a number or date gives the key of its value", (
     const m = tc.draw(gs.integers({ minValue: 1, maxValue: 12 }), "m");
     const d = tc.draw(gs.integers({ minValue: 1, maxValue: 28 }), "d");
     const date = "d:" + y + "-" + String(m).padStart(2, "0") + "-" + String(d).padStart(2, "0");
+    // Independent oracle: the exact value as an integer of significant digits times a power of ten.
+    const exact = (digits: string, exp: number, unit = "") => {
+      let s = digits.replace(/^0+/, "");
+      if (s === "") return "n:0e0" + unit;
+      let e = exp;
+      while (s.endsWith("0")) [s, e] = [s.slice(0, -1), e + 1];
+      return "n:" + s + "e" + e + unit;
+    };
     const cases: Record<string, [string, string[]]> = {
-      grouped: [a.toLocaleString("en-US") + "." + frac + " units", ["n:" + Number(a + "." + frac)]],
-      percent: [(a % 100) + "% of users", ["n:" + (a % 100)]],
-      money: ["$" + (a % 100) + "." + frac + "B raised", ["n:" + Number(((a % 100) + frac / 10) * 1e9).toPrecision(12).replace(/\.?0+$/, "")]],
+      grouped: [a.toLocaleString("en-US") + "." + frac + " units", [exact(String(a) + frac, -1)]],
+      percent: [(a % 100) + "% of users", [exact(String(a % 100), 0, "%")]],
+      money: ["$" + (a % 100) + "." + frac + "B raised", [exact(String(a % 100) + frac, 8)]],
       iso: ["on " + date.slice(2), [date]],
       dmy: ["on " + d + " " + MONTHS[m - 1] + " " + y, [date]],
       mdy: ["on " + MONTHS[m - 1] + " " + d + ", " + y, [date]],
-      range: ["between " + (a % 100) + "-" + ((a % 100) + 8), ["n:" + (a % 100), "n:" + ((a % 100) + 8)]],
+      range: ["between " + (a % 100) + "-" + ((a % 100) + 8), [exact(String(a % 100), 0), exact(String((a % 100) + 8), 0)]],
     };
     const [text, want] = cases[kind]!;
     const got = extractNumbers(text).map((t) => t.key);
-    const norm = (k: string) => (k.startsWith("n:") ? "n:" + Number(k.slice(2)) : k);
-    if (JSON.stringify(got.map(norm)) !== JSON.stringify(want.map(norm))) fail(text + " -> " + JSON.stringify(got) + " want " + JSON.stringify(want));
+    if (JSON.stringify(got) !== JSON.stringify(want)) fail(text + " -> " + JSON.stringify(got) + " want " + JSON.stringify(want));
   }, MANY));
 
 test("check i: a finding's number in its quote in another spelling closes; any other number opens", () =>
