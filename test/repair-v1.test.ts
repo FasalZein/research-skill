@@ -81,7 +81,9 @@ test("i: source labels, finding names, number words and dotted dates from the re
   const f = (s: string, q = "words with no figure at all") => kinds("## Brief check\n- [x] a: (1)\n## Key Findings\n1. " + s + ' [p](https://x.com/a) quote: "' + q + '"\n').filter((k) => k === "number-not-in-quote");
   expect(f("Avgerinos 2018 review.")).toEqual([]);
   expect(f("Xu et al. 2024 pooled effects.")).toEqual([]);
-  expect(f("Further wording of finding 7.")).toEqual([]);
+  // A finding named in words is a reference only when that finding exists (release review finding 19).
+  expect(f("Further wording of finding 1.")).toEqual([]);
+  expect(f("Further wording of finding 7.")).toEqual(["number-not-in-quote"]);
   expect(f("Amendment No. 2 set the range.")).toEqual([]);
   expect(f("Supabase backups doc, updated Nov 12, 2026.")).toEqual([]);
   expect(f("Requests for information (9 Oct 2026).")).toEqual([]);
