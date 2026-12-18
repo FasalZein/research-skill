@@ -8216,10 +8216,31 @@ var deps = {
   fetchTimeoutMs: 60000,
   urlTimeoutMs: 150000
 };
+function pipeWriter(stream) {
+  let closed = false;
+  const isPipe = (e) => e?.code === "EPIPE";
+  stream.on("error", (e) => {
+    if (isPipe(e))
+      closed = true;
+    else
+      throw e;
+  });
+  return (s) => {
+    if (closed)
+      return;
+    try {
+      stream.write(`${s}
+`);
+    } catch (e) {
+      if (isPipe(e))
+        closed = true;
+      else
+        throw e;
+    }
+  };
+}
 var code = await main(deps, process.argv.slice(2), {
-  out: (s) => process.stdout.write(`${s}
-`),
-  err: (s) => process.stderr.write(`${s}
-`)
+  out: pipeWriter(process.stdout),
+  err: pipeWriter(process.stderr)
 });
 process.exitCode = code;

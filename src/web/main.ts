@@ -68,8 +68,27 @@ const deps: Deps = {
   urlTimeoutMs: 150_000,
 };
 
+/** A reader that closed the pipe (`web ... | head`) ends output, not the command: later writes are dropped, so pins and the cache still finish. */
+function pipeWriter(stream: NodeJS.WriteStream): (s: string) => void {
+  let closed = false;
+  const isPipe = (e: unknown) => (e as { code?: string } | null)?.code === "EPIPE";
+  stream.on("error", (e) => {
+    if (isPipe(e)) closed = true;
+    else throw e;
+  });
+  return (s) => {
+    if (closed) return;
+    try {
+      stream.write(`${s}\n`);
+    } catch (e) {
+      if (isPipe(e)) closed = true;
+      else throw e;
+    }
+  };
+}
+
 const code = await main(deps, process.argv.slice(2), {
-  out: (s) => process.stdout.write(`${s}\n`),
-  err: (s) => process.stderr.write(`${s}\n`),
+  out: pipeWriter(process.stdout),
+  err: pipeWriter(process.stderr),
 });
 process.exitCode = code;
