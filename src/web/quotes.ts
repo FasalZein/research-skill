@@ -326,7 +326,7 @@ export const NAMED_NUMBERS = new RegExp(
     String.raw`(?<=\b(?:Regulation|Directive|Decision|Reg\.|Dir\.|No\.?)\s*(?:\((?:EU|EC|EEC|Euratom)\)\s*)?)\d{2,4}\/\d{1,5}(?:\/(?:EU|EC|EEC))?\b`,
     String.raw`\b(?:19|20)\d{2}\/\d{1,5}(?:\/[A-Z]{2,4})?\b`,
     String.raw`\b\d{1,4}(?:\([0-9a-z]{1,4}\))+`,
-    String.raw`(?:\b(?:Arts?|Articles?|Sec|Sections?|Paras?|Paragraphs?|Recitals?|Annex(?:es)?|Chapters?|Clauses?|Rules?|Tables?|Fig|Figures?|Appendix|Items?|Parts?|Schedules?|Titles?|Points?)\.?|§+)\s*\(?\d+[A-Za-z]?(?:\.\d+)*(?:\s*\([\w.]+\))*(?:\s*(?:,|and|to|-|–)\s*\d+[A-Za-z]?(?:\.\d+)*(?:\s*\([\w.]+\))*)*`,
+    String.raw`(?:\b(?:Arts?|Articles?|Sec|Sections?|Paras?|Paragraphs?|Recitals?|Annex(?:es)?|Chapters?|Clauses?|Rules?|Tables?|Fig|Figures?|Appendix|Items?|Parts?|Schedules?|Titles?|Points?)\.?|§+)\s*\(?\d+[A-Za-z]?(?:\.\d+)*(?:\s*\([\w.]+\))*(?:\s*(?:,|and|to|-|–)\s*(?:\d+[A-Za-z]?(?:\.\d+)*(?:\s*\([\w.]+\))*|(?:\([\w.]+\))+))*`,
   ].join("|"),
   "gu",
 );
