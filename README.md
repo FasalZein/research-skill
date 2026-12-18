@@ -1,8 +1,8 @@
 # research-skill
 
-research-skill is an agent skill for web research: you give your coding agent a topic, and it splits the topic into independent angles and sends one reader per angle. Each reader searches, saves every page it reads, and writes a report in which every finding carries a quote from a saved page. A bundled command, `web`, does the searching and reading through whichever providers you set up, and `web check` confirms each quote is on its page before a report counts as done.
+research-skill is an agent skill for web research: you give your coding agent a topic, and it splits the topic into independent angles and sends one reader per angle. Each reader searches, reads pages through `web` (which saves each page it reads), and writes a report in which every finding carries a quote from a saved page. A bundled command, `web`, does the searching and reading through whichever providers you set up, and `web check` confirms each quote is on its page before a report counts as done.
 
-Successor of deep-research-skill (frozen). What changed in v1: one shared reader file (`skills/research/reader.md`) for every harness, one reader per independent angle, one new folder per run, a scope pass before the check, a synthesis that keeps the quotes so it can be checked too, and a shorter default page print (4,000 characters; the whole page is saved and read with `--grep`).
+Successor of deep-research-skill (frozen). What changed in v1: one shared reader file (`skills/research/reader.md`) for every harness, one reader per independent angle, one new folder per run, a scope pass when the caller accepts a report, a synthesis that keeps the quotes so it can be checked too, and a shorter default page print (4,000 characters; the whole page is saved and read with `--grep`).
 
 ## Tested on
 
@@ -11,7 +11,8 @@ Run only in [pi](https://github.com/earendil-works/pi) on macOS. Claude Code, Co
 ## Layout
 
 - `skills/research/SKILL.md`: what the calling agent does (run folder, briefs, launch, accept, synthesis).
-- `skills/research/reader.md`: what a reader does (steps and report layout). Read by a subagent, or inline by the caller when the harness has no subagent tool.
+- `skills/research/reader.md`: what a reader does (steps and report layout: `report.md`, with command output saved in `report.evidence/` beside it). Read by a subagent, or inline by the caller when the harness has no subagent tool.
+- `agents/researcher.md`: a pi agent file whose body sends the agent to `reader.md`.
 - `skills/research/kinds/`: one page per kind of question; `skills/research/scripts/alphaxiv.sh`.
 - `skills/web/`: the `web` command (`scripts/web`, built from `src/web/`); spec in `docs/web-command.md`.
 
@@ -34,7 +35,7 @@ Then copy (`cp -R`) or link (`ln -s`) both folders into your tool's skills direc
 
 Create the skills directory first if it does not exist (`mkdir -p ~/.claude/skills`). Start a new session, then run `/research <topic>` (Codex: `$research` or the `/skills` picker).
 
-Subagents: the research skill launches one fresh-context agent per angle when the tool has a subagent tool, and otherwise follows `reader.md` itself in the same session (same report, same checks). pi has no built-in subagent tool; with a subagent extension, give it an agent whose instructions say to read `<skills dir>/research/reader.md` and to use `<skills dir>/web/scripts/web`.
+Subagents: the research skill launches one fresh-context agent per angle when the tool has a subagent tool, and otherwise follows `reader.md` itself in the same session (same report, same checks). pi has no built-in subagent tool; with a subagent extension, install `agents/researcher.md` as an agent: its body reads `reader.md` and `web` from the paths in the launch text, else from `~/.pi/agent/skills/`. Its frontmatter names the author's models and extensions; edit those for your setup.
 
 ## Keys
 
@@ -107,9 +108,9 @@ Each run gets a new folder, `research-<date-time>-<topic>`: under the place you 
 ## How it works
 
 1. The caller makes the run folder and writes one numbered brief per independent angle (a focused question is one brief).
-2. It launches one reader per brief with the same launch text: a pi agent whose file names `reader.md` and `web`, another harness's subagent given `reader.md`, or, with no subagent tool, itself following `reader.md`. Same report, same checks.
-3. The reader writes a Brief check list before it searches, reads primary sources, writes numbered findings each with a quote from a page it saved, does a scope pass (every number, extent word and condition in its answer stands in a quote), and runs `web check` until `open=0`.
-4. The caller runs `web check` and its own scope pass on each report and sends open items back once as a follow-up brief; several reports are merged into one file that keeps every finding's quote, renumbers findings and every reference to them (inside `own:` lines too), and that file is checked too.
+2. It launches one reader per brief with the same launch text: the pi agent from `agents/researcher.md`, another harness's subagent given `reader.md`, or, with no subagent tool, itself following `reader.md`. Same report, same checks.
+3. The reader writes a Brief check list before it searches (each deliverable and each bound, such as an as-of date), reads primary sources, writes numbered findings each with a quote from a page it read and each number in its quote, keeps facts later than the as-of date under `After <date>`, and runs `web check` until `open=0`.
+4. The caller runs `web check` and a scope pass (every number, extent word and condition in the answer stands in a quote) on each report and sends open items back once as a follow-up brief; several reports are merged into one file that keeps every finding's quote, renumbers findings and every reference to them (inside `own:` lines too), and that file is checked too.
 
 ### Tool Chain
 
@@ -142,6 +143,7 @@ research-skill/
 │       └── scripts/
 │           ├── web               # Launcher (Bun, else Node)
 │           └── web.mjs           # The bundled command
+├── agents/researcher.md          # pi agent file: reads reader.md
 ├── src/web/                      # TypeScript source of web.mjs
 ├── test/                         # bun test test/
 └── docs/web-command.md           # The command's contract
