@@ -1,5 +1,5 @@
 // Argument parsing and the four subcommands.
-import { readFileSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { type CheckResult, checkReport, closingText, type OpenItem, renderCheck } from "./check.ts";
 import type { Lookup } from "./quotes.ts";
@@ -348,7 +348,16 @@ function cmdCheck(deps: Deps, io: Io, p: Parsed): number {
       if (!json) io.out(`# web check file=${file} error="${reason.replace(/"/g, "'")}"`);
       continue;
     }
-    const r = checkReport(text, savedPages(deps.env, file));
+    // The day the report was last written is its observation day: an "on <date>" of that day is when a fact was read.
+    let written = deps.now();
+    try {
+      written = statSync(file).mtimeMs;
+    } catch {
+      // read above; a race leaves the clock
+    }
+    const d = new Date(written);
+    const today = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+    const r = checkReport(text, savedPages(deps.env, file), { today });
     reports.push({ file, open: r.open.length, brief: r.brief, rows: r.rows, quotes: r.quotes, items: r.open, error: null });
     if (!json) io.out(renderCheck(file, r));
   }

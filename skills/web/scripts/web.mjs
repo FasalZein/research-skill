@@ -4057,7 +4057,7 @@ function childEnv(env, secrets, platform) {
 import { fileURLToPath } from "node:url";
 
 // src/web/cli.ts
-import { readFileSync as readFileSync4 } from "node:fs";
+import { readFileSync as readFileSync4, statSync as statSync3 } from "node:fs";
 import { dirname, join as join6, resolve } from "node:path";
 
 // src/web/numbers.ts
@@ -4067,6 +4067,7 @@ var ISO = /(?<![\p{L}\p{N}])(\d{4})-(\d{2})-(\d{2})(?=T\d|[^\p{L}\p{N}]|$)/gu;
 var DMY = new RegExp(String.raw`(?<![\p{L}\p{N}])(\d{1,2})(?:st|nd|rd|th)?\s+${MON},?\s+(\d{4})(?![\p{L}\p{N}])`, "giu");
 var MDY = new RegExp(String.raw`(?<![\p{L}\p{N}])${MON}\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})(?![\p{L}\p{N}])`, "giu");
 var DOTTED = /(?<![\p{L}\p{N}.])(\d{1,2})\.(\d{1,2})\.(\d{4})(?![\p{N}]|\.\d)/gu;
+var SLASHED = /(?<![\p{L}\p{N}/.])(\d{1,2})\/(\d{1,2})\/(\d{4})(?![\p{N}/]|\.\d)/gu;
 var MULT_WORDS = "[Tt]housand|[Mm]illion|[Bb]illion|[Tt]rillion|bn|mn|BN|MN";
 var NUM = new RegExp(String.raw`(?:(?<![\p{L}\p{N}])([-−]))?[$€£]?(?<![\p{L}\p{N}_]|\p{L}-|\d[.,])(\d{1,3}(?:,\d{3})+|\d+)(\.\d+)?(?:\s?(%|[Pp]ercent\b|[Pp]er cent\b|(?:${MULT_WORDS})\b|[kKmMbBtT](?![\p{L}\p{N}])))?(?:(?:[KMGTP]i?B|kb|[kKMG]Hz|ms|vCPU|CPU|CU|px|kg|mg|ml|km|cm|mm|h|s|x)(?![\p{L}\p{N}]))?(?![\p{L}\p{N}]|[.,]\d|-\p{Lu})`, "gu");
 var MULT = new Map([["k", 3], ["thousand", 3], ["m", 6], ["mn", 6], ["million", 6], ["b", 9], ["bn", 9], ["billion", 9], ["t", 12], ["trillion", 12]]);
@@ -4128,6 +4129,7 @@ function extractNumbers(text, words = "none") {
   take(ISO, (m) => dateKey(Number(m[1]), Number(m[2]), Number(m[3])));
   take(DMY, (m) => dateKey(Number(m[3]), MONTHS.indexOf(m[2].slice(0, 3).toLowerCase()) + 1, Number(m[1])));
   take(DOTTED, (m) => dateKey(Number(m[3]), Number(m[2]), Number(m[1])));
+  take(SLASHED, (m) => Number(m[2]) > 12 ? dateKey(Number(m[3]), Number(m[1]), Number(m[2])) : dateKey(Number(m[3]), Number(m[2]), Number(m[1])));
   take(MDY, (m) => dateKey(Number(m[3]), MONTHS.indexOf(m[1].slice(0, 3).toLowerCase()) + 1, Number(m[2])));
   NUM.lastIndex = 0;
   for (const m of rest.matchAll(NUM)) {
@@ -4161,11 +4163,44 @@ function quoteKeys(quote) {
   }
   return keys;
 }
+var FUNCTION_WORDS = new Set(["for", "of", "in", "on", "to", "by", "with", "at", "from", "as", "per", "vs", "versus", "the", "a", "an"]);
+function shape(tok) {
+  const t = tok.replace(/^[("'“‘]+|[)"'”’.:;!?]+$/g, "");
+  if (/^[-−$€£]?\d[\d,.]*(?:%|[kKmMbB])?$/.test(t))
+    return "N";
+  if (FUNCTION_WORDS.has(t.toLowerCase()))
+    return t.toLowerCase();
+  if (/\p{Lu}|\d/u.test(t))
+    return "C";
+  return "w";
+}
+function listCounts(quote) {
+  const out = new Set;
+  for (const sentence of quote.split(/(?<=[.;:!?])\s+(?=\p{Lu})/u)) {
+    const parts = sentence.split(/\s*,\s*(?:and|or)\s+|\s+(?:and|or)\s+|\s*,\s*/u).map((p) => p.trim().split(/\s+/).filter((w) => w !== "")).filter((p) => p.length > 0);
+    if (parts.length < 2 || !/(?:^|[\s,])(?:and|or)\s+\S+(?:\s+\S+){0,8}[.;:!?"”]*\s*$/u.test(sentence))
+      continue;
+    const last = parts[parts.length - 1].map(shape);
+    let n = 1;
+    for (let i = parts.length - 2;i >= 0; i--) {
+      const p = parts[i].map(shape);
+      if (p.length < last.length || p.slice(p.length - last.length).join(" ") !== last.join(" "))
+        break;
+      n++;
+    }
+    if (n >= 2)
+      out.add(n);
+  }
+  return out;
+}
 function numbersNotInQuotes(finding, quotes) {
   const have = new Set;
   for (const q of quotes)
     for (const k of quoteKeys(q))
       have.add(k);
+  for (const q of quotes)
+    for (const n of listCounts(q))
+      have.add(intKey(n));
   const missing = [];
   for (const t of extractNumbers(finding, "counts"))
     if (!have.has(t.key) && !missing.includes(t.raw.trim()))
@@ -4275,6 +4310,7 @@ function units(lines, fenced, headings) {
 }
 var OPEN_MARK = /["\u201c]/;
 var CLOSE_MARK = /["\u201d]/g;
+var JOIN = /["\u201d]\s*(?:(?:,|;|\/|\+|&|\band\b|\bplus\b|\balso\b)\s*(?:\p{L}[\p{L} ]{0,24}:\s*)?|\p{L}[\p{L} ]{0,24}:\s*)["\u201c]/giu;
 function extractQuotes(text) {
   const quotes = [];
   let rest = "";
@@ -4293,7 +4329,7 @@ function extractQuotes(text) {
       end = m.index;
     CLOSE_MARK.lastIndex = 0;
     const q = end === -1 ? seg : seg.slice(0, end);
-    quotes.push(q);
+    quotes.push(...q.split(JOIN).filter((p) => p.trim() !== ""));
     rest += text.slice(pos, s.at) + " ";
     pos = s.body + (end === -1 ? seg.length : end + 1);
   });
@@ -4409,7 +4445,7 @@ var NAMED_NUMBERS = new RegExp([
   String.raw`\b\d{1,4}(?:\([0-9a-z]{1,4}\))+`,
   String.raw`(?:\b(?:[Aa]rts?|[Aa]rticles?|[Ss]ec|[Ss]ections?|[Pp]aras?|[Pp]aragraphs?|[Rr]ecitals?|[Aa]nnex(?:es)?|[Cc]hapters?|[Cc]lauses?|Rules?|[Tt]ables?|[Ff]ig|[Ff]igures?|[Aa]ppendix|Items?|Parts?|Schedules?|Titles?|Points?)\.?|§+)\s*\(?\d+[A-Za-z]?(?:\.\d+)*(?:\s*\([\w.]+\))*(?:\s*(?:,|and|to|-|–)\s*(?:\d+[A-Za-z]?(?:\.\d+)*(?:\s*\([\w.]+\))*|(?:\([\w.]+\))+))*`
 ].join("|"), "gu");
-var DATE_WORDS = String.raw`(?:\d{4}-\d{2}-\d{2}|\d{1,2}\.\d{1,2}\.\d{4}|\d{1,2}\s+[A-Za-z]{3,9}\.?,?\s+\d{4}|[A-Za-z]{3,9}\.?\s+\d{1,2},?\s+\d{4})`;
+var DATE_WORDS = String.raw`(?:\d{4}-\d{2}-\d{2}|\d{1,2}\.\d{1,2}\.\d{4}|\d{1,2}\/\d{1,2}\/\d{4}|\d{1,2}\s+[A-Za-z]{3,9}\.?,?\s+\d{4}|[A-Za-z]{3,9}\.?\s+\d{1,2},?\s+\d{4})`;
 var SOURCE_LABELS = new RegExp([
   String.raw`(?<=\b(?!(?:In|By|On|From|Since|Until|As|At|For|Of|To|After|Before|During|And|Or|The|A|An|Q[1-4]|H[12]|FY|CY|Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec|January|February|March|April|June|July|August|September|October|November|December)\b)[A-Z][\p{L}'’-]+(?:\s+et\s+al\.?)?(?:\s+and\s+[A-Z][\p{L}'’-]+)?\s)(?:19|20)\d{2}\b(?![\s-]*(?:%|-\d))(?!\s*(?:${UNIT_AFTER}))`,
   String.raw`\b(?:key\s+)?findings?\s+#?\d{1,9}(?:\s*(?:,|and|-|–|to)\s*#?\d{1,9})*`,
@@ -4420,21 +4456,24 @@ var SOURCE_LABELS = new RegExp([
   String.raw`\blines?\s+\d+(?:\s*(?:-|–|to|and)\s*\d+)?`,
   String.raw`\b[Aa]s\s+of\s+${DATE_WORDS}`,
   String.raw`\b(?:[Ll]ast\s+)?(?:[Uu]pdated|[Dd]ated|[Pp]ublished|[Mm]odified)(?:\s+on)?:?\s+${DATE_WORDS}`,
-  String.raw`\(\s*${DATE_WORDS}\s*\)`
+  String.raw`\(\s*${DATE_WORDS}\s*\)`,
+  String.raw`\b[Cc]onsolidated(?:\s+(?:text|version))?(?:\s+(?:of|as\s+of|dated|at))?\s+${DATE_WORDS}`,
+  String.raw`(?<=\b(?!(?:in|by|on|from|since|until|as|at|for|of|to|after|before|during|and|or|the|a|an)\b)\p{Ll}[\p{L}'’-]*\s)\((?:19|20)\d{2}[a-z]?\)`
 ].join("|"), "gu");
 function authored(rest) {
   return rest.replace(/!?\[[^\]\n]*\]\([^)\n]*\)/g, " ").replace(/https?:\/\/\S+/gi, " ");
 }
 var REF_GROUP = /\((?:see |cf\.? )?(?:(?:key )?findings? |KF )?#?\d{1,9}(?:\s*(?:,|-|–|and|to)\s*#?\d{1,9})*\)|\b(?:see|cf\.?)\s+#?\d{1,9}(?:\s*(?:,|-|–|and|to)\s*#?\d{1,9})*/gi;
-function claimText(rest, ids) {
-  return rest.replace(/^\s*(?:[-*+]|\d{1,9}[.)])\s/, " ").replace(/!?\[[^\]\n]*\]\([^)\n]*\)/g, " ").replace(/https?:\/\/\S+/gi, " ").replace(NAMED_NUMBERS, " ").replace(REF_GROUP, (m) => {
+var ON_DATE = new RegExp(String.raw`\b[Oo]n\s+(${DATE_WORDS})`, "gu");
+function claimText(rest, ids, today) {
+  return rest.replace(ON_DATE, (m, d) => today !== null && extractNumbers(d).some((t) => t.key === "d:" + today) ? " " : m).replace(/^\s*(?:[-*+]|\d{1,9}[.)])\s/, " ").replace(/!?\[[^\]\n]*\]\([^)\n]*\)/g, " ").replace(/https?:\/\/\S+/gi, " ").replace(NAMED_NUMBERS, " ").replace(REF_GROUP, (m) => {
     const ns = [...m.matchAll(/\d{1,9}/g)].map((x) => Number(x[0]));
     const range = /\d\s*(?:-|–|to)\s*#?\d/.test(m);
     const all = range ? ns.length === 2 && Array.from({ length: Math.max(0, ns[1] - ns[0] + 1) }, (_, i) => ns[0] + i).every((n) => ids.has(n)) : ns.every((n) => ids.has(n));
     return all && ns.length > 0 ? " " : m;
   }).replace(/\barXiv:?\s*\d{4}\.\d{4,5}(?:v\d+)?\b|\b10\.\d{4,9}\/\S+/gi, " ").replace(SOURCE_LABELS, " ").replace(/(^|[\s(`])(?:~|\.{1,2})?\/[^\s`)]+/g, "$1 ").replace(/\b(?:read|accessed|retrieved|fetched|checked)(?: on)?:?\s+(?:\d{4}-\d{2}-\d{2}|\d{1,2}\s+[A-Za-z]{3,9}\.?,?\s+\d{4}|[A-Za-z]{3,9}\.?\s+\d{1,2},?\s+\d{4})(?:[ T]\d{1,2}:\d{2}(?::\d{2})?\s*(?:UTC|Z)?)?/gi, " ");
 }
-function checkQuotes(lines, fenced, headings, lookup) {
+function checkQuotes(lines, fenced, headings, lookup, today = null) {
   const items = [];
   let found = 0;
   let total = 0;
@@ -4475,7 +4514,7 @@ function checkQuotes(lines, fenced, headings, lookup) {
     if (quotes.length === 0)
       continue;
     if (u.finding && !OWN.test(authored(rest))) {
-      const missing = numbersNotInQuotes(claimText(rest, ids), quotes);
+      const missing = numbersNotInQuotes(claimText(rest, ids, today), quotes);
       if (missing.length > 0)
         items.push({ kind: "number-not-in-quote", line, text: cut("finding states " + missing.join(", ") + " but its quote does not: quote the sentence that holds each, or mark the finding own: with its inputs") });
     }
@@ -4796,7 +4835,7 @@ function gapRowMatches(item, rows) {
   const mine = words(item);
   return rows.some((r) => [...words(r)].some((w) => mine.has(w)));
 }
-function checkReport(report, lookup = NO_PAGES) {
+function checkReport(report, lookup = NO_PAGES, opts = {}) {
   const lines = report.split(/\r?\n/);
   const fenced = fencedLines(lines);
   const hs = headings(lines, fenced);
@@ -4874,7 +4913,7 @@ function checkReport(report, lookup = NO_PAGES) {
         open.push({ kind: "gaps-line", line: x.i + 1, text: cut2(x.text) });
     }
   });
-  const q = checkQuotes(lines, fenced, headMap, lookup);
+  const q = checkQuotes(lines, fenced, headMap, lookup, opts.today ?? null);
   open.push(...q.items);
   open.sort((a, b) => (a.line ?? 0) - (b.line ?? 0));
   return { open, brief: briefIdx.length === 0 ? null : { ticked, total }, rows, quotes: { found: q.found, total: q.total } };
@@ -6933,7 +6972,7 @@ function writeCache(deps, file, content) {
     return false;
   }
 }
-function shape(url, status, via, wait, tried, page, file, o) {
+function shape2(url, status, via, wait, tried, page, file, o) {
   const total = page.text.length;
   if (o.grep) {
     const g = grepPage(page.text, o.grep);
@@ -6952,7 +6991,7 @@ async function fetchOne(deps, rawUrl, o) {
     const hit = file === null ? null : readCache(deps, file);
     const fits = hit !== null && (o.wait === null || hit.wait !== null && hit.wait >= o.wait);
     if (hit && fits)
-      return shape(rawUrl, "ok", `cache(${hit.via})`, hit.wait, [], { text: hit.text, title: hit.title }, file, o);
+      return shape2(rawUrl, "ok", `cache(${hit.via})`, hit.wait, [], { text: hit.text, title: hit.title }, file, o);
   }
   const plan = planRun(deps, url, o.wait);
   const routes = plan.routes;
@@ -6967,7 +7006,7 @@ async function fetchOne(deps, rawUrl, o) {
   const header = redact(`# web fetch status=ok url=${rawUrl} via=${run.via}${waitField(o.wait)} tried=${triedText(run.tried)} chars=${total}/${total} truncated=no title="${cleanTitle(page.title)}" file=${file}`);
   const written = writeCache(deps, file, `${header}
 ${page.text}`);
-  return { ...shape(rawUrl, "ok", run.via, o.wait, run.tried, page, written ? file : null, o), skipped: plan.skipped };
+  return { ...shape2(rawUrl, "ok", run.via, o.wait, run.tried, page, written ? file : null, o), skipped: plan.skipped };
 }
 function waitField(wait) {
   return wait === null ? "" : ` wait=${wait}`;
@@ -7461,7 +7500,13 @@ function cmdCheck(deps, io, p) {
         io.out(`# web check file=${file} error="${reason.replace(/"/g, "'")}"`);
       continue;
     }
-    const r = checkReport(text, savedPages(deps.env, file));
+    let written = deps.now();
+    try {
+      written = statSync3(file).mtimeMs;
+    } catch {}
+    const d = new Date(written);
+    const today = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+    const r = checkReport(text, savedPages(deps.env, file), { today });
     reports.push({ file, open: r.open.length, brief: r.brief, rows: r.rows, quotes: r.quotes, items: r.open, error: null });
     if (!json)
       io.out(renderCheck(file, r));

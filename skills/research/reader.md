@@ -28,14 +28,16 @@ Your brief gives three paths in one folder: the **report** (`report.md`, what th
 
 **4. Write.** When your launch text names a writing guide, read it first.
 - Number every finding: `1.`, `2.`, and so on.
-- A quote is the whole sentence, with its conditions and the base of its number. Each number and date a finding states stands in its quote. A figure you computed is `own:` with its inputs, each named by origin: a sourced input by the finding that quotes it, a quantity from the brief as `brief:`, your assumption as `assumed:`.
+- A quote is the whole sentence, with its conditions and the base of its number. Each number and date a finding states stands in its quote.
+- A finding that rests on several sentences gives each sentence its own quotation marks, joined by `and`; `web check` looks each one up on its own: `quote: "Funding. No external funds supported this work." and "D.G.C. serves on the Scientific Advisory Board for AlzChem."` A figure you computed is `own:` with its inputs, each named by origin: a sourced input by the finding that quotes it, a quantity from the brief as `brief:`, your assumption as `assumed:`.
 - Every source is a page you fetched in this run or a file on this machine, pinned in the evidence folder.
 - End each Brief check line with its answer after a colon: the finding numbers (`: (1)`, `: (1-3, 5)`) or `gap`. A `gap` line has its Gap pass row whose Open item starts with the same deliverable ID: `- [x] D4 valuation: gap` beside the row `| D4 valuation, fully diluted | 424B4 grep | S-1/A grep | not stated |`.
 - Write the TL;DR last: at the top of the report, or at the top of the evidence file when the brief limits the report to its own sections.
 
 **5. Scope pass.** Read each TL;DR sentence and each row and sentence of the report beside the quote of the finding it points at. The pass is done when every number, date and name in them, and every word of extent (only, all, none, every, first, largest, always), stands in that quote or in an `own:` line with its inputs, and every condition the quote sets ("certain holders", "the earlier of", "indicative") stands in the sentence.
 
-**6. Check.** Run `$W check <evidence file>` and do what it prints, until it prints `open=0`. Change the files by replacing the lines concerned. After a repair that changes a finding or a quote, repeat the scope pass on the lines it touched, then check again. An item that stays open after one repair by a new route goes into the Gap pass, and its check line into your reply.
+**6. Check.** Run `$W check <evidence file>` and do what it prints. Change the files by replacing the lines concerned. After a repair that changes a finding or a quote, repeat the scope pass on the lines it touched, then check again. Each printed line is work to do now: a Gap pass row with only its first route gets its second route taken and its outcome written in.
+Step 6 is done when the check prints `open=0`. The one other ending: every line still open has had one repair by a new route, and your reply names each such line with what it still needs.
 
 **7. Reply** in the launch text's format: the report path, the evidence path, the answer, one line per Gap pass row, and any check line still open.
 

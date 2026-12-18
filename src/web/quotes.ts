@@ -1,7 +1,7 @@
 // web check, rules e to h: each finding carries a quote from its source, and the quote is in the saved copy
 // of that source (spec "check"); rule i: its numbers and dates stand in that quote. Pure: report lines plus a lookup "source -> saved text or null" in, items out.
 
-import { numbersNotInQuotes } from "./numbers.ts";
+import { extractNumbers, numbersNotInQuotes } from "./numbers.ts";
 
 /**
  * Saved text of a source as written in the report (a URL or a local path); null when there is none;
@@ -173,6 +173,10 @@ function units(lines: string[], fenced: Set<number>, headings: Map<number, { lev
 
 const OPEN_MARK = /["\u201c]/;
 const CLOSE_MARK = /["\u201d]/g;
+// Where one quote body holds several quotes (v1 fixes): a closing mark, a join ("and", ";", ",", "/", "+",
+// "&", "plus", "also"), a short label with a colon ("abstract:") or both, then an opening mark. Two quoted
+// words with only a space between ("“ANT.” “ANT.”") stay one quote.
+const JOIN = /["\u201d]\s*(?:(?:,|;|\/|\+|&|\band\b|\bplus\b|\balso\b)\s*(?:\p{L}[\p{L} ]{0,24}:\s*)?|\p{L}[\p{L} ]{0,24}:\s*)["\u201c]/giu;
 
 /**
  * The quotes of a unit and the unit text with them taken out. A quote is "quote:" followed by a straight
@@ -195,7 +199,8 @@ export function extractQuotes(text: string): { quotes: string[]; rest: string } 
     for (let m = CLOSE_MARK.exec(seg); m !== null; m = CLOSE_MARK.exec(seg)) end = m.index;
     CLOSE_MARK.lastIndex = 0;
     const q = end === -1 ? seg : seg.slice(0, end);
-    quotes.push(q);
+    // Several quoted sentences after one quote: are several quotes, each looked up on its own.
+    quotes.push(...q.split(JOIN).filter((p) => p.trim() !== ""));
     rest += text.slice(pos, s.at) + " ";
     pos = s.body + (end === -1 ? seg.length : end + 1);
   });
@@ -331,7 +336,7 @@ export const NAMED_NUMBERS = new RegExp(
   "gu",
 );
 
-const DATE_WORDS = String.raw`(?:\d{4}-\d{2}-\d{2}|\d{1,2}\.\d{1,2}\.\d{4}|\d{1,2}\s+[A-Za-z]{3,9}\.?,?\s+\d{4}|[A-Za-z]{3,9}\.?\s+\d{1,2},?\s+\d{4})`;
+const DATE_WORDS = String.raw`(?:\d{4}-\d{2}-\d{2}|\d{1,2}\.\d{1,2}\.\d{4}|\d{1,2}\/\d{1,2}\/\d{4}|\d{1,2}\s+[A-Za-z]{3,9}\.?,?\s+\d{4}|[A-Za-z]{3,9}\.?\s+\d{1,2},?\s+\d{4})`;
 /**
  * Labels that name a source or a finding rather than state a figure (rule i, repair round part 2, from the
  * 40-item replay sample): an author-year or body-year label (Avgerinos 2018, Xu et al. 2024, EFSA 2024), a
@@ -351,6 +356,10 @@ const SOURCE_LABELS = new RegExp(
     String.raw`\b[Aa]s\s+of\s+${DATE_WORDS}`,
     String.raw`\b(?:[Ll]ast\s+)?(?:[Uu]pdated|[Dd]ated|[Pp]ublished|[Mm]odified)(?:\s+on)?:?\s+${DATE_WORDS}`,
     String.raw`\(\s*${DATE_WORDS}\s*\)`,
+    // v1 fixes: a consolidated text's version date ("the consolidated text of 27.07.2026", "Consolidated 27.07.2026 text").
+    String.raw`\b[Cc]onsolidated(?:\s+(?:text|version))?(?:\s+(?:of|as\s+of|dated|at))?\s+${DATE_WORDS}`,
+    // v1 fixes: a parenthesised year label after a lower-case word ("1M test (2026):"), not after a function word or a figure.
+    String.raw`(?<=\b(?!(?:in|by|on|from|since|until|as|at|for|of|to|after|before|during|and|or|the|a|an)\b)\p{Ll}[\p{L}'’-]*\s)\((?:19|20)\d{2}[a-z]?\)`,
   ].join("|"),
   "gu",
 );
@@ -365,9 +374,13 @@ function authored(rest: string): string {
 // finding 10000.
 const REF_GROUP = /\((?:see |cf\.? )?(?:(?:key )?findings? |KF )?#?\d{1,9}(?:\s*(?:,|-|–|and|to)\s*#?\d{1,9})*\)|\b(?:see|cf\.?)\s+#?\d{1,9}(?:\s*(?:,|-|–|and|to)\s*#?\d{1,9})*/gi;
 
+/** "on <date>" where the date is the day the report was written: when the fact was read, not a claim. */
+const ON_DATE = new RegExp(String.raw`\b[Oo]n\s+(${DATE_WORDS})`, "gu");
+
 /** The claim text of a finding for rule i: no list marker, quotes, links, URLs, paths, finding references or read dates. */
-function claimText(rest: string, ids: Set<number>): string {
+function claimText(rest: string, ids: Set<number>, today: string | null): string {
   return rest
+    .replace(ON_DATE, (m, d: string) => (today !== null && extractNumbers(d).some((t) => t.key === "d:" + today) ? " " : m))
     .replace(/^\s*(?:[-*+]|\d{1,9}[.)])\s/, " ")
     .replace(/!?\[[^\]\n]*\]\([^)\n]*\)/g, " ")
     .replace(/https?:\/\/\S+/gi, " ")
@@ -384,7 +397,7 @@ function claimText(rest: string, ids: Set<number>): string {
     .replace(/\b(?:read|accessed|retrieved|fetched|checked)(?: on)?:?\s+(?:\d{4}-\d{2}-\d{2}|\d{1,2}\s+[A-Za-z]{3,9}\.?,?\s+\d{4}|[A-Za-z]{3,9}\.?\s+\d{1,2},?\s+\d{4})(?:[ T]\d{1,2}:\d{2}(?::\d{2})?\s*(?:UTC|Z)?)?/gi, " ");
 }
 
-export function checkQuotes(lines: string[], fenced: Set<number>, headings: Map<number, { level: number; title: string }>, lookup: Lookup): QuoteResult {
+export function checkQuotes(lines: string[], fenced: Set<number>, headings: Map<number, { level: number; title: string }>, lookup: Lookup, today: string | null = null): QuoteResult {
   const items: QuoteItem[] = [];
   let found = 0;
   let total = 0;
@@ -424,7 +437,7 @@ export function checkQuotes(lines: string[], fenced: Set<number>, headings: Map<
     }
     if (quotes.length === 0) continue;
     if (u.finding && !OWN.test(authored(rest))) {
-      const missing = numbersNotInQuotes(claimText(rest, ids), quotes);
+      const missing = numbersNotInQuotes(claimText(rest, ids, today), quotes);
       if (missing.length > 0) items.push({ kind: "number-not-in-quote", line, text: cut("finding states " + missing.join(", ") + " but its quote does not: quote the sentence that holds each, or mark the finding own: with its inputs") });
     }
     const sources = sourcesOf(rest);

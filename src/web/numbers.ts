@@ -20,6 +20,8 @@ const DMY = new RegExp(String.raw`(?<![\p{L}\p{N}])(\d{1,2})(?:st|nd|rd|th)?\s+$
 const MDY = new RegExp(String.raw`(?<![\p{L}\p{N}])${MON}\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})(?![\p{L}\p{N}])`, "giu");
 // Day.month.year as European documents write it: "19.11.2025".
 const DOTTED = /(?<![\p{L}\p{N}.])(\d{1,2})\.(\d{1,2})\.(\d{4})(?![\p{N}]|\.\d)/gu;
+// Day/month/year ("24/07/2026"); month/day/year when the second part is over 12 ("07/24/2026").
+const SLASHED = /(?<![\p{L}\p{N}/.])(\d{1,2})\/(\d{1,2})\/(\d{4})(?![\p{N}/]|\.\d)/gu;
 const MULT_WORDS = "[Tt]housand|[Mm]illion|[Bb]illion|[Tt]rillion|bn|mn|BN|MN";
 // A number: an optional unary minus (one not after a letter or digit, so 70-78 is a range), an optional
 // currency sign, grouped (1,234) or plain digits, an optional decimal part, an optional multiplier or
@@ -94,6 +96,7 @@ export function extractNumbers(text: string, words: "all" | "counts" | "none" = 
   take(ISO, (m) => dateKey(Number(m[1]), Number(m[2]), Number(m[3])));
   take(DMY, (m) => dateKey(Number(m[3]), MONTHS.indexOf(m[2]!.slice(0, 3).toLowerCase()) + 1, Number(m[1])));
   take(DOTTED, (m) => dateKey(Number(m[3]), Number(m[2]), Number(m[1])));
+  take(SLASHED, (m) => (Number(m[2]) > 12 ? dateKey(Number(m[3]), Number(m[1]), Number(m[2])) : dateKey(Number(m[3]), Number(m[2]), Number(m[1]))));
   take(MDY, (m) => dateKey(Number(m[3]), MONTHS.indexOf(m[1]!.slice(0, 3).toLowerCase()) + 1, Number(m[2])));
   NUM.lastIndex = 0;
   for (const m of rest.matchAll(NUM)) {
@@ -126,10 +129,45 @@ export function quoteKeys(quote: string): Set<string> {
   return keys;
 }
 
+const FUNCTION_WORDS = new Set(["for", "of", "in", "on", "to", "by", "with", "at", "from", "as", "per", "vs", "versus", "the", "a", "an"]);
+/** A token's shape for list items: a number, a function word as itself, a name (a capital or a digit inside), or a word. */
+function shape(tok: string): string {
+  const t = tok.replace(/^[("'“‘]+|[)"'”’.:;!?]+$/g, "");
+  if (/^[-−$€£]?\d[\d,.]*(?:%|[kKmMbB])?$/.test(t)) return "N";
+  if (FUNCTION_WORDS.has(t.toLowerCase())) return t.toLowerCase();
+  if (/\p{Lu}|\d/u.test(t)) return "C";
+  return "w";
+}
+
+/**
+ * The counts a quote shows by listing (rule i, v1 fixes): for each list that ends "..., X and Y" or "X or
+ * Y", the number of items, counted back from the last one while each item ends with the last item's shape
+ * ("7.6% for Gemini, 13.1% for GPT-4O, and 3.6% for GPT-3.5" lists three; "On average" before them is no item).
+ */
+export function listCounts(quote: string): Set<number> {
+  const out = new Set<number>();
+  for (const sentence of quote.split(/(?<=[.;:!?])\s+(?=\p{Lu})/u)) {
+    const parts = sentence.split(/\s*,\s*(?:and|or)\s+|\s+(?:and|or)\s+|\s*,\s*/u).map((p) => p.trim().split(/\s+/).filter((w) => w !== "")).filter((p) => p.length > 0);
+    // Only a sentence that joins its last item with "and" / "or" holds a list.
+    if (parts.length < 2 || !/(?:^|[\s,])(?:and|or)\s+\S+(?:\s+\S+){0,8}[.;:!?"”]*\s*$/u.test(sentence)) continue;
+    const last = parts[parts.length - 1]!.map(shape);
+    let n = 1;
+    for (let i = parts.length - 2; i >= 0; i--) {
+      const p = parts[i]!.map(shape);
+      if (p.length < last.length || p.slice(p.length - last.length).join(" ") !== last.join(" ")) break;
+      n++;
+    }
+    if (n >= 2) out.add(n);
+  }
+  return out;
+}
+
 /** The numbers and dates of a finding that its quotes do not hold, each raw spelling once. */
 export function numbersNotInQuotes(finding: string, quotes: string[]): string[] {
   const have = new Set<string>();
   for (const q of quotes) for (const k of quoteKeys(q)) have.add(k);
+  // A plain count (no unit, no decimal) a quote shows by listing that many items.
+  for (const q of quotes) for (const n of listCounts(q)) have.add(intKey(n));
   const missing: string[] = [];
   for (const t of extractNumbers(finding, "counts")) if (!have.has(t.key) && !missing.includes(t.raw.trim())) missing.push(t.raw.trim());
   return missing;
