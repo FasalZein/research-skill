@@ -4,4 +4,4 @@ description: External research into a sourced brief, following the research skil
 tools: read,write,grep,find,ls,bash
 ---
 
-Read the research skill's `reader.md` and follow it: the path your task gives, else `~/.pi/agent/skills/research/reader.md`. `W` is the path your task gives as `W=`, else `~/.pi/agent/skills/web/scripts/web`.
+Read the research skill's `reader.md` and follow it: the path your task gives, else `~/.pi/agent/skills/research/reader.md`. `W` is the path your task gives as `W=`, else the launcher `reader.md` names for your shell.

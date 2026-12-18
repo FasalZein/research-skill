@@ -35,7 +35,7 @@ Then copy (`cp -R`) or link (`ln -s`) both folders into your tool's skills direc
 
 Create the skills directory first if it does not exist (`mkdir -p ~/.claude/skills`). Start a new session, then invoke the skill as in [Usage](#usage).
 
-Subagents: the research skill launches one fresh-context agent per angle when the tool has a subagent tool, and otherwise follows `reader.md` itself in the same session (same report, same checks). pi has no built-in subagent tool; with a subagent extension, copy `agents/researcher.md` into the agents folder that extension reads (see its documentation). The file names only pi's standard tools (read, write, grep, find, ls, bash) and no model or extension, so the agent runs on your default model; add a `model:` line or extensions in your copy if you want them. Its body reads `reader.md` and `web` from the paths in the launch text, else from `~/.pi/agent/skills/`. Without a subagent extension the skill follows `reader.md` in the session itself.
+Subagents: the research skill launches one fresh-context agent per angle when the tool has a subagent tool, and otherwise follows `reader.md` itself in the same session (same report, same checks). pi has no built-in subagent tool; with a subagent extension, copy `agents/researcher.md` into the agents folder that extension reads (see its documentation). The file names only pi's standard tools (read, write, grep, find, ls, bash) and no model or extension, so the agent runs on your default model; add a `model:` line or extensions in your copy if you want them. Its body reads `reader.md` and `web` from the paths in the launch text, else `reader.md` from `~/.pi/agent/skills/research/` and `web` from the launcher `reader.md` names for the shell. Without a subagent extension the skill follows `reader.md` in the session itself.
 
 ## Keys
 
@@ -93,7 +93,7 @@ Optional. Without it the defaults apply. Location:
 | Windows | `%APPDATA%\research-skill\settings.json` |
 | any | `RESEARCH_SKILL_SETTINGS=/path/to/settings.json` overrides |
 
-Start from `schema/settings.example.json` (schema: `schema/settings.schema.json`; its relative `$schema` hint needs the schema file copied beside your settings file). The schema checks each field; the `web` command also checks what refers to another part of the file (an order names a defined provider, a command provider has the command line its order needs, `profile` names a defined profile), so run `web providers` after an edit. An optional `"version": 1` names the format; a file without it is read as version 1, and any other version is refused with a message naming the supported one. It holds job profiles (pick one with `--profile` or `RESEARCH_SKILL_PROFILE`), the search and fetch order per profile, per-kind orders (`papers`, `x`, `pdf`), and providers with their keys as `"$ENV_VAR"` references. A literal key in the file works but is discouraged: the file then holds a secret. Several keys for one provider take turns per call across runs; 401 and 402 move to the next key; a 429 waits what the service asks (at most 30 s) and goes to the next service. A command provider runs any scraper you have: `{"type": "command", "fetch": ["my-scraper", "{url}", "{out}"]}` (`{query}` and `{n}` for search; the search program prints, or writes to `{out}`, a JSON list of hits, or `{"results": [...]}`, each hit `{"title": "...", "url": "...", "date": "YYYY-MM-DD", "snippet": "..."}` with `date` and `snippet` optional; exit 0). Full contract: docs/web-command.md, "Settings file" and "Keys".
+Start from `schema/settings.example.json` (schema: `schema/settings.schema.json`; its relative `$schema` hint needs the schema file copied beside your settings file). The schema checks each field; the `web` command also checks what refers to another part of the file (an order names a defined provider, a command provider has the command line its order needs, `profile` names a defined profile), so run `web providers` after an edit. An optional `"version": 1` names the format; a file without it is read as version 1, and any other version is refused with a message naming the supported one (exit 2), except that `web check` prints that message as a warning and runs with the defaults. It holds job profiles (pick one with `--profile` or `RESEARCH_SKILL_PROFILE`), the search and fetch order per profile, per-kind orders (`papers`, `x`, `pdf`), and providers with their keys as `"$ENV_VAR"` references. A literal key in the file works but is discouraged: the file then holds a secret. Several keys for one provider take turns per call across runs; 401 and 402 move to the next key; a 429 waits what the service asks (at most 30 s) and goes to the next service. A command provider runs any scraper you have: `{"type": "command", "fetch": ["my-scraper", "{url}", "{out}"]}` (`{query}` and `{n}` for search; the search program prints, or writes to `{out}`, a JSON list of hits, or `{"results": [...]}`, each hit `{"title": "...", "url": "...", "date": "YYYY-MM-DD", "snippet": "..."}` with `date` and `snippet` optional; exit 0). Full contract: docs/web-command.md, "Settings file" and "Keys".
 
 ### Where reports go
 
@@ -150,7 +150,8 @@ research-skill/
 ├── agents/researcher.md          # pi agent file: reads reader.md
 ├── src/web/                      # TypeScript source of web.mjs
 ├── test/                         # bun test test/
-└── docs/web-command.md           # The command's contract
+├── docs/web-command.md           # The command's contract
+└── docs/release-proof.md         # How a release's end-to-end proof is run and recorded
 ```
 
 Build and test: `bun install && bun run build && bun test test/`. The tests also need, beyond the JavaScript dependencies: `python3` with `jsonschema` 4.x (`pip install "jsonschema>=4,<5"`; one test checks the settings schema with Draft 2020-12), `sh`, `bash` and `dirname` (the launcher and AlphaXiv tests run them with stub programs on PATH), symlinks and executable file modes, and a free loopback port (the launcher tests serve pages on 127.0.0.1). Some tests assume POSIX paths, so the suite runs on macOS and Linux, not native Windows.
@@ -158,6 +159,8 @@ Build and test: `bun install && bun run build && bun test test/`. The tests also
 ## Release scope
 
 v1: the research skill, `reader.md`, and the `web` command with the settings file, the providers above and the default order measured by the provider replay of 2026-12-18.
+
+A release is proved by a fresh install of its commit: the commit's full hash (`git rev-parse HEAD` on a clean tree), both skill folders copied from a clone at that hash into a new skills directory, two briefs, a check of each report with an empty cache, a follow-up and a merged report, recorded on one `E2E: commit=<hash> ...` line. Steps and record: [docs/release-proof.md](docs/release-proof.md).
 
 ## OS compatibility
 

@@ -1,14 +1,14 @@
 // skills/research/scripts/alphaxiv.sh against an offline curl stub (finding 33): an empty or null HTTP 200
 // is charged to the attempt limit, so overview falls back to /abs and then fails instead of looping.
 import { expect, test } from "bun:test";
-import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { scratch } from "./helpers.ts";
 
 const script = join(import.meta.dir, "..", "skills", "research", "scripts", "alphaxiv.sh");
 
 function stubbed(body: string): { exit: number | null; calls: string[]; stdout: string } {
-  const dir = mkdtempSync(join(tmpdir(), "alphaxiv-stub-"));
+  const dir = scratch("alphaxiv-stub-");
   const log = join(dir, "calls");
   writeFileSync(log, "");
   // The stub answers 200 with the given body; curl -w "%{http_code}" appends the code.
