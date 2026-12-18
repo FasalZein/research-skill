@@ -50,15 +50,9 @@ Run `skills/web/scripts/web providers` to see what is configured and the order t
 
 Optional: [bird](https://github.com/edxeth/bird) on PATH lets `web fetch` read public X posts and a profile's recent posts without a login.
 
-### Research Artifacts
+### Where reports go
 
-For multi-angle research (2+ subagents), each subagent writes its findings to `/tmp/research-<topic>-<timestamp>/`. The path is printed at the end of each research run. Works across Claude Code, Pi Agent, OpenCode, and any other harness.
-
-To use a persistent location:
-
-```bash
-export RESEARCH_ARTIFACT_DIR="$HOME/research"
-```
+Each run gets a new folder, `research-<date-time>-<topic>`: under the place you name, else where your machine's or project's instructions keep reports, else under the system temp folder. One report per reader, plus `report.md` when several are merged. No folder is reused, so an earlier run's report is never read as evidence.
 
 ## Usage
 
@@ -66,33 +60,12 @@ export RESEARCH_ARTIFACT_DIR="$HOME/research"
 /research <topic>
 ```
 
-Examples:
+## How it works
 
-```text
-/research the current state of Elliott Wave analysis algorithms
-/research what's the landscape of AI code review tools in 2026
-/research deep dive into WebSocket vs SSE for real-time data streaming
-/research how does Raft consensus handle leader election
-```
-
-The skill runs autonomously: it scopes the question, launches subagents when useful, chains tools, verifies contradictions, and returns a cited report.
-
-## How It Works
-
-### Architecture: Subagent-Delegated Research
-
-The main model is the research director. It scopes/refines the question, resolves tool paths once, spawns subagents for independent angles, and synthesizes only compact findings.
-
-```text
-Main Model (director)
-├─ Scope/refine the question and source classes
-├─ Preflight: ask `web providers` what is configured
-├─ Subagents: search, fetch, scrape, crawl, deep-read sources
-├─ Synthesis: merge findings, dedupe sources, weight authority/recency
-└─ Verify: contradictions, gaps, and final cited report
-```
-
-Why subagents? Deep research creates lots of raw search and page content. Delegation keeps that raw output out of the main context so the final synthesis has room to think.
+1. The caller makes the run folder and writes one numbered brief per independent angle (a focused question is one brief).
+2. It launches one reader per brief: the pi `researcher` agent, another harness's subagent given `reader.md`, or, with no subagent tool, itself following `reader.md`. Same report, same checks.
+3. The reader writes a Brief check list before it searches, reads primary sources, writes numbered findings each with a quote from a page it saved, does a scope pass (every number, extent word and condition in its answer stands in a quote), and runs `web check` until `open=0`.
+4. The caller runs `web check` and its own scope pass on each report; several reports are merged into one file that keeps every finding's quote, and that file is checked too.
 
 ### Tool Chain
 
@@ -103,47 +76,20 @@ Every search and page read goes through one command, `web`:
 | `web search` | Exa, then TinyFish, then Firecrawl, whichever is configured; a provider that fails or finds nothing hands over to the next. Prints title, URL, date and a short snippet for every result. |
 | `web fetch` | Tries routes in order until one returns the page: cache, bird (X posts), plain HTTP for text files, TinyFish, Exa, Firecrawl, Firecrawl's stealth proxy after a block, a browser, plain HTTP. Saves the whole page to a file and prints the first 4,000 characters. |
 | `web providers` | Shows what is configured. |
-| `web check` | Reads a finished report and lists what it still leaves open: a missing Brief check section, unticked Brief check lines, gap pass rows with no second route, Gaps lines that say a page was not read, findings without a quote, and quotes that are not in the saved copy of their source. No network. Exit 0 when it prints open=0. |
+| `web check` | Reads a finished report and lists what it still leaves open: a missing Brief check section, unticked Brief check lines, ticked lines that name no finding number and no gap, gap pass rows with no second route or a route cell that says not run or not tried, Gaps lines that say a page was not read, findings without a quote, and quotes that are not in the saved copy of their source. No network. Exit 0 when it prints open=0. |
 
 Each result starts with a line that names the provider that answered and the routes that failed before it, so a blocked source is reported as blocked and not silently dropped. The contract is in [docs/web-command.md](docs/web-command.md).
 
 Optional extras, used when installed: the Exa skill (similar-page trails, category search), the Firecrawl skill (site map, batch scrape, structured extract) and AlphaXiv (arXiv paper overviews).
 
-### How Many Subagents?
-
-Do not always split into three.
-
-- **Focused question** → 1 subagent.
-- **Multi-angle landscape** → 2-3 subagents, one per independent angle.
-- **Broad survey** → 3-5 subagents, one per source class or thesis.
-- **Unresolved contradiction** → 1 targeted gap-checker.
-
-Split by independent angle, not by tool.
-
-### Direct Execution Fallback
-
-If a harness has no subagent tool, run the same chain in the main context with reduced scope: use 1-2 focused searches, fetch/scrape only the top 3-5 sources, summarize evidence as you go, and avoid pasting raw page output into the final report.
-
-### Report Output
-
-Every report includes:
-
-| Section | Description |
-|---------|-------------|
-| **TL;DR** | Direct answer under 100 words |
-| **Key Findings** | Synthesized themes with inline citations `[1]`, `[2]` |
-| **Landscape / Comparison** | Optional table comparing approaches/tools/methods |
-| **Contradictions & Disputes** | Mandatory conflicts/consensus section |
-| **Open Questions** | Known gaps |
-| **Sources** | Numbered, authority-tagged sources |
-
 ## File Structure
 
 ```text
-deep-research-skill/
+research-skill/
 ├── skills/
 │   ├── research/
-│   │   ├── SKILL.md              # The research protocol
+│   │   ├── SKILL.md              # What the caller does: run folder, briefs, launch, accept, synthesis
+│   │   ├── reader.md             # What a reader does: steps and report layout
 │   │   ├── kinds/                # One page per kind of research, read on demand
 │   │   └── scripts/alphaxiv.sh   # AlphaXiv paper lookup (no API key needed)
 │   └── web/
@@ -160,13 +106,7 @@ Build and test: `bun install && bun run build && bun test test/`.
 
 ## OS Compatibility
 
-Script path guidance supports common skill locations:
-
-- `~/.agents/skills/`
-- `~/.claude/skills/`
-- Pi agent skill installs where `PI_SKILL_DIR` is available
-
-Works on macOS, Linux, and Windows via WSL.
+The research skill finds its files from its own folder, so any install location works as long as `research/` and `web/` are siblings. macOS and Linux; Windows through WSL (not tested in v1).
 
 ## Optional Skills
 
