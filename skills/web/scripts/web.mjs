@@ -4293,14 +4293,15 @@ var QUOTE_NUDGE = 'For a quote the saved page does not hold: open the saved copy
 // src/web/check.ts
 var NO_PAGES = () => null;
 var QUOTE_MAX2 = 300;
-var PARTICIPLE_B = "opened|read|fetched|searched|extracted|tried|taken|checked|attempted";
-var BASE_B = "open|read|fetch|search|extract|try|take|check|attempt";
+var PARTICIPLE_B = "opened|read|fetched|searched|extracted|tried|taken|checked|attempted|run|done";
+var BASE_B = "open|read|fetch|search|extract|try|take|check|attempt|run|do";
 var PARTICIPLE_C = "opened|read|fetched|extracted|checked|searched";
 var BASE_C = "open|read|fetch|extract|check|search";
 function notTaken(participles, bases) {
   return new RegExp(String.raw`(?:(?<!\b(?:can|could)\s+)\bnot|(?<!\b(?:ca|could))n't)\s+(?:(?:yet|been|be)\s+){0,2}(?:${participles})\b|\b(?:did|do|does)(?:\s+not|n't)\s+(?:${bases})\b`, "i");
 }
 var ROUTE_NOT_TAKEN = notTaken(PARTICIPLE_B, BASE_B);
+var FIRST_ROUTE_NOT_TAKEN = notTaken("run|tried|attempted|done|taken", "run|try|attempt|do|take");
 var PAGE_NOT_READ = notTaken(PARTICIPLE_C, BASE_C);
 var EMPTY_CELL = /^(?:|-+|—+|–+|none|n\/a)$/i;
 function cut2(s) {
@@ -4397,6 +4398,33 @@ var GAP_PASS = /^gap pass\b/i;
 var BRIEF_CHECK = /^brief check/i;
 var TASK = /^\s*(?:[-*+]|\d{1,9}[.)])\s+\[([ xX])\](?:\s|$)/;
 var GAPS = /^gaps/i;
+var KEY_FINDINGS = /^key (?:findings|claims)\b/i;
+var NUM_LIST = String.raw`#?\d{1,4}(?:\s*(?:,|;|–|-|and|&)\s*#?\d{1,4})*`;
+var FINDING_REFS = [
+  new RegExp(String.raw`\((?:(?:key\s+)?findings?\s*|KF\s*)?(${NUM_LIST})\)`, "gi"),
+  new RegExp(String.raw`\b(?:key\s+findings?|findings?|KF|claims?)\s*(${NUM_LIST})`, "gi"),
+  new RegExp(String.raw`(?:^|\s)(#\d{1,4})\b`, "g"),
+  new RegExp(String.raw`:\s*(${NUM_LIST})\s*\.?\s*$`, "g")
+];
+var GAP_WORD = /\bgaps?\b/i;
+function tickRefs(text) {
+  const after = text.replace(TASK, "");
+  const numbers = new Set;
+  for (const re of FINDING_REFS) {
+    re.lastIndex = 0;
+    for (const m of after.matchAll(re)) {
+      const list = m[1];
+      const range = /^#?(\d+)\s*[–-]\s*#?(\d+)$/.exec(list.trim());
+      if (range && Number(range[2]) >= Number(range[1]) && Number(range[2]) - Number(range[1]) < 200) {
+        for (let n = Number(range[1]);n <= Number(range[2]); n++)
+          numbers.add(n);
+      } else
+        for (const d of list.match(/\d+/g) ?? [])
+          numbers.add(Number(d));
+    }
+  }
+  return { numbers: [...numbers].sort((a, b) => a - b), gap: GAP_WORD.test(after) };
+}
 function checkReport(report, lookup = NO_PAGES) {
   const lines = report.split(/\r?\n/);
   const fenced = fencedLines(lines);
@@ -4406,6 +4434,16 @@ function checkReport(report, lookup = NO_PAGES) {
   let ticked = 0;
   let total = 0;
   const briefIdx = hs.flatMap((h, k) => BRIEF_CHECK.test(h.title) ? [k] : []);
+  const findingNumbers = new Set;
+  hs.forEach((h, k) => {
+    if (!KEY_FINDINGS.test(h.title))
+      return;
+    for (const x of body(lines, fenced, hs, k)) {
+      const m = /^ {0,3}(\d{1,9})[.)]\s/.exec(x.text);
+      if (m)
+        findingNumbers.add(Number(m[1]));
+    }
+  });
   if (briefIdx.length === 0) {
     open.push({ kind: "no-brief-check", line: null, text: "no Brief check section: add one unticked line for each thing the brief asks for" });
   }
@@ -4419,13 +4457,26 @@ function checkReport(report, lookup = NO_PAGES) {
     if (tasks.length === 0) {
       open.push({ kind: "brief-empty", line: hs[k].line + 1, text: cut2(`${lines[hs[k].line]} lists nothing: add one unticked line for each thing the brief asks for`) });
     }
-    for (const t of tasks)
-      if (!t.ticked)
+    for (const t of tasks) {
+      if (!t.ticked) {
         open.push({ kind: "brief-unticked", line: t.i + 1, text: cut2(t.text) });
+        continue;
+      }
+      const refs = tickRefs(t.text);
+      if (refs.numbers.length === 0 && !refs.gap) {
+        open.push({ kind: "brief-unlinked", line: t.i + 1, text: cut2(t.text + "  ← name the finding that answers it, as (3), or gap") });
+      } else if (findingNumbers.size > 0) {
+        const unknown = refs.numbers.filter((n) => !findingNumbers.has(n));
+        if (unknown.length > 0)
+          open.push({ kind: "brief-unlinked", line: t.i + 1, text: cut2(t.text + "  ← no finding numbered " + unknown.join(", ")) });
+      }
+    }
   }
   for (const k of hs.flatMap((h, k) => GAP_PASS.test(h.title) ? [k] : [])) {
     for (const table of tables(body(lines, fenced, hs, k))) {
-      const col = splitRow(table[0].text).findIndex((c) => /second route/i.test(c));
+      const header = splitRow(table[0].text);
+      const col = header.findIndex((c) => /second route/i.test(c));
+      const firstCol = header.findIndex((c) => /first route/i.test(c));
       for (const x of table.slice(1)) {
         if (SEPARATOR.test(x.text))
           continue;
@@ -4434,7 +4485,8 @@ function checkReport(report, lookup = NO_PAGES) {
           continue;
         rows++;
         const cell = cellValue(cells[col === -1 ? 2 : col] ?? "");
-        if (EMPTY_CELL.test(cell) || ROUTE_NOT_TAKEN.test(cell))
+        const first = cellValue(cells[firstCol === -1 ? 1 : firstCol] ?? "");
+        if (EMPTY_CELL.test(cell) || ROUTE_NOT_TAKEN.test(cell) || FIRST_ROUTE_NOT_TAKEN.test(first))
           open.push({ kind: "row", line: x.i + 1, text: cut2(x.text) });
       }
     }

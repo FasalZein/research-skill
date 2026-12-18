@@ -18,12 +18,12 @@ import { fakeDeps, io } from "./helpers.ts";
 const WORDS = ["CNBC", "filing", "index", "grep", "second", "search", "archive", "release", "2026-11-18", "not found", "not readable", "copy", "saved", "read", "opened"];
 const OPEN_CELLS = ["", "-", "none", "N/A", "not opened", "Not searched", "didn't read", "did not fetch", "not checked"];
 // Noise may hold every trigger: phrases, a table with an empty second route, a "none".
-const NOISE_LINES = ["- [ ] a task elsewhere", "1. [x] done elsewhere", "- the 8-K was not read", "| a | b | none | c |", "|---|---|---|---|", "none", "plain prose", "- not opened", "| x | y |  | z |"];
+const NOISE_LINES = ["- [ ] a task elsewhere", "1. [x] done elsewhere: gap", "- the 8-K was not read", "| a | b | none | c |", "|---|---|---|---|", "none", "plain prose", "- not opened", "| x | y |  | z |"];
 // "Key Findings" is read by rules e to h, so its noise lines carry own: (review 2026-12-03: keep the title
 // in the generator, so rules a to d and e to h are generated together).
 const NOISE_TITLES = ["Evidence Trail", "Background", "Table", "Recommendations", "Key Findings"];
 
-const BRIEF = "## Brief check\n- [x] item";
+const BRIEF = "## Brief check\n- [x] item: gap";
 const HEAD = "| Open item | First route | Second route | Outcome |\n|---|---|---|---|";
 const cellGen = gs.arrays(gs.sampledFrom(WORDS), { minSize: 1, maxSize: 4 }).map((ws) => ws.join(" "));
 
@@ -61,7 +61,7 @@ test("check: text outside the Brief check, Gap pass and Gaps sections, task-list
     const ticks = tc.draw(gs.arrays(gs.booleans(), { maxSize: 5 }), "ticks");
     const hasBrief = tc.draw(gs.booleans(), "hasBrief");
     const core = [
-      ...(hasBrief ? ["## Brief check", ...ticks.map((t, i) => "- [" + (t ? "x" : " ") + "] field " + i)] : []),
+      ...(hasBrief ? ["## Brief check", ...ticks.map((t, i) => "- [" + (t ? "x" : " ") + "] field " + i + ": gap")] : []),
       ...(hasPass ? ["## Gap pass", HEAD, ...rows.map(([c, s]) => "| " + c + " | grep | " + s + " | x |")] : []),
       "## Gaps / Uncertainty",
       ...gaps,
@@ -79,7 +79,7 @@ function briefGen() {
   return gs.arrays(gs.tuples(gs.sampledFrom(MARKERS), gs.sampledFrom([" ", "x", "X"]), gs.sampledFrom(WORDS)), { minSize: 1, maxSize: 10 });
 }
 function briefText(lines: Array<[string, string, string]>, rest: string): string {
-  return ["# Report", "## Brief check", ...lines.map(([m, t, w]) => m + " [" + t + "] " + w), rest].join("\n");
+  return ["# Report", "## Brief check", ...lines.map(([m, t, w]) => m + " [" + t + "] " + w + ": gap"), rest].join("\n");
 }
 
 test("check: ticking one Brief check line lowers open by exactly one", () =>
@@ -141,7 +141,7 @@ const docGen = gs.tuples(
 /** The report as lines; tables are separated by a non-table line, so they stay separate tables. */
 function render(d: Doc, between = ""): string[] {
   const h = (n: number) => "#".repeat(n) + " ";
-  const out = [h(d.levels[0]) + d.briefTitle, ...d.brief.map(([m, t], i) => m + "[" + (t ? "x" : " ") + "] field " + i)];
+  const out = [h(d.levels[0]) + d.briefTitle, ...d.brief.map(([m, t], i) => m + "[" + (t ? "x" : " ") + "] field " + i + ": gap")];
   out.push(h(d.levels[1]) + "Key Findings", ...d.findings);
   out.push(h(d.levels[1]) + "Gap pass");
   d.tables.forEach((tb, k) => {
@@ -218,3 +218,43 @@ test("check CLI: exit 0 exactly when every report prints open=0", async () => {
   }
   if (!cases.some((c) => c.every((s) => checkReport(s).open.length === 0))) fail("no case with open=0 everywhere was drawn");
 });
+
+
+// Rule d2 (research-skill v1): a ticked Brief check line names the finding that answers it or says gap.
+const TICK_TEXT = ["offer price", "top 5 vendors", "the 2026 budget", "lock-ups for certain holders", "Q3 2025 revenue"];
+const REF_FORMS: Array<(ns: number[]) => string> = [
+  (ns) => "(" + ns.join(", ") + ")",
+  (ns) => "Key Findings " + ns.join(", "),
+  (ns) => "finding " + ns.join(" and "),
+  (ns) => "KF " + ns.join(", "),
+  (ns) => ns.join(", "),
+];
+
+test("check d2: a tick that names existing finding numbers is closed; one with no number and no gap is one item; an unknown number is one item", () =>
+  hegel.test((tc) => {
+    const nFindings = tc.draw(gs.integers({ minValue: 1, maxValue: 12 }), "nFindings");
+    const findings = Array.from({ length: nFindings }, (_, i) => (i + 1) + ". fact " + (i + 1) + " own: given");
+    const text = tc.draw(gs.sampledFrom(TICK_TEXT), "text");
+    const form = tc.draw(gs.integers({ minValue: 0, maxValue: REF_FORMS.length - 1 }), "form");
+    const ns = tc.draw(gs.arrays(gs.integers({ minValue: 1, maxValue: nFindings }), { minSize: 1, maxSize: 3 }), "ns");
+    const doc = (tick: string) => ["# R", "## Key Findings", ...findings, "## Brief check", tick].join("\n");
+    const linked = checkReport(doc("- [x] " + text + ": " + REF_FORMS[form]!(ns)));
+    if (linked.open.length !== 0) fail("linked tick gave items: " + JSON.stringify(linked.open));
+    const gap = checkReport(doc("- [x] " + text + ": gap"));
+    if (gap.open.length !== 0) fail("gap tick gave items: " + JSON.stringify(gap.open));
+    const bare = checkReport(doc("- [x] " + text + tc.draw(gs.sampledFrom(["", ": TL;DR", ": Key Findings", ": see the table"]), "bareTail")));
+    if (bare.open.length !== 1 || bare.open[0]!.kind !== "brief-unlinked") fail("bare tick: " + JSON.stringify(bare.open));
+    const unknown = checkReport(doc("- [x] " + text + ": (" + (nFindings + tc.draw(gs.integers({ minValue: 1, maxValue: 50 }), "past")) + ")"));
+    if (unknown.open.length !== 1 || unknown.open[0]!.kind !== "brief-unlinked") fail("unknown number: " + JSON.stringify(unknown.open));
+  }));
+
+test("check b2: a not-run or not-tried phrase in either route cell opens the row exactly once", () =>
+  hegel.test((tc) => {
+    const phrase = tc.draw(gs.sampledFrom(["not run", "Not run", "not yet run", "not tried", "did not run", "not done"]), "phrase");
+    const which = tc.draw(gs.sampledFrom(["first", "second", "both"]), "which");
+    const clean = tc.draw(cellGen, "clean");
+    const first = which === "second" ? clean : phrase;
+    const second = which === "first" ? clean : phrase;
+    const r = checkReport([BRIEF, "## Gap pass", HEAD, "| item | " + first + " | " + second + " | gap |"].join("\n"));
+    if (r.open.length !== 1 || r.open[0]!.kind !== "row") fail(which + ": " + JSON.stringify(r.open));
+  }));

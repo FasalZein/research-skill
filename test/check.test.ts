@@ -25,7 +25,7 @@ function tmpReport(body: string): string {
   return f;
 }
 
-const BRIEF = "## Brief check\n- [x] item\n";
+const BRIEF = "## Brief check\n- [x] item: gap\n";
 const TABLE = BRIEF + "## Gap pass\n| Open item | First route | Second route | Outcome |\n|---|---|---|---|\n";
 
 // Amendment 2026-12-03: rule a now asks for a "Brief check" section, not a "Gap pass" one. None of the five
@@ -68,16 +68,20 @@ describe("real reports (bench 2026-12-02)", () => {
     const r = ad(checkReport(fixtureText("reports/gate-ipo-primary.md")));
     expect(r).toEqual({ open: [NO_BRIEF], brief: null, rows: 10, quotes: NO_QUOTES });
   });
-  test("gate with a Brief check whose lines are all ticked: open=0", () => {
+  test("gate with a Brief check whose lines are all ticked: the 13 ticks that name no finding number (TL;DR, Key Findings) are open under rule d2; the 2 that say gap or a row are not", () => {
     const r = ad(checkReport(fixtureText("reports/gate-brief-ticked.md")));
-    expect(r).toEqual({ open: [], brief: { ticked: 15, total: 15 }, rows: 10, quotes: NO_QUOTES });
+    expect(r.brief).toEqual({ ticked: 15, total: 15 });
+    expect(r.rows).toBe(10);
+    expect(r.open.map((o) => o.line)).toEqual([15, 17, 18, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29]);
+    expect(r.open.every((o) => o.kind === "brief-unlinked")).toBe(true);
     // Rule e on the same report: each top-level Key Findings item has no quote.
-    expect(checkReport(fixtureText("reports/gate-brief-ticked.md")).open.every((o) => o.kind === "finding-no-quote")).toBe(true);
+    expect(checkReport(fixtureText("reports/gate-brief-ticked.md")).open.every((o) => o.kind === "finding-no-quote" || o.kind === "brief-unlinked")).toBe(true);
   });
   test("gate with two unticked Brief check lines: open=2, quoting those lines (rule d)", () => {
     const r = ad(checkReport(fixtureText("reports/gate-brief-two-open.md")));
     expect(r.brief).toEqual({ ticked: 13, total: 15 });
-    expect(r.open).toEqual([
+    expect(r.open.filter((o) => o.kind === "brief-unlinked").length).toBe(11);
+    expect(r.open.filter((o) => o.kind === "brief-unticked")).toEqual([
       { kind: "brief-unticked", line: 25, text: "- [ ] lock-ups" },
       { kind: "brief-unticked", line: 28, text: "- [ ] risk factors that stand out" },
     ]);
@@ -86,7 +90,7 @@ describe("real reports (bench 2026-12-02)", () => {
 
 describe("rules", () => {
   test("rule a: a Brief check heading of any level and case is enough; Gap pass may be missing, empty or prose", () => {
-    expect(checkReport("### BRIEF CHECKLIST\n- [x] a\n").open).toEqual([]);
+    expect(checkReport("### BRIEF CHECKLIST\n- [x] a: gap\n").open).toEqual([]);
     expect(checkReport(BRIEF + "## Gap pass\nI looked again.\n## Next\n").open).toEqual([]);
     expect(checkReport(BRIEF + "### GAP PASS\n| Open item | First route | Second route | Outcome |\n|---|---|---|---|\n").open).toEqual([]);
     expect(checkReport("## Gap pass\nnone\n").open).toEqual([NO_BRIEF]);
@@ -115,8 +119,18 @@ describe("rules", () => {
     const fine = ["couldn't fetch", "CNBC 2026-11-18", "page not readable, so the archive copy", "read the saved copy", "none found after a second search", "not found in the filing index"];
     for (const c of fine) expect([c, checkReport(TABLE + "| x | y | " + c + " | z |\n").open.length]).toEqual([c, 0]);
   });
-  test("rule b looks at the Second route column only", () => {
+  test("rule b reads the First route and Second route cells, not the outcome (research-skill v1)", () => {
     expect(checkReport(TABLE + "| x | S-1/A not opened | CNBC | not read |\n").open).toEqual([]);
+    expect(checkReport(TABLE + "| x | not tried | CNBC | not read |\n").open.map((o) => o.kind)).toEqual(["row"]);
+    expect(checkReport(TABLE + "| x | S-1/A | CNBC | not read |\n").open).toEqual([]);
+    // Review 2026-12-18 (Astra): r02 passed with "not run" in both route cells.
+    expect(checkReport(TABLE + "| issues, docs | not run | not run | unknown |\n").open.map((o) => o.kind)).toEqual(["row"]);
+  });
+  test("rule d2: a ticked line names a finding number or gap (research-skill v1)", () => {
+    const kf = "## Key Findings\n1. a own: x\n2. b own: y\n";
+    expect(checkReport(kf + "## Brief check\n- [x] price: gap\n- [x] plan: (2)\n- [x] tier: Key Findings 1\n").open).toEqual([]);
+    expect(checkReport(kf + "## Brief check\n- [x] price: TL;DR\n").open.map((o) => o.kind)).toEqual(["brief-unlinked"]);
+    expect(checkReport(kf + "## Brief check\n- [x] price: (7)\n").open.map((o) => o.text)).toEqual(["- [x] price: (7) ← no finding numbered 7"]);
   });
   test("rule c: a Gaps line that says not read/opened/fetched/extracted/checked/searched is open; a line about the page is not", () => {
     const r = checkReport(BRIEF + "## Gaps / Uncertainty\n- The 8-K was not read.\n- The PDF was not readable.\n- The notice was not fetched.\n- Dates are undated.\n");
@@ -202,16 +216,16 @@ describe("review repairs", () => {
     expect(r.rows).toBe(2);
   });
   test("5: headings with a number or emphasis are recognised", () => {
-    expect(checkReport("## **Brief check**\n- [x] a\n").brief).toEqual({ ticked: 1, total: 1 });
+    expect(checkReport("## **Brief check**\n- [x] a: gap\n").brief).toEqual({ ticked: 1, total: 1 });
     expect(checkReport("## 7. Brief check\n- [ ] a\n").open.map((o) => o.kind)).toEqual(["brief-unticked"]);
     expect(kinds(checkReport(BRIEF + "## 5. Gap pass\n" + H + "| a | b | none | c |\n"))).toEqual([["row", 6]]);
     expect(kinds(checkReport(BRIEF + "### 3) Gaps / Uncertainty\n- the 8-K was not read\n"))).toEqual([["gaps-line", 4]]);
   });
   test("6: lines inside a fenced code block are read by no rule", () => {
-    const r = checkReport("## Brief check\n```\n- [ ] example\n```\n- [x] a\n## Gap pass\n~~~\n| a | b |  | c |\n~~~\n## Gaps\n````\n- the 8-K was not read\n```\nstill fenced: not read\n````\n");
+    const r = checkReport("## Brief check\n```\n- [ ] example\n```\n- [x] a: gap\n## Gap pass\n~~~\n| a | b |  | c |\n~~~\n## Gaps\n````\n- the 8-K was not read\n```\nstill fenced: not read\n````\n");
     expect(r).toEqual({ open: [], brief: { ticked: 1, total: 1 }, rows: 0, quotes: NO_QUOTES });
     // A fenced task cannot stand in for a real one: the section still lists nothing.
-    expect(checkReport("## Brief check\n```\n- [x] example\n```\n").open.map((o) => o.kind)).toEqual(["brief-empty"]);
+    expect(checkReport("## Brief check\n```\n- [x] example: gap\n```\n").open.map((o) => o.kind)).toEqual(["brief-empty"]);
   });
   test("7: a row whose first cell says none is not a row", () => {
     for (const first of ["None", "none", "**None**", "_none_."]) {
@@ -230,7 +244,7 @@ describe("review repairs", () => {
   });
   test("9: a heading with a long run of spaces is parsed in linear time", () => {
     const t0 = performance.now();
-    const r = checkReport("## Brief" + " ".repeat(8000) + "x\n## Brief check" + " ".repeat(8000) + "\n- [x] a\n");
+    const r = checkReport("## Brief" + " ".repeat(8000) + "x\n## Brief check" + " ".repeat(8000) + "\n- [x] a: gap\n");
     expect(performance.now() - t0).toBeLessThan(500); // the old pattern took 62 s for 8,000 spaces
     expect(r.brief).toEqual({ ticked: 1, total: 1 });
   });

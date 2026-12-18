@@ -17,7 +17,7 @@ const UFCA = "https://register.fca.org.uk/s/firm?id=001b000000MfF1EAAV";
 const FCA_PAGE = "Revolut Ltd\nFirm reference number 900562\nStatus\n\nAuthorised\n";
 const pages: Record<string, string> = { [U424]: PAGE, [UFCA]: FCA_PAGE, "/tmp/fca-export.csv": CSV };
 const lookup = (s: string) => pages[s] ?? null;
-const BRIEF = "## Brief check\n- [x] all\n";
+const BRIEF = "## Brief check\n- [x] all: gap\n";
 const run = (findings: string, l: Lookup = lookup) => checkReport(BRIEF + "## Key Findings\n" + findings + "\n", l);
 const kinds = (r: ReturnType<typeof checkReport>) => r.open.map((o) => o.kind);
 

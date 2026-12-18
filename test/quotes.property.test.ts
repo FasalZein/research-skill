@@ -136,7 +136,7 @@ test("check: adding a finding with a found quote never changes open=", () =>
     const at = tc.draw(gs.integers({ minValue: 0, maxValue: items.length }), "at");
     const heading = tc.draw(gs.sampledFrom(["## Key Findings", "### 3. Key Claims", "## Notes"]), "heading");
     const lookup = (s: string) => (s === SRC ? PAGE_TEXT : null);
-    const doc = (xs: string[]) => "## Brief check\n- [x] a\n" + heading + "\n" + xs.join("\n") + "\n";
+    const doc = (xs: string[]) => "## Brief check\n- [x] a: gap\n" + heading + "\n" + xs.join("\n") + "\n";
     const before = checkReport(doc(items), lookup);
     const after = checkReport(doc([...items.slice(0, at), "- added [s](" + SRC + ') quote: "' + q + '"', ...items.slice(at)]), lookup);
     if (after.open.length !== before.open.length) fail("open " + before.open.length + " -> " + after.open.length);
@@ -147,7 +147,7 @@ test("check: the lookup is the only way to page text; it is asked only for sourc
   const docs: string[] = [];
   hegel.test((tc) => {
     const items = tc.draw(gs.arrays(gs.sampledFrom([...OTHER, '- f [s](' + SRC + ') quote: "Revenue"']), { maxSize: 6 }), "items");
-    const doc = "## Brief check\n- [x] a\n## Key Findings\n" + items.join("\n") + "\n";
+    const doc = "## Brief check\n- [x] a: gap\n## Key Findings\n" + items.join("\n") + "\n";
     const asked: string[] = [];
     checkReport(doc, (s) => {
       asked.push(s);

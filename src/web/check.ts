@@ -6,6 +6,7 @@ export type OpenKind =
   | "no-brief-check" // rule a: no "Brief check" heading
   | "brief-empty" // rule d: a Brief check section with no task-list line
   | "brief-unticked" // rule d: an unticked task-list line under Brief check
+  | "brief-unlinked" // rule d2: a ticked Brief check line that names no finding number and no gap, or a number no finding has
   | "row" // rule b: a gap pass row whose second route is empty or was not taken
   | "gaps-line" // rule c: a line under a "Gaps" heading that says something was not read
   | QuoteKind; // rules e to h (quotes.ts)
@@ -40,8 +41,8 @@ export const QUOTE_MAX = 300;
 // page, not the agent) out. Inability is not omission: "could not be read", "couldn't fetch", "can't be
 // opened", "cannot open" say a route was tried and failed, so a "not"/"n't" right after can/could is not
 // a phrase (the lookbehinds), and can/could/would are not among the auxiliaries.
-const PARTICIPLE_B = "opened|read|fetched|searched|extracted|tried|taken|checked|attempted";
-const BASE_B = "open|read|fetch|search|extract|try|take|check|attempt";
+const PARTICIPLE_B = "opened|read|fetched|searched|extracted|tried|taken|checked|attempted|run|done";
+const BASE_B = "open|read|fetch|search|extract|try|take|check|attempt|run|do";
 const PARTICIPLE_C = "opened|read|fetched|extracted|checked|searched";
 const BASE_C = "open|read|fetch|extract|check|search";
 
@@ -51,8 +52,14 @@ function notTaken(participles: string, bases: string): RegExp {
     "i",
   );
 }
-/** Rule b: a second-route cell that says the route was not taken. */
+/** Rule b: a route cell (first or second) that says the route was not taken. */
 export const ROUTE_NOT_TAKEN = notTaken(PARTICIPLE_B, BASE_B);
+/**
+ * Rule b, first-route cell (research-skill v1): only the words that say no route ran at all ("not run",
+ * "not tried", "did not try", "not attempted"). A first route that names what it did not get ("S-1/A not
+ * opened", "Not extracted") describes a route's result in real reports, so it is not read as omission.
+ */
+export const FIRST_ROUTE_NOT_TAKEN = notTaken("run|tried|attempted|done|taken", "run|try|attempt|do|take");
 /** Rule c: a Gaps line that says a page or item was not read. */
 export const PAGE_NOT_READ = notTaken(PARTICIPLE_C, BASE_C);
 
@@ -168,6 +175,33 @@ const BRIEF_CHECK = /^brief check/i;
 /** A GFM task-list item: a bullet (-, *, +) or an ordered marker (1. or 1)), then [ ], [x] or [X], then a space or the line end. */
 const TASK = /^\s*(?:[-*+]|\d{1,9}[.)])\s+\[([ xX])\](?:\s|$)/;
 const GAPS = /^gaps/i;
+const KEY_FINDINGS = /^key (?:findings|claims)\b/i;
+const NUM_LIST = String.raw`#?\d{1,4}(?:\s*(?:,|;|–|-|and|&)\s*#?\d{1,4})*`;
+/** Where a ticked line names its findings: "(3)", "(1, 4)", "Key Findings 2", "finding 3", "KF 2", "#4", or numbers after the last colon. */
+const FINDING_REFS = [
+  new RegExp(String.raw`\((?:(?:key\s+)?findings?\s*|KF\s*)?(${NUM_LIST})\)`, "gi"),
+  new RegExp(String.raw`\b(?:key\s+findings?|findings?|KF|claims?)\s*(${NUM_LIST})`, "gi"),
+  new RegExp(String.raw`(?:^|\s)(#\d{1,4})\b`, "g"),
+  new RegExp(String.raw`:\s*(${NUM_LIST})\s*\.?\s*$`, "g"),
+];
+const GAP_WORD = /\bgaps?\b/i;
+
+/** The finding numbers a ticked Brief check line names (its text after the tick), and whether it says gap. */
+export function tickRefs(text: string): { numbers: number[]; gap: boolean } {
+  const after = text.replace(TASK, "");
+  const numbers = new Set<number>();
+  for (const re of FINDING_REFS) {
+    re.lastIndex = 0;
+    for (const m of after.matchAll(re)) {
+      const list = m[1]!;
+      const range = /^#?(\d+)\s*[–-]\s*#?(\d+)$/.exec(list.trim());
+      if (range && Number(range[2]) >= Number(range[1]) && Number(range[2]) - Number(range[1]) < 200) {
+        for (let n = Number(range[1]); n <= Number(range[2]); n++) numbers.add(n);
+      } else for (const d of list.match(/\d+/g) ?? []) numbers.add(Number(d));
+    }
+  }
+  return { numbers: [...numbers].sort((a, b) => a - b), gap: GAP_WORD.test(after) };
+}
 
 export function checkReport(report: string, lookup: Lookup = NO_PAGES): CheckResult {
   const lines = report.split(/\r?\n/);
@@ -179,6 +213,15 @@ export function checkReport(report: string, lookup: Lookup = NO_PAGES): CheckRes
   let ticked = 0;
   let total = 0;
   const briefIdx = hs.flatMap((h, k) => (BRIEF_CHECK.test(h.title) ? [k] : []));
+  // Numbers of the top-level numbered items under Key Findings (or Key Claims): what a tick may point at.
+  const findingNumbers = new Set<number>();
+  hs.forEach((h, k) => {
+    if (!KEY_FINDINGS.test(h.title)) return;
+    for (const x of body(lines, fenced, hs, k)) {
+      const m = /^ {0,3}(\d{1,9})[.)]\s/.exec(x.text);
+      if (m) findingNumbers.add(Number(m[1]));
+    }
+  });
   if (briefIdx.length === 0) {
     open.push({ kind: "no-brief-check", line: null, text: "no Brief check section: add one unticked line for each thing the brief asks for" });
   }
@@ -192,7 +235,19 @@ export function checkReport(report: string, lookup: Lookup = NO_PAGES): CheckRes
     if (tasks.length === 0) {
       open.push({ kind: "brief-empty", line: hs[k]!.line + 1, text: cut(`${lines[hs[k]!.line]} lists nothing: add one unticked line for each thing the brief asks for`) });
     }
-    for (const t of tasks) if (!t.ticked) open.push({ kind: "brief-unticked", line: t.i + 1, text: cut(t.text) });
+    for (const t of tasks) {
+      if (!t.ticked) {
+        open.push({ kind: "brief-unticked", line: t.i + 1, text: cut(t.text) });
+        continue;
+      }
+      const refs = tickRefs(t.text);
+      if (refs.numbers.length === 0 && !refs.gap) {
+        open.push({ kind: "brief-unlinked", line: t.i + 1, text: cut(t.text + "  ← name the finding that answers it, as (3), or gap") });
+      } else if (findingNumbers.size > 0) {
+        const unknown = refs.numbers.filter((n) => !findingNumbers.has(n));
+        if (unknown.length > 0) open.push({ kind: "brief-unlinked", line: t.i + 1, text: cut(t.text + "  ← no finding numbered " + unknown.join(", ")) });
+      }
+    }
   }
 
   // A missing or empty Gap pass is not an item: a report with every brief line ticked and no gap needs no table.
@@ -200,7 +255,9 @@ export function checkReport(report: string, lookup: Lookup = NO_PAGES): CheckRes
     // Each table on its own: its first row is the header (a separator row after it is skipped, and none is
     // needed), the rest are data rows. The second-route column is found by its header, else the third column.
     for (const table of tables(body(lines, fenced, hs, k))) {
-      const col = splitRow(table[0]!.text).findIndex((c) => /second route/i.test(c));
+      const header = splitRow(table[0]!.text);
+      const col = header.findIndex((c) => /second route/i.test(c));
+      const firstCol = header.findIndex((c) => /first route/i.test(c));
       for (const x of table.slice(1)) {
         if (SEPARATOR.test(x.text)) continue;
         const cells = splitRow(x.text);
@@ -208,7 +265,9 @@ export function checkReport(report: string, lookup: Lookup = NO_PAGES): CheckRes
         if (/^none$/i.test(cellValue(cells[0] ?? ""))) continue;
         rows++;
         const cell = cellValue(cells[col === -1 ? 2 : col] ?? "");
-        if (EMPTY_CELL.test(cell) || ROUTE_NOT_TAKEN.test(cell)) open.push({ kind: "row", line: x.i + 1, text: cut(x.text) });
+        const first = cellValue(cells[firstCol === -1 ? 1 : firstCol] ?? "");
+        // Both routes must have been taken: a first-route cell that says "not run" is as open as a second one.
+        if (EMPTY_CELL.test(cell) || ROUTE_NOT_TAKEN.test(cell) || FIRST_ROUTE_NOT_TAKEN.test(first)) open.push({ kind: "row", line: x.i + 1, text: cut(x.text) });
       }
     }
   }
