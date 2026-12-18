@@ -4,7 +4,8 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { CHECK_NUDGE, checkReport, type OpenItem, renderCheck, ROUTE_NOT_TAKEN } from "../src/web/check.ts";
+import { checkReport, FILL } from "./fill.ts";
+import { CHECK_NUDGE, type OpenItem, renderCheck, ROUTE_NOT_TAKEN } from "../src/web/check.ts";
 import { main } from "../src/web/cli.ts";
 import { QUOTE_NUDGE } from "../src/web/quotes.ts";
 import { fakeDeps, fixtureText, io } from "./helpers.ts";
@@ -21,7 +22,7 @@ async function check(...args: string[]) {
 
 function tmpReport(body: string): string {
   const f = join(mkdtempSync(join(tmpdir(), "web-check-")), "report.md");
-  writeFileSync(f, body);
+  writeFileSync(f, body + FILL);
   return f;
 }
 
@@ -96,7 +97,7 @@ describe("rules", () => {
     expect(checkReport("## Gap pass\nnone\n").open).toEqual([NO_BRIEF]);
   });
   test("rule d: each unticked task-list line under Brief check is an item; the header counts ticked/total", () => {
-    const r = checkReport("## Brief check\n- [ ] offer price\n* [x] ticker: KF 2\n+ [X] proceeds: (1)\n1. [ ] lock-ups\n2) [ ]\n- plain bullet\n- [] not a task\n");
+    const r = checkReport("## Brief check\n- [ ] offer price\n* [x] ticker: KF 1\n+ [X] proceeds: (1)\n1. [ ] lock-ups\n2) [ ]\n- plain bullet\n- [] not a task\n");
     expect(r.brief).toEqual({ ticked: 2, total: 5 });
     expect(r.open.map((o) => o.line)).toEqual([2, 5, 6]);
     expect(renderCheck("r.md", r).split("\n")[0]).toBe("# web check file=r.md open=3 brief=2/5 quotes=0/0 rows=0");

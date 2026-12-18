@@ -4,7 +4,7 @@
 import { test } from "bun:test";
 import * as hegel from "@hegeldev/hegel";
 import * as gs from "@hegeldev/hegel/generators";
-import { checkReport } from "../src/web/check.ts";
+import { checkReport } from "./fill.ts";
 import { main } from "../src/web/cli.ts";
 import { extractQuotes, normalise, quoteIn, sourcesOf } from "../src/web/quotes.ts";
 import { fakeDeps, io } from "./helpers.ts";

@@ -5,6 +5,9 @@ import * as gs from "@hegeldev/hegel/generators";
 import { checkReport, tickRefs } from "../src/web/check.ts";
 import { extractNumbers } from "../src/web/numbers.ts";
 
+// The review asked for thousands of cases on these classes (review Astra 2026-12-18, Notes P2).
+const MANY = { testCases: 3000 };
+
 function fail(msg: string): never {
   throw new Error(msg);
 }
@@ -23,7 +26,7 @@ test("tickRefs: a sparse ID list in mixed ranges and singles names every and onl
     const want = new Set(ids);
     if (span > 0) for (let n = ids[0]!; n <= ids[0]! + span; n++) want.add(n);
     if (r.gap || got.size !== want.size || [...want].some((n) => !got.has(n))) fail(answer + " -> " + JSON.stringify(r));
-  }));
+  }, MANY));
 
 test("check d2: removing one referenced finding opens exactly the ticks that name it", () =>
   hegel.test((tc) => {
@@ -37,7 +40,7 @@ test("check d2: removing one referenced finding opens exactly the ticks that nam
     const lines = checkReport(doc(gone)).open.map((o) => o.line);
     const want = ticks.flatMap((t, i) => (t.includes(gone) ? [n - 1 + (nested ? n - 1 : 0) + 3 + i] : []));
     if (JSON.stringify(lines) !== JSON.stringify(want)) fail("open " + JSON.stringify(lines) + " want " + JSON.stringify(want));
-  }));
+  }, MANY));
 
 test("check b: column order and decoy columns do not change which rows are open", () =>
   hegel.test((tc) => {
@@ -47,10 +50,10 @@ test("check b: column order and decoy columns do not change which rows are open"
     const head = ["Open item", "First route", "Second route", tc.draw(gs.sampledFrom(["First route result", "Second route notes", "Outcome"]), "decoy")];
     const row = ["item", first, second, "not tried"];
     const line = (cells: string[]) => "| " + order.map((k) => cells[k]).join(" | ") + " |";
-    const r = checkReport(["## Brief check", "- [x] x: (1)", "## Gap pass", line(head), line(row)].join("\n"));
+    const r = checkReport(["## Brief check", "- [x] x: (1)", "## Gap pass", line(head), line(row), "## Key Findings", "1. fact own: given"].join("\n"));
     const open = first === "" || /not tried|did not try/.test(first) || second === "" || second === "N/A" || second === "not run";
     if ((r.open.length === 1) !== open || r.open.length > 1) fail(JSON.stringify({ head, row, open: r.open }));
-  }));
+  }, MANY));
 
 test("numbers: every spelling of a number or date gives the key of its value", () =>
   hegel.test((tc) => {
@@ -74,7 +77,7 @@ test("numbers: every spelling of a number or date gives the key of its value", (
     const got = extractNumbers(text).map((t) => t.key);
     const norm = (k: string) => (k.startsWith("n:") ? "n:" + Number(k.slice(2)) : k);
     if (JSON.stringify(got.map(norm)) !== JSON.stringify(want.map(norm))) fail(text + " -> " + JSON.stringify(got) + " want " + JSON.stringify(want));
-  }));
+  }, MANY));
 
 test("check i: a finding's number in its quote in another spelling closes; any other number opens", () =>
   hegel.test((tc) => {
@@ -85,4 +88,4 @@ test("check i: a finding's number in its quote in another spelling closes; any o
     const kinds = (s: string) => checkReport(s).open.filter((o) => o.kind === "number-not-in-quote").length;
     if (kinds(doc(String(a))) !== 0) fail("same value opened");
     if (kinds(doc(String(a + other))) !== (own ? 0 : 1)) fail("other value: own=" + own);
-  }));
+  }, MANY));

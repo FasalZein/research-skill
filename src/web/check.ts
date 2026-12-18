@@ -192,7 +192,7 @@ const INNER = `${ATOM}(?:${SEP}${ATOM})*`;
 const ITEM = String.raw`(?:\(\s*${INNER}\s*\)|${INNER})`;
 /** A whole answer: "(3)", "(1-3, 5)", "finding 2 and 4", "#7", "gap", "(2), gap"; a closing full stop is allowed. */
 const ANSWER = new RegExp(String.raw`^${ITEM}(?:${SEP}?${ITEM})*\s*\.?$`, "iu");
-const PARTS = new RegExp(String.raw`${PREFIX}?(${ID})(?:${RANGE_SEP}(${ID}))?|\b(gaps?)(?:\s+(?:pass|rows?))?\b`, "giu");
+const PARTS = new RegExp(String.raw`\b(gaps?)(?:\s+pass)?(?:\s+rows?(?:\s+\d{1,9})?)?\b|${PREFIX}?(${ID})(?:${RANGE_SEP}(${ID}))?`, "giu");
 
 /** What a ticked Brief check line names: single finding IDs, ranges (each ID inside one is named), gap. */
 export interface TickRefs {
@@ -211,14 +211,14 @@ function parseAnswer(s: string): Omit<TickRefs, "answer" | "item"> | null {
   const ranges: Array<[number, number]> = [];
   let gap = false;
   for (const m of s.matchAll(PARTS)) {
-    if (m[3]) {
+    if (m[1]) {
       gap = true;
       continue;
     }
-    const lo = Number(m[1]!.replace("#", ""));
-    if (m[2] === undefined) numbers.add(lo);
+    const lo = Number(m[2]!.replace("#", ""));
+    if (m[3] === undefined) numbers.add(lo);
     else {
-      const hi = Number(m[2].replace("#", ""));
+      const hi = Number(m[3].replace("#", ""));
       if (hi < lo) return null; // a range written backwards is no answer
       if (hi === lo) numbers.add(lo);
       else ranges.push([lo, hi]);
@@ -357,10 +357,8 @@ export function checkReport(report: string, lookup: Lookup = NO_PAGES): CheckRes
         open.push({ kind: "brief-unlinked", line: t.i + 1, text: cut(t.text + "  ← end the line with the finding that answers it, as : (3) or : (1-3, 5), or : gap") });
         continue;
       }
-      if (findingNumbers.size > 0) {
-        const unknown = unknownIds(refs, findingNumbers);
-        if (unknown.length > 0) open.push({ kind: "brief-unlinked", line: t.i + 1, text: cut(t.text + "  ← no finding numbered " + unknown.join(", ")) });
-      }
+      const unknown = unknownIds(refs, findingNumbers);
+      if (unknown.length > 0) open.push({ kind: "brief-unlinked", line: t.i + 1, text: cut(t.text + (findingNumbers.size === 0 ? "  ← the report has no numbered finding: number the Key Findings items 1., 2., ..." : "  ← no finding numbered " + unknown.join(", "))) });
       if (refs.gap) {
         const mine = words(refs.item);
         if (!rowWords.some((w) => [...w].some((x) => mine.has(x)))) open.push({ kind: "gap-no-row", line: t.i + 1, text: cut(t.text + "  ← ticked as gap, but no Gap pass row names it: add the row with both routes and what each returned") });

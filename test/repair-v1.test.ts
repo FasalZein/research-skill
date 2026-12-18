@@ -41,10 +41,10 @@ test("d2: a nested numbered step is part of its finding and names no finding", (
 });
 
 test("b: route columns are found by exact heading first; an empty named first route is open", () => {
-  const head = "## Brief check\n- [x] x: (1)\n## Gap pass\n| Item | First route result | First route | Second route |\n|---|---|---|---|\n";
+  const head = KF(1) + "## Brief check\n- [x] x: (1)\n## Gap pass\n| Item | First route result | First route | Second route |\n|---|---|---|---|\n";
   expect(kinds(head + "| x | pending | not tried | searched |\n")).toEqual(["row"]);
   expect(kinds(head + "| x | not done | database | searched |\n")).toEqual([]);
-  const std = "## Brief check\n- [x] x: (1)\n## Gap pass\n| Open item | First route | Second route | Outcome |\n|---|---|---|---|\n";
+  const std = KF(1) + "## Brief check\n- [x] x: (1)\n## Gap pass\n| Open item | First route | Second route | Outcome |\n|---|---|---|---|\n";
   for (const c of ["", "—", "none", "N/A"]) expect(kinds(std + "| x | " + c + " | searched | gap |\n")).toEqual(["row"]);
 });
 
@@ -63,4 +63,16 @@ test("i: a number or date in a finding that its quote does not hold is open; own
   expect(f('1. Filed 17 Dec 2026. [index](https://x.com/a) quote: "Filing Date 2026-12-18"')).toEqual(["number-not-in-quote"]);
   expect(f("1. Bill is 2 x 3 = 6 own: 2 and 3 from (2), (3)")).toEqual([]);
   expect(f('1. Price range $70-78 (arXiv 2407.16833, read 2026-12-18). [p](https://x.com/a) quote: "between $70 and $78 per share"')).toEqual([]);
+});
+
+test("i: version numbers that are part of a name and references to parts of a document are names, not figures (part 2)", () => {
+  const f = (s: string) => kinds("## Brief check\n- [x] a: (1)\n## Key Findings\n1. " + s + ' [p](https://x.com/a) quote: "words with no figure at all"\n').filter((k) => k === "number-not-in-quote");
+  for (const s of ["Gemini 1.5 Pro leads.", "Bun 1.4.4 runs it.", "effect 4.2.1 ships it.", "ISO 27001 certified.", "Art. 53(1) requires it.", "Article 5(1)(b) and Recital 97 apply.", "Regulation (EU) 2024/1689 applies.", "Section 4.2 says so.", "NIST SP 800-53 controls."]) expect([s, f(s)]).toEqual([s, []]);
+  for (const s of ["Revenue grew 3.4%.", "It costs $3 with Claude 3.5 Sonnet.", "Bun ran 12 tests."]) expect([s, f(s)]).toEqual([s, ["number-not-in-quote"]]);
+});
+
+test("d2: a tick that names a finding number in a report with no numbered finding is open (part 2)", () => {
+  expect(kinds("## Key Findings\n- fact own: given\n## Brief check\n- [x] price: (1)\n")).toEqual(["brief-unlinked"]);
+  expect(checkReport("## Brief check\n- [x] price: (1)\n").open[0]!.text).toContain("no numbered finding");
+  expect(tickRefs("- [x] range: Gap pass row 2")).toMatchObject({ numbers: [], gap: true });
 });

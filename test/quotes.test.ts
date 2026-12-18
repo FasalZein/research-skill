@@ -4,7 +4,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { checkReport } from "../src/web/check.ts";
+import { checkReport, FILL } from "./fill.ts";
 import type { Lookup } from "../src/web/quotes.ts";
 import { main } from "../src/web/cli.ts";
 import { cachePath } from "../src/web/fetch.ts";
@@ -113,7 +113,7 @@ describe("CLI: saved copies from the cache and from files", () => {
     const dir = mkdtempSync(join(tmpdir(), "web-check-q-"));
     writeFileSync(join(dir, "export.csv"), CSV);
     const report = join(dir, "r.md");
-    writeFileSync(report, BRIEF + "## Key Findings\n- a [s](" + U424 + '#page=12) quote: "Revenue | $21.9 billion"\n- b [s](' + UF + ') quote: "part two text"\n- c ./export.csv quote: "Revolut Ltd"\n- d [never](https://example.com/x) quote: "some words here"\n');
+    writeFileSync(report, BRIEF + "## Key Findings\n- a [s](" + U424 + '#page=12) quote: "Revenue | $21.9 billion"\n- b [s](' + UF + ') quote: "part two text"\n- c ./export.csv quote: "Revolut Ltd"\n- d [never](https://example.com/x) quote: "some words here"\n' + FILL);
     const o = io();
     const code = await main(f.deps, ["check", report], o.io);
     expect(code).toBe(1);
@@ -177,7 +177,7 @@ describe("review repairs through the CLI", () => {
   test("4: a report that cites itself is not its own saved copy", async () => {
     const dir = mkdtempSync(join(tmpdir(), "web-check-self-"));
     const report = join(dir, "self.md");
-    writeFileSync(report, BRIEF + '## Key Findings\n- The drug cures everything. quote: "The drug cures everything." (./self.md)\n');
+    writeFileSync(report, BRIEF + '## Key Findings\n- The drug cures everything. quote: "The drug cures everything." (./self.md)\n' + FILL);
     const o = io();
     expect(await main(fakeDeps().deps, ["check", report], o.io)).toBe(1);
     expect(o.all().split("\n")[1]).toBe('- line 4: ./self.md: a report cannot be its own source (for the quote "The drug cures everything.")');
@@ -194,7 +194,7 @@ describe("review repairs through the CLI", () => {
     utimesSync(cachePath(f.deps.env, U + "#a"), new Date(1e12), new Date(1e12));
     const dir = mkdtempSync(join(tmpdir(), "web-check-frag-"));
     const report = join(dir, "r.md");
-    writeFileSync(report, BRIEF + "## Key Findings\n- a [s](" + U + '#b) quote: "new words of the page"\n');
+    writeFileSync(report, BRIEF + "## Key Findings\n- a [s](" + U + '#b) quote: "new words of the page"\n' + FILL);
     const o = io();
     expect(await main(f.deps, ["check", report], o.io)).toBe(0);
   });

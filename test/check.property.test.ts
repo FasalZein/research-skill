@@ -9,7 +9,8 @@ import * as gs from "@hegeldev/hegel/generators";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { checkReport, renderCheck } from "../src/web/check.ts";
+import { renderCheck } from "../src/web/check.ts";
+import { checkReport, FILL } from "./fill.ts";
 import { main } from "../src/web/cli.ts";
 import { fakeDeps, io } from "./helpers.ts";
 
@@ -207,7 +208,7 @@ test("check CLI: exit 0 exactly when every report prints open=0", async () => {
   for (const texts of cases) {
     const files = texts.map((s) => {
       const f = join(dir, "r" + n++ + ".md");
-      writeFileSync(f, s);
+      writeFileSync(f, s + FILL);
       return f;
     });
     const o = io();
@@ -246,7 +247,7 @@ test("check d2: a tick that names existing finding numbers is closed; one with n
     if (bare.open.length !== 1 || bare.open[0]!.kind !== "brief-unlinked") fail("bare tick: " + JSON.stringify(bare.open));
     const unknown = checkReport(doc("- [x] " + text + ": (" + (nFindings + tc.draw(gs.integers({ minValue: 1, maxValue: 50 }), "past")) + ")"));
     if (unknown.open.length !== 1 || unknown.open[0]!.kind !== "brief-unlinked") fail("unknown number: " + JSON.stringify(unknown.open));
-  }));
+  }, { testCases: 2000 }));
 
 test("check b2: a not-run or not-tried phrase in either route cell opens the row exactly once", () =>
   hegel.test((tc) => {
@@ -257,4 +258,4 @@ test("check b2: a not-run or not-tried phrase in either route cell opens the row
     const second = which === "first" ? clean : phrase;
     const r = checkReport([BRIEF, "## Gap pass", HEAD, "| item | " + first + " | " + second + " | gap |"].join("\n"));
     if (r.open.length !== 1 || r.open[0]!.kind !== "row") fail(which + ": " + JSON.stringify(r.open));
-  }));
+  }, { testCases: 2000 }));

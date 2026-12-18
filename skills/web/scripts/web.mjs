@@ -4298,8 +4298,15 @@ function findingIds(lines, fenced, headings) {
   }
   return ids;
 }
+var NAMED_NUMBERS = new RegExp([
+  String.raw`\bv?\d+\.\d+\.\d+(?:[-.+][\w.]+)?\b`,
+  String.raw`(?<=\b[A-Z][\p{L}]*[-\s])v?\d+\.\d+\b(?!\s*(?:%|percent|[kKmMbBtT]\b|million|billion|x\b))`,
+  String.raw`\b(?:ISO(?:\/IEC)?|IEC|EN|RFC|NIST(?:\s+SP)?|SP|SOC|PCI(?:\s+DSS)?|IEEE|ECMA|ANSI|BS|FIPS|CWE|CVE)[\s-]+\d[\d.:-]*(?:\(\w+\))*`,
+  String.raw`\b\d{2,4}\/\d{1,5}(?:\/(?:EU|EC|EEC))?\b`,
+  String.raw`(?:\b(?:Arts?|Articles?|Sec|Sections?|Paras?|Paragraphs?|Recitals?|Annex(?:es)?|Chapters?|Clauses?|Rules?|Tables?|Fig|Figures?|Appendix|Items?|Parts?|Schedules?|Titles?|Points?)\.?|§+)\s*\d+[A-Za-z]?(?:\.\d+)*(?:\s*\([\w.]+\))*(?:\s*(?:,|and|to|-|–)\s*\d+[A-Za-z]?(?:\.\d+)*(?:\s*\([\w.]+\))*)*`
+].join("|"), "gu");
 function claimText(rest) {
-  return rest.replace(/^\s*(?:[-*+]|\d{1,9}[.)])\s/, " ").replace(/!?\[[^\]\n]*\]\([^)\n]*\)/g, " ").replace(/https?:\/\/\S+/gi, " ").replace(/\b(?:arXiv:?\s*)?\d{4}\.\d{4,5}(?:v\d+)?\b|\b10\.\d{4,9}\/\S+/gi, " ").replace(/(^|[\s(`])(?:~|\.{1,2})?\/[^\s`)]+/g, "$1 ").replace(/\((?:see |cf\.? )?(?:(?:key )?findings? |KF )?#?\d{1,4}(?:\s*(?:,|-|–|and)\s*#?\d{1,4})*\)/gi, " ").replace(/\b(?:read|accessed|retrieved|fetched|checked)(?: on)?:?\s+(?:\d{4}-\d{2}-\d{2}|\d{1,2}\s+[A-Za-z]{3,9}\.?,?\s+\d{4}|[A-Za-z]{3,9}\.?\s+\d{1,2},?\s+\d{4})(?:[ T]\d{1,2}:\d{2}(?::\d{2})?\s*(?:UTC|Z)?)?/gi, " ");
+  return rest.replace(/^\s*(?:[-*+]|\d{1,9}[.)])\s/, " ").replace(/!?\[[^\]\n]*\]\([^)\n]*\)/g, " ").replace(/https?:\/\/\S+/gi, " ").replace(/\b(?:arXiv:?\s*)?\d{4}\.\d{4,5}(?:v\d+)?\b|\b10\.\d{4,9}\/\S+/gi, " ").replace(NAMED_NUMBERS, " ").replace(/(^|[\s(`])(?:~|\.{1,2})?\/[^\s`)]+/g, "$1 ").replace(/\((?:see |cf\.? )?(?:(?:key )?findings? |KF )?#?\d{1,4}(?:\s*(?:,|-|–|and)\s*#?\d{1,4})*\)/gi, " ").replace(/\b(?:read|accessed|retrieved|fetched|checked)(?: on)?:?\s+(?:\d{4}-\d{2}-\d{2}|\d{1,2}\s+[A-Za-z]{3,9}\.?,?\s+\d{4}|[A-Za-z]{3,9}\.?\s+\d{1,2},?\s+\d{4})(?:[ T]\d{1,2}:\d{2}(?::\d{2})?\s*(?:UTC|Z)?)?/gi, " ");
 }
 function checkQuotes(lines, fenced, headings, lookup) {
   const items = [];
@@ -4494,7 +4501,7 @@ var SEP = String.raw`(?:\s*(?:,|;|&|\+|\band\b)\s*|\s+)`;
 var INNER = `${ATOM}(?:${SEP}${ATOM})*`;
 var ITEM = String.raw`(?:\(\s*${INNER}\s*\)|${INNER})`;
 var ANSWER = new RegExp(String.raw`^${ITEM}(?:${SEP}?${ITEM})*\s*\.?$`, "iu");
-var PARTS = new RegExp(String.raw`${PREFIX}?(${ID})(?:${RANGE_SEP}(${ID}))?|\b(gaps?)(?:\s+(?:pass|rows?))?\b`, "giu");
+var PARTS = new RegExp(String.raw`\b(gaps?)(?:\s+pass)?(?:\s+rows?(?:\s+\d{1,9})?)?\b|${PREFIX}?(${ID})(?:${RANGE_SEP}(${ID}))?`, "giu");
 function parseAnswer(s) {
   if (!ANSWER.test(s))
     return null;
@@ -4502,15 +4509,15 @@ function parseAnswer(s) {
   const ranges = [];
   let gap = false;
   for (const m of s.matchAll(PARTS)) {
-    if (m[3]) {
+    if (m[1]) {
       gap = true;
       continue;
     }
-    const lo = Number(m[1].replace("#", ""));
-    if (m[2] === undefined)
+    const lo = Number(m[2].replace("#", ""));
+    if (m[3] === undefined)
       numbers.add(lo);
     else {
-      const hi = Number(m[2].replace("#", ""));
+      const hi = Number(m[3].replace("#", ""));
       if (hi < lo)
         return null;
       if (hi === lo)
@@ -4638,11 +4645,9 @@ function checkReport(report, lookup = NO_PAGES) {
         open.push({ kind: "brief-unlinked", line: t.i + 1, text: cut2(t.text + "  ← end the line with the finding that answers it, as : (3) or : (1-3, 5), or : gap") });
         continue;
       }
-      if (findingNumbers.size > 0) {
-        const unknown = unknownIds(refs, findingNumbers);
-        if (unknown.length > 0)
-          open.push({ kind: "brief-unlinked", line: t.i + 1, text: cut2(t.text + "  ← no finding numbered " + unknown.join(", ")) });
-      }
+      const unknown = unknownIds(refs, findingNumbers);
+      if (unknown.length > 0)
+        open.push({ kind: "brief-unlinked", line: t.i + 1, text: cut2(t.text + (findingNumbers.size === 0 ? "  ← the report has no numbered finding: number the Key Findings items 1., 2., ..." : "  ← no finding numbered " + unknown.join(", "))) });
       if (refs.gap) {
         const mine = words(refs.item);
         if (!rowWords.some((w) => [...w].some((x) => mine.has(x))))

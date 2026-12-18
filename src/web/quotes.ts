@@ -308,6 +308,24 @@ export function findingIds(lines: string[], fenced: Set<number>, headings: Map<n
   return ids;
 }
 
+/**
+ * Numbers that are part of a name, not figures (rule i): a version of three or more parts (Bun 1.4.4,
+ * effect 4.2.1, v2.0.1), a two-part version right after a capitalised name (Gemini 1.5 Pro, Claude 3.5,
+ * Python 3.12), a standard's number (ISO 27001, IEC 62304-1, RFC 9110, NIST SP 800-53, SOC 2, PCI DSS 4.0),
+ * a legal instrument number (Regulation (EU) 2024/1689), and a reference to a part of a document
+ * (Art. 53(1), Article 5(1)(b), § 12, Section 4.2, Recital 97, Annex III, Table 2, Figure 3, Item 1A).
+ */
+export const NAMED_NUMBERS = new RegExp(
+  [
+    String.raw`\bv?\d+\.\d+\.\d+(?:[-.+][\w.]+)?\b`,
+    String.raw`(?<=\b[A-Z][\p{L}]*[-\s])v?\d+\.\d+\b(?!\s*(?:%|percent|[kKmMbBtT]\b|million|billion|x\b))`,
+    String.raw`\b(?:ISO(?:\/IEC)?|IEC|EN|RFC|NIST(?:\s+SP)?|SP|SOC|PCI(?:\s+DSS)?|IEEE|ECMA|ANSI|BS|FIPS|CWE|CVE)[\s-]+\d[\d.:-]*(?:\(\w+\))*`,
+    String.raw`\b\d{2,4}\/\d{1,5}(?:\/(?:EU|EC|EEC))?\b`,
+    String.raw`(?:\b(?:Arts?|Articles?|Sec|Sections?|Paras?|Paragraphs?|Recitals?|Annex(?:es)?|Chapters?|Clauses?|Rules?|Tables?|Fig|Figures?|Appendix|Items?|Parts?|Schedules?|Titles?|Points?)\.?|§+)\s*\d+[A-Za-z]?(?:\.\d+)*(?:\s*\([\w.]+\))*(?:\s*(?:,|and|to|-|–)\s*\d+[A-Za-z]?(?:\.\d+)*(?:\s*\([\w.]+\))*)*`,
+  ].join("|"),
+  "gu",
+);
+
 /** The claim text of a finding for rule i: no list marker, quotes, links, URLs, paths, finding references or read dates. */
 function claimText(rest: string): string {
   return rest
@@ -315,6 +333,7 @@ function claimText(rest: string): string {
     .replace(/!?\[[^\]\n]*\]\([^)\n]*\)/g, " ")
     .replace(/https?:\/\/\S+/gi, " ")
     .replace(/\b(?:arXiv:?\s*)?\d{4}\.\d{4,5}(?:v\d+)?\b|\b10\.\d{4,9}\/\S+/gi, " ") // arXiv IDs and DOIs name a source
+    .replace(NAMED_NUMBERS, " ")
     .replace(/(^|[\s(`])(?:~|\.{1,2})?\/[^\s`)]+/g, "$1 ")
     .replace(/\((?:see |cf\.? )?(?:(?:key )?findings? |KF )?#?\d{1,4}(?:\s*(?:,|-|–|and)\s*#?\d{1,4})*\)/gi, " ")
     .replace(/\b(?:read|accessed|retrieved|fetched|checked)(?: on)?:?\s+(?:\d{4}-\d{2}-\d{2}|\d{1,2}\s+[A-Za-z]{3,9}\.?,?\s+\d{4}|[A-Za-z]{3,9}\.?\s+\d{1,2},?\s+\d{4})(?:[ T]\d{1,2}:\d{2}(?::\d{2})?\s*(?:UTC|Z)?)?/gi, " ");
