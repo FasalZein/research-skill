@@ -5,7 +5,7 @@ Read before the first search when the brief asks how a library, API, runtime or 
 **Primary source:** the source code at a named tag or commit, the project's own docs and changelog, the registry entry. For "does it work on this stack", the primary source is a run on this machine: a doc or a test in the project's repository that says so is a pointer.
 
 **Routes**
-- Source: `web fetch https://raw.githubusercontent.com/<owner>/<repo>/<tag>/<path>`, or a shallow clone into a temporary folder that you remove when the report exists.
+- Source: `web fetch https://raw.githubusercontent.com/<owner>/<repo>/<tag>/<path>`, or a shallow clone into a temporary folder. Before you remove a clone, copy each file excerpt a finding cites, with the commit hash (`git rev-parse HEAD`), into the report's evidence folder, and cite that copy.
 - Current API and version changes: the project docs for the version in question; with Context7 installed, its library docs. An ambiguous library match goes to the gap pass with the candidates.
 - Versions and licences: the registry (`npm view <pkg> version license`) and the repository's licence file; when they disagree, report both.
 - Why code is the way it is: `git log`, `git blame`, the linked pull requests and issues.

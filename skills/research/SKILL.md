@@ -1,6 +1,6 @@
 ---
 name: research
-description: Research a question on the web through a reader that returns a report with a checked quote behind every finding. Use when the user wants a topic researched, compared or investigated across sources. A single fact, one known URL or library docs is a direct web or docs call.
+description: Research a multi-source question or produce a sourced brief. Use web or docs directly for a single lookup.
 ---
 
 Brief one **reader** per independent angle, keep working while they read, and accept each report through `web check` and a scope pass.
@@ -9,14 +9,14 @@ Brief one **reader** per independent angle, keep working while they read, and ac
 
 ## 1. Run folder
 
-Make one new folder for this run: `research-<YYYYMMDD-HHMMSS>-<topic-slug>`, under the place the user names, else under the place this machine's or project's instructions keep reports, else under the system temp folder. Never reuse a folder: a report path from an earlier run is read by no step of this one. Every report of the run goes in it, one file per reader.
+Choose the parent folder first: a place the user names, when this machine's or project's instructions allow writing there; else the place those instructions keep reports; else the system temp folder. When the user's place and a mandatory instruction disagree, tell the user before writing, and write where the instruction allows. Make one new folder there for this run: `research-<YYYYMMDD-HHMMSS>-<topic-slug>`. A report path from an earlier run is read by no step of this one.
 
 ## 2. Brief
 
 Each brief states:
 
 1. The question.
-2. The **deliverables** as a numbered list: each claim to establish, each table with its columns, each verdict. The reader researches what the list names, so an item left out is not researched.
+2. The **deliverables** as a numbered list (D1, D2, ...): each claim to establish, each table with its columns, each section and verdict, and each route the user requires (a named register, a named source, a date range). The reader researches what the list names, so an item left out is not researched.
 3. Each bound on the answer: an as-of date, a pinned version, a region, a budget.
 4. The sources already known to be primary for this question, when there are any.
 5. The report path: `<run folder>/<angle-slug>.md`, and its evidence path `<run folder>/<angle-slug>.evidence.md` when the brief limits the report to its own sections. Choose every path before the first launch: `report.md` is reserved for the merge, and no two briefs share a slug.
@@ -27,28 +27,40 @@ A focused question is one brief. A question with independent angles (each answer
 
 On first use on a machine run `W providers`. When its search order is `none`, ask the user to export one of `TINYFISH_API_KEY`, `EXA_API_KEY` or `FIRECRAWL_API_KEY`, and stop.
 
-Take the first branch the harness supports. Launch all briefs of the run together when the harness runs agents in parallel.
+Every launched reader gets the same launch text, paths filled in:
 
-- **pi with the `researcher` agent:** the brief is its task.
-- **Any other subagent or background task tool** (Claude Code, Codex, Cursor, OpenCode, Gemini CLI): one fresh-context agent per brief, with this text, paths filled in:
+```
+Read <S>/reader.md and follow it. W=<W>
+Final message: the report path, the evidence path when there is one, the answer in one to three sentences, and one line per Gap pass row.
 
-  ```
-  Read <S>/reader.md and follow it. W=<W>
-  Final message: the report path, the answer in one to three sentences, and one line per Gap pass row.
+<the brief>
+```
 
-  <the brief>
-  ```
-- **No such tool:** read `S/reader.md` and follow it yourself, one brief after the other, with the same report files, the same checks and the same evidence bar.
+Take the first branch the harness supports, and launch all briefs of the run together when it runs agents in parallel. A subagent branch needs the reader to share this machine's files and the web cache and to have a shell; otherwise take the last branch.
+
+- **pi:** the agent whose file names `<S>/reader.md` and `<W>` (on the author's machine `researcher-v1`); the launch text is its task. An agent file that names neither is an older reader: give it no brief.
+- **Any other subagent or background task tool** (Claude Code, Codex, Cursor, OpenCode, Gemini CLI): one fresh-context agent per brief, with the launch text.
+- **No such tool:** read `S/reader.md` and follow it yourself, one brief after the other, with the same files, the same checks and the same evidence bar.
+
+A reader that returns no report path, or a path with no file, gets the same brief once more as a follow-up.
 
 ## 4. Accept
 
-For each report:
+For each report (its evidence file, when it has one):
 
-1. Run `W check <report>`. Done when it prints `open=0`; the lines it prints otherwise are open work for a follow-up brief to the same reader path.
-2. **Scope pass.** Read the report's TL;DR and the rows of the tables the brief asked for beside the quotes of the findings they point at, and the report beside its brief. The pass is done when every deliverable of the brief has a finding or a Gap pass row, and every number, date, name and word of extent (only, all, none, every, first, largest) in the answer stands in its quote or an `own:` line, with the conditions the quote sets. A sentence that claims more than its quote goes back as a follow-up brief, or is narrowed to what the quote says.
+1. Run `W check <evidence file>`. Done when it prints `open=0`.
+2. **Scope pass**: step 5 of reader.md, on the TL;DR, the brief's tables and the reader's final message. Then check each deliverable of the brief by its number: it has a finding, or a Gap pass row that names what both routes did and returned.
+3. Open work (check lines, a sentence wider than its quote, a missing deliverable, a gap that matters to the user's task) goes back as a **follow-up** brief to the same reader path: the report path, each open item, and the routes its Gap pass row already lists. A follow-up takes a route not tried yet. An item whose routes are all tried, or which comes back open from one follow-up, stays a Gap pass row and is reported to the user as open; it gets no further brief.
 
-`web check` proves the quoted words are on the saved page; the scope pass is what ties the answer to them. A gap that matters to the user's task is a follow-up brief.
+`web check` proves the quoted words are on the saved page; the scope pass is what ties the answer to them.
 
 ## 5. Synthesis
 
-One report: answer from it and give its path. Several reports: write `<run folder>/report.md`: TL;DR, the tables the user asked for, then `## Key Findings` with each finding line copied **with its source and quote** and renumbered, the Gap pass rows of every report, and a `## Brief check` with one line per deliverable of the whole question, ticked with its new finding number or `gap`. Run `W check` and the scope pass on that file too. Give the user the answer and the run folder.
+One report: answer from it and give its path. Several reports: write `<run folder>/report.md`:
+
+- The TL;DR, then every table, section and verdict the deliverables name, by deliverable number, with each brief's bounds (as-of date, version, region) and its `After <date>` facts kept apart.
+- `## Key Findings`: every finding copied whole, with its source and quote, numbered anew. Keep a map old number → new number per report, and rewrite every reference by it, the references inside `own:` lines included.
+- Where two reports disagree on a fact, a finding that states both with their sources.
+- The Gap pass rows of every report, and `## Brief check` with one line per deliverable of the whole question, ending in its new finding numbers or `gap`.
+
+Run `W check` and the scope pass on that file and on the answer you give the user. Give the user the answer, the open items, and the run folder.

@@ -8,7 +8,7 @@ import { checkReport, FILL } from "./fill.ts";
 import { CHECK_NUDGE, type OpenItem, renderCheck, ROUTE_NOT_TAKEN } from "../src/web/check.ts";
 import { main } from "../src/web/cli.ts";
 import { QUOTE_NUDGE } from "../src/web/quotes.ts";
-import { fakeDeps, fixtureText, io } from "./helpers.ts";
+import { fakeDeps, fixtureText, io, scratch } from "./helpers.ts";
 
 const REPORTS = join(import.meta.dir, "fixtures", "reports");
 /** A report whose quotes all come from local files next to it (fixtures/quotes/pages): every rule is met. */
@@ -21,7 +21,7 @@ async function check(...args: string[]) {
 }
 
 function tmpReport(body: string): string {
-  const f = join(mkdtempSync(join(tmpdir(), "web-check-")), "report.md");
+  const f = join(scratch("web-check-"), "report.md");
   writeFileSync(f, body + FILL);
   return f;
 }

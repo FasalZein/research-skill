@@ -1,5 +1,5 @@
 // Fake Deps: http answers from recorded fixtures or inline handlers; no real provider is called.
-import { mkdtempSync, readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Deps, ExecResult } from "../src/web/types.ts";
@@ -16,6 +16,19 @@ export type Handler = (call: Call) => Response | Promise<Response> | "timeout" |
 export function fixture(name: string): Response {
   const f = JSON.parse(readFileSync(join(import.meta.dir, "fixtures", `${name}.json`), "utf8")) as { status: number; contentType: string; body: unknown };
   return new Response(typeof f.body === "string" ? f.body : JSON.stringify(f.body), { status: f.status, headers: { "content-type": f.contentType } });
+}
+
+// Every temporary folder a test makes is listed here. test/setup.ts (preloaded by bunfig.toml) removes them
+// after each test file, also after a failure.
+const made: string[] = [];
+export function cleanScratch(): void {
+  for (const d of made.splice(0)) rmSync(d, { recursive: true, force: true });
+}
+/** A new temporary folder, removed after the test file. */
+export function scratch(prefix: string): string {
+  const d = mkdtempSync(join(tmpdir(), prefix));
+  made.push(d);
+  return d;
 }
 
 export function fixtureText(name: string): string {
@@ -39,7 +52,7 @@ export interface FakeOpts {
 export function fakeDeps(o: FakeOpts = {}) {
   const calls: Call[] = [];
   const execs: Array<{ program: string; args: string[]; timeoutMs: number }> = [];
-  const cache = mkdtempSync(join(tmpdir(), "web-test-cache-"));
+  const cache = scratch("web-test-cache-");
   const deps: Deps = {
     env: { WEB_CACHE_DIR: cache, ...(o.env ?? {}) },
     http: (async (input: string | URL | Request, init?: RequestInit) => {

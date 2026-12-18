@@ -7,7 +7,7 @@ import * as gs from "@hegeldev/hegel/generators";
 import { checkReport } from "./fill.ts";
 import { main } from "../src/web/cli.ts";
 import { extractQuotes, normalise, quoteIn, sourcesOf } from "../src/web/quotes.ts";
-import { fakeDeps, io } from "./helpers.ts";
+import { fakeDeps, io, scratch } from "./helpers.ts";
 import { mkdtempSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -104,7 +104,7 @@ test("quotes: extracting a rendered quote gives it back", () =>
 test("saved copy: any fragment form fetched answers any fragment form cited; the newest file wins", () => {
   const { savedCopy, cachePath: cp } = require("../src/web/fetch.ts") as typeof import("../src/web/fetch.ts");
   hegel.test((tc) => {
-    const dir = mkdtempSync(join(tmpdir(), "web-frag-prop-"));
+    const dir = scratch("web-frag-prop-");
     const env = { WEB_CACHE_DIR: dir };
     const base = "https://example.org/doc" + tc.draw(gs.sampledFrom(["", "?a=1"]), "query");
     const frags = ["", "#a", "#b"];
@@ -156,7 +156,7 @@ test("check: the lookup is the only way to page text; it is asked only for sourc
     for (const s of asked) if (!doc.includes(s)) fail("asked for a source the report does not name: " + s);
     docs.push(doc);
   });
-  const dir = mkdtempSync(join(tmpdir(), "web-check-qprop-"));
+  const dir = scratch("web-check-qprop-");
   for (const [i, doc] of docs.slice(0, 20).entries()) {
     const f = fakeDeps();
     const file = join(dir, "r" + i + ".md");

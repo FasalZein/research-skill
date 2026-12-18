@@ -5,10 +5,11 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { scratch } from "./helpers.ts";
 
 const LAUNCHER = join(import.meta.dir, "..", "skills", "web", "scripts", "web");
-const binDir = mkdtempSync(join(tmpdir(), "web-e2e-bin-"));
-const cacheDir = mkdtempSync(join(tmpdir(), "web-e2e-cache-"));
+const binDir = scratch("web-e2e-bin-");
+const cacheDir = scratch("web-e2e-cache-");
 mkdirSync(binDir, { recursive: true });
 for (const p of ["bun", "dirname", "sh"]) {
   const real = spawnSync("sh", ["-c", `command -v ${p}`]).stdout.toString().trim();
@@ -98,7 +99,7 @@ test("an unknown option exits 2 and prints the accepted list", async () => {
 });
 
 // Review of ddcf3df, items 1-4 and 7, through the launcher.
-const stubBin = mkdtempSync(join(tmpdir(), "web-e2e-stub-"));
+const stubBin = scratch("web-e2e-stub-");
 for (const p of ["bun", "dirname", "sh"]) symlinkSync(join(binDir, p), join(stubBin, p));
 const envOut = join(stubBin, "env.out");
 writeFileSync(join(stubBin, "agent-browser"), `#!/bin/sh

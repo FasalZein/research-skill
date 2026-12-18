@@ -1,7 +1,7 @@
 // Behaviour of main() paths the other suites do not reach: argument forms,
 // providers output, unreadable inputs, entity decoding, odd provider and bird answers.
 import { expect, test } from "bun:test";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { main } from "../src/web/cli.ts";
@@ -9,7 +9,7 @@ import { cacheDir, grepWrapped } from "../src/web/fetch.ts";
 import { htmlToText } from "../src/web/html.ts";
 import { judge } from "../src/web/judge.ts";
 import { fetchBird, fetchTinyfish } from "../src/web/providers.ts";
-import { fakeDeps, io, KEYS, LONG_HTML, text } from "./helpers.ts";
+import { fakeDeps, io, KEYS, LONG_HTML, text, scratch } from "./helpers.ts";
 
 async function web(f: ReturnType<typeof fakeDeps>, ...args: string[]) {
   const o = io();
@@ -71,7 +71,7 @@ test("fetch refuses a string that is no URL at all", async () => {
 });
 
 test("check reads a percent-escaped local source by its decoded path, and an unreadable one counts as not saved", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "web-check-src-"));
+  const dir = scratch("web-check-src-");
   writeFileSync(join(dir, "my page.txt"), "The sky over the harbour was a clear and bright blue all afternoon.");
   const report = join(dir, "report.md");
   writeFileSync(report, [
@@ -119,7 +119,7 @@ test("bird: a status bird reports as not found is missing; any other failure is 
 });
 
 test("check with no cache folder yet: a URL source has no saved copy", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "web-check-nocache-"));
+  const dir = scratch("web-check-nocache-");
   const report = join(dir, "r.md");
   writeFileSync(report, '# R\n\n## Key Findings\n\n- x [s](https://example.org/a) quote: "some words that are here"\n');
   const f = fakeDeps();
@@ -138,7 +138,7 @@ test("a --grep pattern that can match the empty string still finds the real matc
 });
 
 test("a cut page whose cache cannot be written says so and points to --full or --grep", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "web-nocache-"));
+  const dir = scratch("web-nocache-");
   const blocker = join(dir, "file");
   writeFileSync(blocker, "not a folder");
   const f = fakeDeps({ on: () => text(LONG_HTML) });
@@ -162,4 +162,26 @@ test("fetch prints the first 4,000 characters by default and saves the whole pag
   expect(r.code).toBe(0);
   expect(r.out).toMatch(/chars=4000\/\d+ truncated=yes/);
   expect(r.out).toContain("[cut at 4000 of");
+  // the body between the header and the cut line is exactly 4,000 characters, and the saved file holds the end of the page
+  const lines = r.out.split("\n");
+  const cutAt = lines.findIndex((l) => l.startsWith("[cut at 4000 of"));
+  expect(lines.slice(1, cutAt).join("\n").replace(/\n$/, "").length).toBe(4000);
+  const file = /file=(\S+)/.exec(lines[0]!)![1]!;
+  const saved = readFileSync(file, "utf8");
+  expect(saved).toContain("Sentence number 399 of a long page about one topic.");
+  expect(saved.length).toBeGreaterThan(4000);
+});
+
+test("check reads a report whose name starts with a dash when it follows --", async () => {
+  const dir = scratch("web-check-dash-");
+  writeFileSync(join(dir, "-r.md"), "## Key Findings\n1. Two times three own: 2 x 3 = 6\n## Brief check\n- [x] product: (1)\n");
+  const cwd = process.cwd();
+  process.chdir(dir);
+  try {
+    const r = await web(fakeDeps(), "check", "--", "-r.md");
+    expect(r.code).toBe(0);
+    expect(r.out).toBe("# web check file=-r.md open=0 brief=1/1 quotes=0/0 rows=0");
+  } finally {
+    process.chdir(cwd);
+  }
 });

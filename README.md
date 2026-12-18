@@ -48,13 +48,13 @@ export FIRECRAWL_API_KEY="fc-your-key"     # https://firecrawl.dev              
 export EXA_API_KEY="key1,key2,key3"
 ```
 
-Run `skills/web/scripts/web providers` to see what is configured and the order that results. With no key at all, page fetch still works through plain HTTP and, when installed, [agent-browser](https://github.com/vercel-labs/agent-browser); search needs one key. AlphaXiv requires no key.
+Run `skills/web/scripts/web providers` to see what is configured and the order that results. With no key at all, page fetch still works through plain HTTP and, when installed, [agent-browser](https://github.com/vercel-labs/agent-browser); search needs one key. AlphaXiv's paper overview needs no key; its search needs `EXA_API_KEY` and an installed Exa skill.
 
 Optional: [bird](https://github.com/edxeth/bird) on PATH lets `web fetch` read public X posts and a profile's recent posts without a login.
 
 ### Where reports go
 
-Each run gets a new folder, `research-<date-time>-<topic>`: under the place you name, else where your machine's or project's instructions keep reports, else under the system temp folder. One report per reader, plus `report.md` when several are merged. No folder is reused, so an earlier run's report is never read as evidence.
+Each run gets a new folder, `research-<date-time>-<topic>`: under the place you name when your machine's or project's instructions allow it (a conflict is reported before anything is written), else where those instructions keep reports, else under the system temp folder. One report per reader, plus `report.md` when several are merged. No folder is reused, so an earlier run's report is never read as evidence.
 
 ## Usage
 
@@ -65,9 +65,9 @@ Each run gets a new folder, `research-<date-time>-<topic>`: under the place you 
 ## How it works
 
 1. The caller makes the run folder and writes one numbered brief per independent angle (a focused question is one brief).
-2. It launches one reader per brief: the pi `researcher` agent, another harness's subagent given `reader.md`, or, with no subagent tool, itself following `reader.md`. Same report, same checks.
+2. It launches one reader per brief with the same launch text: a pi agent whose file names `reader.md` and `web`, another harness's subagent given `reader.md`, or, with no subagent tool, itself following `reader.md`. Same report, same checks.
 3. The reader writes a Brief check list before it searches, reads primary sources, writes numbered findings each with a quote from a page it saved, does a scope pass (every number, extent word and condition in its answer stands in a quote), and runs `web check` until `open=0`.
-4. The caller runs `web check` and its own scope pass on each report; several reports are merged into one file that keeps every finding's quote, and that file is checked too.
+4. The caller runs `web check` and its own scope pass on each report and sends open items back once as a follow-up brief; several reports are merged into one file that keeps every finding's quote, renumbers findings and every reference to them (inside `own:` lines too), and that file is checked too.
 
 ### Tool Chain
 
@@ -78,7 +78,7 @@ Every search and page read goes through one command, `web`:
 | `web search` | Exa, then TinyFish, then Firecrawl, whichever is configured; a provider that fails or finds nothing hands over to the next. Prints title, URL, date and a short snippet for every result. |
 | `web fetch` | Tries routes in order until one returns the page: cache, bird (X posts), plain HTTP for text files, TinyFish, Exa, Firecrawl, Firecrawl's stealth proxy after a block, a browser, plain HTTP. Saves the whole page to a file and prints the first 4,000 characters. |
 | `web providers` | Shows what is configured. |
-| `web check` | Reads a finished report and lists what it still leaves open: a missing Brief check section, unticked Brief check lines, ticked lines that name no finding number and no gap, gap pass rows with no second route or a route cell that says not run or not tried, Gaps lines that say a page was not read, findings without a quote, and quotes that are not in the saved copy of their source. No network. Exit 0 when it prints open=0. |
+| `web check` | Reads a finished report and lists what it still leaves open: a missing Brief check section, unticked Brief check lines, ticked lines whose answer names no existing numbered finding and no gap, gap ticks with no Gap pass row, gap pass rows with no second route or a route cell that says not run or not tried, Gaps lines that say a page was not read, findings without a quote, quotes that are not in the saved copy of their source, and numbers or dates in a finding that its quote does not hold. No network. Exit 0 when it prints open=0. |
 
 Each result starts with a line that names the provider that answered and the routes that failed before it, so a blocked source is reported as blocked and not silently dropped. The contract is in [docs/web-command.md](docs/web-command.md).
 
@@ -105,6 +105,10 @@ research-skill/
 ```
 
 Build and test: `bun install && bun run build && bun test test/`.
+
+## Release scope
+
+This is the v1 baseline: the research skill, `reader.md`, and the `web` command with the providers above (keys from environment variables, built-in order). The owner's provider release is a separate, later change and is not in this repo yet: one JSON settings file with the user's provider order, keys as `$ENV_VAR` references taken in turn, command providers (such as Scrapling), Monid built in, the default order TinyFish, Firecrawl, Monid, then Exa, papers search (Semantic Scholar, OpenAlex, Crossref retractions), X routes, and a Windows launcher. Until then, docs/web-command.md describes what is built, not that release.
 
 ## OS Compatibility
 

@@ -2,6 +2,8 @@
 
 Status: approved by the owner on 2026-12-02. Target repository: `deep-research-skill`. No push, no GitHub issue: both need the owner's word.
 
+Release scope (research-skill v1, 2026-12-18): this contract describes the v1 baseline as built. The owner's later provider decisions (one JSON settings file, command providers, Monid built in, the default order TinyFish, Firecrawl, Monid, Exa, a Windows launcher) supersede the provider parts below, including "Never call `monid`", when that release lands; spec, code and tests change together then.
+
 ## Why
 
 Measured over 342 researcher runs in 31 days (unpublished author notes: research/researcher-bottleneck-2026-12-02.md):

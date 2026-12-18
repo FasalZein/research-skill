@@ -8,7 +8,7 @@ import { checkReport, FILL } from "./fill.ts";
 import type { Lookup } from "../src/web/quotes.ts";
 import { main } from "../src/web/cli.ts";
 import { cachePath } from "../src/web/fetch.ts";
-import { fakeDeps, fixtureText, io } from "./helpers.ts";
+import { fakeDeps, fixtureText, io, scratch } from "./helpers.ts";
 
 const PAGE = fixtureText("quotes/pages/424b4-excerpt.txt");
 const CSV = fixtureText("quotes/pages/fca-export.csv");
@@ -110,7 +110,7 @@ describe("CLI: saved copies from the cache and from files", () => {
     // Fetched with a fragment, cited without: found through the header of the cache file.
     const UF = "https://example.org/doc";
     writeFileSync(cachePath(f.deps.env, UF + "#part-2"), "# web fetch status=ok url=" + UF + "#part-2 via=plain chars=1/1 truncated=no title=\"x\"\nThe part two text.\n");
-    const dir = mkdtempSync(join(tmpdir(), "web-check-q-"));
+    const dir = scratch("web-check-q-");
     writeFileSync(join(dir, "export.csv"), CSV);
     const report = join(dir, "r.md");
     writeFileSync(report, BRIEF + "## Key Findings\n- a [s](" + U424 + '#page=12) quote: "Revenue | $21.9 billion"\n- b [s](' + UF + ') quote: "part two text"\n- c ./export.csv quote: "Revolut Ltd"\n- d [never](https://example.com/x) quote: "some words here"\n' + FILL);
@@ -175,7 +175,7 @@ describe("review repairs", () => {
 
 describe("review repairs through the CLI", () => {
   test("4: a report that cites itself is not its own saved copy", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "web-check-self-"));
+    const dir = scratch("web-check-self-");
     const report = join(dir, "self.md");
     writeFileSync(report, BRIEF + '## Key Findings\n- The drug cures everything. quote: "The drug cures everything." (./self.md)\n' + FILL);
     const o = io();
@@ -192,7 +192,7 @@ describe("review repairs through the CLI", () => {
     writeFileSync(newer, hdr(U + "#c") + "new words of the page\n");
     const { utimesSync } = await import("node:fs");
     utimesSync(cachePath(f.deps.env, U + "#a"), new Date(1e12), new Date(1e12));
-    const dir = mkdtempSync(join(tmpdir(), "web-check-frag-"));
+    const dir = scratch("web-check-frag-");
     const report = join(dir, "r.md");
     writeFileSync(report, BRIEF + "## Key Findings\n- a [s](" + U + '#b) quote: "new words of the page"\n' + FILL);
     const o = io();

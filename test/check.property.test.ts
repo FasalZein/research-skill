@@ -12,7 +12,7 @@ import { join } from "node:path";
 import { renderCheck } from "../src/web/check.ts";
 import { checkReport, FILL } from "./fill.ts";
 import { main } from "../src/web/cli.ts";
-import { fakeDeps, io } from "./helpers.ts";
+import { fakeDeps, io, scratch } from "./helpers.ts";
 
 // Words outside the phrase list; "not" next to "found", "readable", "read" or "opened" can form a phrase,
 // so "not" appears only as "not found" and "not readable", which must stay clean.
@@ -194,7 +194,7 @@ test("check: a fenced block with headings, tasks, rows and Gaps lines changes no
   }));
 
 test("check CLI: exit 0 exactly when every report prints open=0", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "web-check-prop-"));
+  const dir = scratch("web-check-prop-");
   const cases: string[][] = [];
   // hegel.test is synchronous and the CLI is async, so the drawn cases run after it.
   hegel.test((tc) => {

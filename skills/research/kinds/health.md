@@ -10,12 +10,11 @@ Read before the first search when the brief asks what the medical or nutrition e
 - Corrections: for each review you cite, look for a corrigendum, a re-analysis or a published comment (PubMed "Erratum in" and "Comment in" lines; `web fetch "https://api.crossref.org/works?query.bibliographic=<title>&rows=5&select=DOI,title,update-to,relation"`). In one run a correction removed the only significant pooled effect.
 - Registries: `web fetch "https://clinicaltrials.gov/api/v2/studies?query.term=<terms>&pageSize=20"`, ISRCTN, the review's PROSPERO record. They show trials with no published result and whether an outcome was registered before the trial ran.
 
-**Record one row per trial dataset** (a trial published twice is one row): population, dose and duration, outcome type, primary or subgroup or exploratory, result with its interval.
+**Record one row per trial dataset** (a trial published twice is one row): population, dose and duration, outcome type, primary or subgroup or exploratory, result with its interval. Grade by outcome and population (healthy adults, older adults, sleep-deprived), with the review's own certainty rating quoted.
 
 **Traps seen in runs**
-- A trial's dose was taken from a review's table of trials and came out ten times too high. Take a trial's dose, size and duration from its own abstract or registry record.
+- A trial's dose was taken from a review's table of trials and came out ten times too high. Take what a trial planned (dose, size, duration, pre-specified outcomes) from its registry record, and what it actually gave and analysed (dose received, exposure, analysed population) from its full methods and results; the abstract points at both. When the two differ, report both.
 - A superseded estimate was quoted as current. Quote the corrected figure and name the correction.
 - A scientific opinion and a legal decision were merged (the agency assessed; the Commission refused the claim). Name each body with its own document.
 - A registry record was read to its first matching paragraph and the subgroup was reported as not planned. Grep the saved record for the subgroup's word. (Judge errors r01, r09.)
 - A subgroup effect was reported as a finding. Say whether the protocol named the subgroup in advance, from the registry record.
-- Grade by outcome and population (healthy adults, older adults, sleep-deprived), with the review's own certainty rating quoted.
