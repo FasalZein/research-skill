@@ -336,9 +336,13 @@ const DATE_WORDS = String.raw`(?:\d{4}-\d{2}-\d{2}|\d{1,2}\s+[A-Za-z]{3,9}\.?,?\
  */
 const SOURCE_LABELS = new RegExp(
   [
-    String.raw`(?<=\b(?!(?:In|By|On|From|Since|Until|As|At|For|Of|To|After|Before|During|And|Or|The|A|An|Q[1-4]|H[12]|FY|CY)\b)[A-Z][\p{L}'’-]+(?:\s+et\s+al\.?)?(?:\s+and\s+[A-Z][\p{L}'’-]+)?\s)(?:19|20)\d{2}\b(?![\s-]*(?:%|-\d))`,
+    String.raw`(?<=\b(?!(?:In|By|On|From|Since|Until|As|At|For|Of|To|After|Before|During|And|Or|The|A|An|Q[1-4]|H[12]|FY|CY|Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec|January|February|March|April|June|July|August|September|October|November|December)\b)[A-Z][\p{L}'’-]+(?:\s+et\s+al\.?)?(?:\s+and\s+[A-Z][\p{L}'’-]+)?\s)(?:19|20)\d{2}\b(?![\s-]*(?:%|-\d))`,
     String.raw`\b(?:key\s+)?findings?\s+#?\d{1,4}(?:\s*(?:,|and|-|–|to)\s*#?\d{1,4})*`,
     String.raw`\bNo\.\s*\d+`,
+    String.raw`\b(?:COM|SWD|C|JOIN)\s*\(\d{4}\)\s*\d+`,
+    String.raw`(?<![\p{L}\p{N}])#\d+`,
+    String.raw`\blines?\s+\d+(?:\s*(?:-|–|to|and)\s*\d+)?`,
+    String.raw`\bas\s+of\s+${DATE_WORDS}`,
     String.raw`\b(?:last\s+)?(?:updated|dated|published|modified)(?:\s+on)?:?\s+${DATE_WORDS}`,
     String.raw`\(\s*${DATE_WORDS}\s*\)`,
   ].join("|"),

@@ -88,7 +88,14 @@ test("i: source labels, finding names, number words and dotted dates from the re
   expect(f("The 8-K reports it.")).toEqual([]);
   expect(f("Avgerinos included 6 RCTs.", "Six studies met our criteria")).toEqual([]);
   expect(f("Dated 19 Nov 2025.", "Brussels, 19.11.2025")).toEqual([]);
+  expect(f("COM(2025) 836 proposed it.")).toEqual([]);
+  expect(f("Effect 4.2.1 came out on 2026-12-06.", '"4.2.1": "2026-12-06T19:50:15.679Z"')).toEqual([]);
+  expect(f("Open issue #11888 says so.")).toEqual([]);
+  expect(f("The test is at line 242.")).toEqual([]);
+  expect(f("Versions as of 2026-12-18.")).toEqual([]);
+  expect(f("Paper dated 23 Jul 2024.")).toEqual([]);
   // still open: a figure or a claimed event date the quote does not hold
+  expect(f("Released 23 Jul 2024.")).toEqual(["number-not-in-quote"]);
   expect(f("In 2025 revenue grew.")).toEqual(["number-not-in-quote"]);
   expect(f("Enforcement started on 2 August 2026.")).toEqual(["number-not-in-quote"]);
   expect(f("Avgerinos included 7 RCTs.", "Six studies met our criteria")).toEqual(["number-not-in-quote"]);
