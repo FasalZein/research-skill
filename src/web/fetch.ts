@@ -34,6 +34,21 @@ export function isTextLike(url: URL): boolean {
   return url.hostname === "raw.githubusercontent.com" || TEXT_EXT.test(url.pathname);
 }
 
+/** Hosts whose answers are API data (JSON) for any path: a remote reader adds nothing there and may serve an old copy. */
+const API_HOSTS = new Set(["registry.npmjs.org", "api.npmjs.org"]);
+
+/**
+ * An API endpoint: a host named api.* (api.github.com), a known API host (API_HOSTS), or a path under /api/,
+ * or a PyPI JSON path (/pypi/<name>/json). Such a URL is read by plain HTTP first: the site's own current
+ * answer, where a remote reader served a cached one (2026-12-18: TinyFish gave GitHub's previous release).
+ */
+export function isApiUrl(url: URL): boolean {
+  const h = url.hostname.toLowerCase().replace(/\.$/, "");
+  if (h.startsWith("api.") || API_HOSTS.has(h)) return true;
+  if (/^\/api(\/|$)/i.test(url.pathname)) return true;
+  return h === "pypi.org" && /^\/pypi\/[^/]+(\/[^/]+)?\/json\/?$/i.test(url.pathname);
+}
+
 export function isPdf(url: URL): boolean {
   return /\.pdf$/i.test(url.pathname);
 }
@@ -96,7 +111,7 @@ export function planRoutes(deps: Deps, url: URL, wait: number | null): RouteName
     if (type === "firecrawl" && missing(deps, name) === null) r.push(`${name}-stealth`);
   }
   if (wait !== null) return r;
-  if (isTextLike(url)) r.unshift("plain");
+  if (isTextLike(url) || isApiUrl(url)) r.unshift("plain");
   if (kind !== "pdf") r.push("plain-html");
   return r;
 }
@@ -136,9 +151,10 @@ export function anyRunnable(deps: Deps, routes: RouteName[]): boolean {
   return routes.some((r) => r === "plain" || r === "plain-html" || missing(deps, baseOf(r), "fetch") === null);
 }
 
-function runRoute(deps: Deps, route: RouteName, url: string, wait: number | null): Promise<RouteAnswer> {
-  if (route === "plain") return fetchPlainText(deps, url);
-  if (route === "plain-html") return fetchPlainHtml(deps, url);
+/** fresh (--no-cache): every route asks for a live read, also from a remote reader's own cache. */
+function runRoute(deps: Deps, route: RouteName, url: string, wait: number | null, fresh: boolean): Promise<RouteAnswer> {
+  if (route === "plain") return fetchPlainText(deps, url, fresh);
+  if (route === "plain-html") return fetchPlainHtml(deps, url, fresh);
   const name = baseOf(route);
   const why = missing(deps, name, "fetch");
   if (why !== null) return Promise.resolve({ kind: "error", detail: why });
@@ -146,13 +162,13 @@ function runRoute(deps: Deps, route: RouteName, url: string, wait: number | null
   switch (type) {
     case "bird": return fetchBird(deps, url, xProfileHandle(new URL(url)), name);
     case "browse-x": return fetchBrowseX(deps, url, name);
-    case "tinyfish": return fetchTinyfish(deps, url, name);
-    case "exa": return fetchExa(deps, url, name);
-    case "firecrawl": return fetchFirecrawl(deps, url, isStealth(route), wait, name);
+    case "tinyfish": return fetchTinyfish(deps, url, name, fresh);
+    case "exa": return fetchExa(deps, url, name, fresh);
+    case "firecrawl": return fetchFirecrawl(deps, url, isStealth(route), wait, name, fresh);
     case "browser": return fetchBrowser(deps, url, wait);
-    case "monid": return fetchMonid(deps, url, false, name);
+    case "monid": return fetchMonid(deps, url, false, name, fresh);
     case "alphaxiv": return fetchAlphaxiv(deps, url);
-    case "monid-tinyfish": return fetchMonid(deps, url, true, name);
+    case "monid-tinyfish": return fetchMonid(deps, url, true, name, fresh);
     case "scrapling": case "command": return fetchCommand(deps, name, url);
     default: return Promise.resolve({ kind: "error", detail: "cannot-fetch" });
   }
@@ -194,9 +210,9 @@ export interface RouteRun {
 }
 
 /** Any throw inside a route is that route's failure, never the command's. */
-async function safeRunRoute(deps: Deps, route: RouteName, url: string, wait: number | null): Promise<RouteAnswer> {
+async function safeRunRoute(deps: Deps, route: RouteName, url: string, wait: number | null, fresh: boolean): Promise<RouteAnswer> {
   try {
-    return await runRoute(deps, route, url, wait);
+    return await runRoute(deps, route, url, wait, fresh);
   } catch {
     return { kind: "error", detail: "route-exception" };
   }
@@ -215,7 +231,7 @@ function beforeDeadline(p: Promise<RouteAnswer>, ms: number): Promise<RouteAnswe
 }
 
 /** The route runner: sends outcomes to the machine and runs what it says. */
-export async function runRoutes(deps: Deps, url: string, routes: RouteName[], wait: number | null = null): Promise<RouteRun> {
+export async function runRoutes(deps: Deps, url: string, routes: RouteName[], wait: number | null = null, fresh = false): Promise<RouteRun> {
   const services: Record<string, string> = {};
   for (const r of routes) {
     const t = entryOf(deps, baseOf(r))?.type;
@@ -241,7 +257,7 @@ export async function runRoutes(deps: Deps, url: string, routes: RouteName[], wa
       actor.send({ type: "EXPIRED" });
       continue;
     }
-    const answer = await beforeDeadline(safeRunRoute(routeDeps, route, url, wait), deadline - deps.now());
+    const answer = await beforeDeadline(safeRunRoute(routeDeps, route, url, wait, fresh), deadline - deps.now());
     if (answer === "deadline") {
       cut.abort();
       actor.send({ type: "DEADLINE" });
@@ -807,7 +823,7 @@ export async function fetchOne(deps: Deps, rawUrl: string, o: FetchOptions): Pro
   }
   const plan = planRun(deps, url, o.wait);
   const routes = plan.routes;
-  const run = await runRoutes(deps, rawUrl, routes, o.wait);
+  const run = await runRoutes(deps, rawUrl, routes, o.wait, o.noCache);
   if (run.status !== "ok" || run.page === null || run.via === null) {
     const reason = anyRunnable(deps, routes) ? null
       : o.wait !== null ? "wait-needs-firecrawl-or-browser"

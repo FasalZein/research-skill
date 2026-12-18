@@ -1,0 +1,22 @@
+{
+  "_note": "TinyFish answer for the same URL without ttl, 2026-12-18: its cached copy (v2.9.8, latency_ms 35), trimmed.",
+  "status": 200,
+  "contentType": "application/json",
+  "body": {
+    "results": [
+      {
+        "url": "https://api.github.com/repos/denoland/deno/releases/latest",
+        "final_url": "https://api.github.com/repos/denoland/deno/releases/latest",
+        "title": null,
+        "description": null,
+        "language": null,
+        "author": null,
+        "published_date": null,
+        "latency_ms": 34.875529003329575,
+        "format": "markdown",
+        "text": "{\n  \"url\": \"https://api.github.com/repos/denoland/deno/releases/1\",\n  \"node_id\": \"RE_kwDOB_QrUM4ZAgjI\",\n  \"tag_name\": \"v2.9.8\",\n  \"target_commitish\": \"main\",\n  \"name\": \"v2.9.8\",\n  \"draft\": false,\n  \"prerelease\": false,\n  \"body\": \"Release notes Release notes Release notes Release notes Release notes Release notes Release notes Release notes Release notes Release notes Release notes Release notes Release notes Release notes Release notes Release notes Release notes Release notes Release notes Release notes Release notes Release notes Release notes Release notes Release notes Release notes Release notes Release notes Release notes Release notes Release notes Release notes Release notes Release notes Release notes Release notes Release notes Release notes Release notes Release notes Release notes Release notes Release notes Release notes Release notes Release notes Release notes Release notes Release notes Release notes Release notes Release notes Release notes Release notes Release notes Release notes Release notes Release notes Release notes Release notes \"\n}"
+      }
+    ],
+    "errors": []
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "_note": "Shape of GET https://api.github.com/repos/denoland/deno/releases/latest on 2026-12-18 (gh api: tag v2.9.9), trimmed.",
+  "status": 200,
+  "contentType": "application/json; charset=utf-8",
+  "body": {
+    "url": "https://api.github.com/repos/denoland/deno/releases/2",
+    "node_id": "RE_kwDOB_QrUM4ZAgjI",
+    "tag_name": "v2.9.9",
+    "target_commitish": "main",
+    "name": "v2.9.9",
+    "draft": false,
+    "prerelease": false,
+    "body": "Release notes Release notes Release notes Release notes Release notes Release notes Release notes Release notes Release notes Release notes Release notes Release notes Release notes Release notes Release notes Release notes Release notes Release notes Release notes Release notes Release notes Release notes Release notes Release notes Release notes Release notes Release notes Release notes Release notes Release notes Release notes Release notes Release notes Release notes Release notes Release notes Release notes Release notes Release notes Release notes Release notes Release notes Release notes Release notes Release notes Release notes Release notes Release notes Release notes Release notes Release notes Release notes Release notes Release notes Release notes Release notes Release notes Release notes Release notes Release notes "
+  }
+}

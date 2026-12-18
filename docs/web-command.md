@@ -93,7 +93,7 @@ One JSON file, a public interface (schema: `schema/settings.schema.json`; starte
 - **Kinds.** `papers` and `x` are picked by `web search --kind`; in fetch, an X status or profile link takes `x` and a URL ending `.pdf` takes `pdf`. A kind without its own list uses the profile's.
 - **Providers.** A built-in name changes that provider (its keys, `enabled`, `retryAfterDefault`) and keeps its type; a new name needs a `type` and may not be a built-in step (`plain`, `plain-html`, `firecrawl-stealth`, `cache`). `keys` only for exa, tinyfish, firecrawl and semanticscholar. A name may appear once per list. The file is read once; a file that exists but cannot be read (a folder, no permission) or is not valid JSON is exit 2 naming the path only.
 - **Validation.** An unknown field, a wrong type, a name in an order that is no provider or cannot do that job, a command line without `{url}` / `{query}`: exit 2, one line naming the field (`settings: profiles.research.fetch[0]: "openalex" (type openalex) cannot fetch`).
-- **Built-in steps** stay outside the lists: plain first for a text-like URL, firecrawl-stealth right after firecrawl (only after a block), plain-html last (not for a PDF).
+- **Built-in steps** stay outside the lists: plain first for a text-like or API URL, firecrawl-stealth right after firecrawl (only after a block), plain-html last (not for a PDF).
 
 ## Keys
 
@@ -129,12 +129,28 @@ Each URL is handled alone; several URLs run in parallel, at most 5 at a time, an
 
 ### Route order for one URL
 
-1. **Cache.** A page read less than 60 minutes ago is served from the cache file. `--no-cache` skips this step.
-2. **plain**, first, when the URL looks like text already (path ends in `.md`, `.txt`, `.json`, `.xml`, `.csv`, `.yaml`, `.yml`, or the host is `raw.githubusercontent.com`). The request sends `Accept: text/markdown, text/plain;q=0.9, */*;q=0.5`. When the answer's content type is markdown, plain text or JSON, it is the page and no other route runs.
+1. **Cache.** A page read less than 60 minutes ago is served from the cache file. `--no-cache` skips this step, and every later route asks for a live read (see "Freshness" below).
+2. **plain**, first, when the URL looks like text already (path ends in `.md`, `.txt`, `.json`, `.xml`, `.csv`, `.yaml`, `.yml`, or the host is `raw.githubusercontent.com`) or is an API endpoint (a host named `api.*` such as `api.github.com`, `registry.npmjs.org`, a path under `/api/`, or PyPI's `/pypi/<name>[/<version>]/json`). The request sends `Accept: text/markdown, text/plain;q=0.9, */*;q=0.5`. When the answer's content type is markdown, plain text or JSON, it is the page and no other route runs. A JSON answer that parses is saved and printed with one field per line (2-space indent), so `--grep tag_name` shows that field and its neighbours rather than one minified line.
 3. **The profile's fetch order** for the URL's kind. Default for a page: tinyfish, scrapling, firecrawl (then firecrawl with the stealth proxy, only when an earlier route was **blocked**), exa, monid, browser. An X status or profile link: bird, browse-x, tinyfish, scrapling, monid (bird and browse-x serve X links only; a profile link is `x.com/<handle>` or `twitter.com/<handle>`, one path segment of 1 to 15 letters, digits or `_`, except the page names bird lists — `home`, `explore`, `search`, `notifications`, `messages`, `settings`, `i`, `compose` — and `tos`, `privacy`, `login`, `logout`, `signup`, `about`, `jobs`, `download`, `bookmarks`, `lists`, `communities`, `premium`, `hashtag`, `intent`; bird failing on a profile is `failed`, so the other routes still run). A PDF: tinyfish, exa, firecrawl, monid. Why this order: in the replay TinyFish read 70% of 40 URLs, and Scrapling (free, 1 s) rescued 9 of the 12 TinyFish failures; bird and every non-browser route read X posts, Exa read none.
 4. **plain** with the HTML reduced to text (drop script, style, nav, header and footer elements, then tags; keep link targets), last, so a person with no key and no browser still gets something. Not for a PDF.
 
 A provider that is not set up is not run: `skipped=N` after `tried=` counts the providers of the plan left out, and `web providers` names them.
+
+### Freshness
+
+Remote readers keep caches of their own, and `via=tinyfish` (not `via=cache(...)`) does not mean the page was read just now. Each fetch request says how old a copy the reader may serve: at most 60 minutes, the age of the command's own cache, or none under `--no-cache`.
+
+| Route | Field sent | Default | `--no-cache` | Source |
+| --- | --- | --- | --- | --- |
+| tinyfish, monid-tinyfish | `ttl` (seconds) | 3600 | 0 (live fetch, except for a short list of sites TinyFish never re-fetches) | docs.tinyfish.ai/tinyfetch/how-to/keep-content-fresh.md; `monid inspect -p tinyfish -e /free/fetch` |
+| firecrawl, firecrawl-stealth | `maxAge` (ms) | 3600000 | 0 (always scrapes) | docs.firecrawl.dev/features/fast-scraping |
+| exa | `maxAgeHours` | 1 | 0 (fetches fresh) | exa.ai/docs/reference/get-contents |
+| monid (context.dev) | `maxAgeMs` query field | 3600000 | 0 (always fetches) | `monid inspect -p context.dev -e /web/scrape/markdown` |
+| plain, plain-html | `Cache-Control: no-cache` header | not sent | sent | RFC 9111, 5.2.1.4 |
+
+Without these fields TinyFish serves any cached copy, Firecrawl one up to 2 days old, context.dev one up to 1 day old and Exa its cached copy whenever it has one. With a `ttl` above 0 a site's `Cache-Control: max-age` can make TinyFish accept an older copy (TinyFish docs). Scrapling, browser, bird, browse-x and command providers read the site themselves and get no field.
+
+Why: on 2026-12-18 `web fetch --no-cache https://api.github.com/repos/denoland/deno/releases/latest` gave `"tag_name": "v2.9.8"` via TinyFish in 35 ms (its cached copy), while GitHub and `gh api` gave `v2.9.9`; the same request with `ttl: 0` gave `v2.9.9` in 1.8 s. The command's own cache was not read (`--no-cache` skips it). Since then such an API URL goes to plain HTTP first, and TinyFish gets `ttl`.
 
 ### Route order with --wait MS
 

@@ -9,6 +9,7 @@ description: Search the web and read pages through one command that picks the pr
 
 - Search: `W search "xstate v5 setup" -n 5 --since 2026-01-01 --until 2026-06-30`
 - Fetch (several URLs run in parallel): `W fetch https://stately.ai/docs/setup --grep "createMachine"`
+- Current data (a latest release, a price, a status): `W fetch <url> --no-cache` asks every route for a live read, remote readers' own caches included; without it a page can be an hour old, or older where the site's own cache headers allow it. API URLs (`api.*` hosts, `/api/` paths) are read by plain HTTP first.
 - Fetch and keep a copy for citing: `W fetch <url>... --pin <evidence folder>` saves each page whole into that folder and ends the header with `pin=./evidence/<name>.md`, the path to cite as `([copy](./evidence/<name>.md))`. The cache file behind `file=` is shared and a later read replaces it; the pinned copy stays until a later read of the same URL into the same folder, so pin a re-read (`--wait`, `--no-cache`) into another folder to keep both.
 - Slow or script-heavy page (a regulator register): `W fetch "https://register.fca.org.uk/s/firm?id=001b000000MfF1EAAV" --wait 6000` (only Firecrawl and the browser can wait; the header shows `wait=6000`)
 - What is set up, the settings file path and the order: `W providers`
