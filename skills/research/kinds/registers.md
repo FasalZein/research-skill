@@ -7,6 +7,7 @@ Read before the first search when the brief asks what an official register shows
 **Routes**
 - Register pages render late: `web fetch "<entry url>" --wait 6000 --grep "<field>"`.
 - Dates: a waited read showed dates one day early on one register (the renderer's time zone). Keep the waited read's file, then read again with `--no-cache` and no `--wait`, check that its header shows a `via=` other than `cache(...)`, and compare the raw field in both. Report the value of the unwaited read when it shows the field, and both when they differ.
+- After the newest filing or status you find, run one search for anything newer up to the brief's date (a later filing, notice or correction).
 - Bulk data: many regulators publish a register export (CSV). Fetch it and `--grep` the firm's reference number; it can hold the permissions a rendered page hides.
 
 **Record for each field:** the value, the tab or panel it came from, and the date and time of the read.

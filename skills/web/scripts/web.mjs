@@ -4058,7 +4058,7 @@ import { fileURLToPath } from "node:url";
 
 // src/web/cli.ts
 import { readFileSync as readFileSync4, statSync as statSync3 } from "node:fs";
-import { dirname, join as join6, resolve } from "node:path";
+import { basename as basename2, dirname, join as join6, resolve } from "node:path";
 
 // src/web/numbers.ts
 var MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
@@ -4193,8 +4193,15 @@ function listCounts(quote) {
   }
   return out;
 }
-function numbersNotInQuotes(finding, quotes) {
+function ownCounts(text) {
+  const out = listCounts(text);
+  for (const m of text.matchAll(/\b[Ff]indings?\s+#?\d{1,9}((?:\s*(?:,\s*(?:and\s+)?|and\s+)#?\d{1,9})+)/g))
+    out.add(1 + (m[1].match(/\d{1,9}/g) ?? []).length);
+  return out;
+}
+function numbersNotInQuotes(finding, quotes, own = "") {
   const have = new Set;
+  const derived = new Set([...ownCounts(own)].map(intKey));
   for (const q of quotes)
     for (const k of quoteKeys(q))
       have.add(k);
@@ -4202,9 +4209,13 @@ function numbersNotInQuotes(finding, quotes) {
     for (const n of listCounts(q))
       have.add(intKey(n));
   const missing = [];
-  for (const t of extractNumbers(finding, "counts"))
-    if (!have.has(t.key) && !missing.includes(t.raw.trim()))
-      missing.push(t.raw.trim());
+  for (const t of extractNumbers(finding, "counts")) {
+    if (have.has(t.key) || missing.includes(t.raw.trim()))
+      continue;
+    if (/^\p{L}/u.test(t.raw) && derived.has(t.key))
+      continue;
+    missing.push(t.raw.trim());
+  }
   return missing;
 }
 
@@ -4436,9 +4447,12 @@ function findingIds(lines, fenced, headings) {
   return ids;
 }
 var UNIT_AFTER = String.raw`%|percent\b|[kKmMbBtT]\b|thousand\b|million\b|billion\b|trillion\b|x\b|kg\b|g\b|mg\b|lb\b|GB\b|MB\b|TB\b|ms\b|s\b|h\b|hours?\b|days?\b|weeks?\b|months?\b|years?\b|USD\b|EUR\b|GBP\b|dollars?\b|euros?\b|pounds?\b|per\b|\/`;
+var MONTH_WORDS = String.raw`(?:[Jj]an|[Ff]eb|[Mm]ar|[Aa]pr|[Mm]ay|[Jj]un|[Jj]ul|[Aa]ug|[Ss]ep|[Ss]ept|[Oo]ct|[Nn]ov|[Dd]ec)[a-z]*`;
+var NOT_NAMES = String.raw`(?:In|By|On|From|Since|Until|As|At|For|Of|To|After|Before|During|And|Or|The|A|An|All|Only|Over|Under|About|Around|Nearly|Almost|Approximately|Roughly|Some|Each|Every|Up|Top|Within|Between|With|Without|Total|Just|Than|Is|Are|Was|Were|Has|Have|Had|Findings?|Key|Q[1-4]|H[12]|FY|CY|Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec|January|February|March|April|June|July|August|September|October|November|December)`;
 var NAMED_NUMBERS = new RegExp([
   String.raw`\b(?!\d{1,2}\.\d{1,2}\.(?:19|20)\d{2}\b)v?\d+\.\d+\.\d+(?:[-.+][\w.]+)?\b`,
   String.raw`(?<=\b[A-Z][\p{L}]*[-\s])v?\d+\.\d+\b(?!\.\d)(?!\s*(?:${UNIT_AFTER}))`,
+  String.raw`(?<=(?:\b(?!${NOT_NAMES}\b)(?:[A-Z][\p{L}\p{N}]*[\p{Lu}\p{N}][\p{L}\p{N}]*)|(?<=[\p{L}\p{N},)]\s)(?!${NOT_NAMES}\b)[A-Z][\p{L}\p{N}]*)\s)\d{1,3}\b(?![.,/]\d|\s*[-–]\s*\d|\s+(?:${MONTH_WORDS})\b)(?!\s*(?:${UNIT_AFTER}))`,
   String.raw`\b(?:ISO(?:\/IEC)?|IEC|EN|RFC|NIST(?:\s+SP)?|SP|SOC|PCI(?:\s+DSS)?|IEEE|ECMA|ANSI|BS|FIPS|CWE|CVE)[\s-]+\d[\d.:-]*(?:\(\w+\))*`,
   String.raw`(?<=\b(?:Regulation|Directive|Decision|Reg\.|Dir\.|No\.?)\s*(?:\((?:EU|EC|EEC|Euratom)\)\s*)?)\d{2,4}\/\d{1,5}(?:\/(?:EU|EC|EEC))?\b`,
   String.raw`\b(?:19|20)\d{2}\/\d{1,5}(?:\/[A-Z]{2,4})?\b`,
@@ -4448,7 +4462,7 @@ var NAMED_NUMBERS = new RegExp([
 var DATE_WORDS = String.raw`(?:\d{4}-\d{2}-\d{2}|\d{1,2}\.\d{1,2}\.\d{4}|\d{1,2}\/\d{1,2}\/\d{4}|\d{1,2}\s+[A-Za-z]{3,9}\.?,?\s+\d{4}|[A-Za-z]{3,9}\.?\s+\d{1,2},?\s+\d{4})`;
 var SOURCE_LABELS = new RegExp([
   String.raw`(?<=\b(?!(?:In|By|On|From|Since|Until|As|At|For|Of|To|After|Before|During|And|Or|The|A|An|Q[1-4]|H[12]|FY|CY|Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec|January|February|March|April|June|July|August|September|October|November|December)\b)[A-Z][\p{L}'’-]+(?:\s+et\s+al\.?)?(?:\s+and\s+[A-Z][\p{L}'’-]+)?\s)(?:19|20)\d{2}\b(?![\s-]*(?:%|-\d))(?!\s*(?:${UNIT_AFTER}))`,
-  String.raw`\b(?:key\s+)?findings?\s+#?\d{1,9}(?:\s*(?:,|and|-|–|to)\s*#?\d{1,9})*`,
+  String.raw`\b(?:[Kk]ey\s+)?[Ff]indings?\s+#?\d{1,9}(?:\s*(?:,|and|-|–|to)\s*#?\d{1,9})*`,
   String.raw`\bNo\.\s*\d+`,
   String.raw`(?<=\b(?!(?:In|By|On|From|Since|Until|As|At|For|Of|To|After|Before|During|And|Or|The|A|An)\b)[A-Z][\p{L}\p{N}'’.-]*(?:\s+et\s+al\.?)?\s)\((?:19|20)\d{2}[a-z]?\)`,
   String.raw`\b(?:COM|SWD|C|JOIN)\s*\(\d{4}\)\s*\d+`,
@@ -4464,9 +4478,10 @@ function authored(rest) {
   return rest.replace(/!?\[[^\]\n]*\]\([^)\n]*\)/g, " ").replace(/https?:\/\/\S+/gi, " ");
 }
 var REF_GROUP = /\((?:see |cf\.? )?(?:(?:key )?findings? |KF )?#?\d{1,9}(?:\s*(?:,|-|–|and|to)\s*#?\d{1,9})*\)|\b(?:see|cf\.?)\s+#?\d{1,9}(?:\s*(?:,|-|–|and|to)\s*#?\d{1,9})*/gi;
+var RENDERED = /\b(?:renders?|rendered|rendering|prints?|printed|shows?|showed|shown|displays?|displayed|reads?|spells?|spelled|writes?|wrote|written)\b[^."“\n]{0,40}?["“][^"”\n]{1,40}["”]/gu;
 var ON_DATE = new RegExp(String.raw`\b[Oo]n\s+(${DATE_WORDS})`, "gu");
 function claimText(rest, ids, today) {
-  return rest.replace(ON_DATE, (m, d) => today !== null && extractNumbers(d).some((t) => t.key === "d:" + today) ? " " : m).replace(/^\s*(?:[-*+]|\d{1,9}[.)])\s/, " ").replace(/!?\[[^\]\n]*\]\([^)\n]*\)/g, " ").replace(/https?:\/\/\S+/gi, " ").replace(NAMED_NUMBERS, " ").replace(REF_GROUP, (m) => {
+  return rest.replace(ON_DATE, (m, d) => today !== null && extractNumbers(d).some((t) => t.key === "d:" + today) ? " " : m).replace(/^\s*(?:[-*+]|\d{1,9}[.)])\s/, " ").replace(/!?\[[^\]\n]*\]\([^)\n]*\)/g, " ").replace(/https?:\/\/\S+/gi, " ").replace(NAMED_NUMBERS, " ").replace(RENDERED, " ").replace(REF_GROUP, (m) => {
     const ns = [...m.matchAll(/\d{1,9}/g)].map((x) => Number(x[0]));
     const range = /\d\s*(?:-|–|to)\s*#?\d/.test(m);
     const all = range ? ns.length === 2 && Array.from({ length: Math.max(0, ns[1] - ns[0] + 1) }, (_, i) => ns[0] + i).every((n) => ids.has(n)) : ns.every((n) => ids.has(n));
@@ -4514,7 +4529,7 @@ function checkQuotes(lines, fenced, headings, lookup, today = null) {
     if (quotes.length === 0)
       continue;
     if (u.finding && !OWN.test(authored(rest))) {
-      const missing = numbersNotInQuotes(claimText(rest, ids, today), quotes);
+      const missing = numbersNotInQuotes(claimText(rest, ids, today), quotes, authored(rest));
       if (missing.length > 0)
         items.push({ kind: "number-not-in-quote", line, text: cut("finding states " + missing.join(", ") + " but its quote does not: quote the sentence that holds each, or mark the finding own: with its inputs") });
     }
@@ -6859,6 +6874,40 @@ function makeSavedCopy(env) {
     return file === null ? null : readPage(file);
   };
 }
+function makePinnedCopy(dir) {
+  let index = null;
+  const noFrag = (u) => u.replace(/#.*$/, "");
+  const build = () => {
+    const m = new Map;
+    let names = [];
+    try {
+      names = readdirSync2(dir).filter((n) => n.endsWith(".md"));
+    } catch {
+      names = [];
+    }
+    for (const n of names) {
+      const file = join5(dir, n);
+      try {
+        const h = parseCacheHeader(firstLine(file));
+        if (h === null)
+          continue;
+        const mtime = statSync2(file).mtimeMs;
+        const k = noFrag(h.url);
+        const had = m.get(k);
+        if (!had || had.mtime < mtime)
+          m.set(k, { file, mtime });
+      } catch {}
+    }
+    return m;
+  };
+  return (url) => {
+    index ??= build();
+    const hit = index.get(url) ?? index.get(noFrag(url));
+    if (hit)
+      return readPage(hit.file);
+    return readPage(join5(dir, pinName(url) + ".md"));
+  };
+}
 var PIN_NAME_MAX = 80;
 function pinName(url) {
   let s = url;
@@ -7534,9 +7583,17 @@ function readText(file) {
 function savedPages(env, reportFile) {
   const urls = makeSavedCopy(env);
   const self2 = resolve(reportFile);
+  const stem = basename2(self2).replace(/\.md$/i, "").replace(/(?:\.evidence)?$/, ".evidence");
+  const pinned = [...new Set([stem, basename2(self2) + ".evidence"])].map((d) => makePinnedCopy(join6(dirname(self2), d)));
   return (src) => {
-    if (/^https?:\/\//i.test(src))
+    if (/^https?:\/\//i.test(src)) {
+      for (const p of pinned) {
+        const t = p(src);
+        if (t !== null)
+          return t;
+      }
       return urls(src);
+    }
     const path = src.startsWith("~/") ? join6(env.HOME ?? "~", src.slice(2)) : resolve(dirname(self2), src);
     if (path === self2)
       return { refused: "a report cannot be its own source" };

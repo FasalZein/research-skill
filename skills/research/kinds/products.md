@@ -7,6 +7,7 @@ Read before the first search when the brief asks which product or plan to choose
 **Routes**
 - Pricing page first, then the billing docs for the unit behind each line (per hour, per GB-month, included allowance, overage rate): `web search "<vendor> pricing <unit>" --domain <vendor site>`.
 - Price changes: the changelog or blog, plus the pricing page itself; give the date a change takes effect and whom it covers.
+- After the newest version or price change you find, run one search for anything newer up to the brief's date (an announced change, a deprecation).
 
 **Before you rank, write an eligibility row per option:** does it meet each requirement of the brief as written (dedicated or shared CPU, a daily backup or point-in-time recovery, the named region, always-on or sleeping)? An option that meets a requirement only by a substitute says so in the row.
 

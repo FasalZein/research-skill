@@ -375,6 +375,45 @@ export function makeSavedCopy(env: Record<string, string | undefined>): (url: st
   };
 }
 
+/**
+ * Pinned copies in an evidence folder (final fixes): for a URL, the newest saved copy in dir whose header
+ * names the URL (with or without its #fragment), else the copy at pinName(url).md. Gives the page text, or
+ * null. The folder is listed once per lookup function; a missing folder holds nothing.
+ */
+export function makePinnedCopy(dir: string): (url: string) => string | null {
+  let index: Map<string, { file: string; mtime: number }> | null = null;
+  const noFrag = (u: string) => u.replace(/#.*$/, "");
+  const build = () => {
+    const m = new Map<string, { file: string; mtime: number }>();
+    let names: string[] = [];
+    try {
+      names = readdirSync(dir).filter((n) => n.endsWith(".md"));
+    } catch {
+      names = [];
+    }
+    for (const n of names) {
+      const file = join(dir, n);
+      try {
+        const h = parseCacheHeader(firstLine(file));
+        if (h === null) continue;
+        const mtime = statSync(file).mtimeMs;
+        const k = noFrag(h.url);
+        const had = m.get(k);
+        if (!had || had.mtime < mtime) m.set(k, { file, mtime });
+      } catch {
+        // a file that went away or is no saved copy
+      }
+    }
+    return m;
+  };
+  return (url) => {
+    index ??= build();
+    const hit = index.get(url) ?? index.get(noFrag(url));
+    if (hit) return readPage(hit.file);
+    return readPage(join(dir, pinName(url) + ".md"));
+  };
+}
+
 export function savedCopy(env: Record<string, string | undefined>, url: string): string | null {
   return makeSavedCopy(env)(url);
 }

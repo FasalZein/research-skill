@@ -316,6 +316,10 @@ export function findingIds(lines: string[], fenced: Set<number>, headings: Map<n
 // Words that make the number before them a quantity, not part of a name (Cost 3.4 kg, Price 2025 dollars).
 const UNIT_AFTER = String.raw`%|percent\b|[kKmMbBtT]\b|thousand\b|million\b|billion\b|trillion\b|x\b|kg\b|g\b|mg\b|lb\b|GB\b|MB\b|TB\b|ms\b|s\b|h\b|hours?\b|days?\b|weeks?\b|months?\b|years?\b|USD\b|EUR\b|GBP\b|dollars?\b|euros?\b|pounds?\b|per\b|\/`;
 
+const MONTH_WORDS = String.raw`(?:[Jj]an|[Ff]eb|[Mm]ar|[Aa]pr|[Mm]ay|[Jj]un|[Jj]ul|[Aa]ug|[Ss]ep|[Ss]ept|[Oo]ct|[Nn]ov|[Dd]ec)[a-z]*`;
+// Capitalised words that are no name: function words, months, and words that lead a figure.
+const NOT_NAMES = String.raw`(?:In|By|On|From|Since|Until|As|At|For|Of|To|After|Before|During|And|Or|The|A|An|All|Only|Over|Under|About|Around|Nearly|Almost|Approximately|Roughly|Some|Each|Every|Up|Top|Within|Between|With|Without|Total|Just|Than|Is|Are|Was|Were|Has|Have|Had|Findings?|Key|Q[1-4]|H[12]|FY|CY|Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec|January|February|March|April|June|July|August|September|October|November|December)`;
+
 /**
  * Numbers that are part of a name, not figures (rule i): a version of three or more parts (Bun 1.4.4,
  * effect 4.2.1, v2.0.1), a two-part version right after a capitalised name (Gemini 1.5 Pro, Claude 3.5,
@@ -327,6 +331,11 @@ export const NAMED_NUMBERS = new RegExp(
   [
     String.raw`\b(?!\d{1,2}\.\d{1,2}\.(?:19|20)\d{2}\b)v?\d+\.\d+\.\d+(?:[-.+][\w.]+)?\b`,
     String.raw`(?<=\b[A-Z][\p{L}]*[-\s])v?\d+\.\d+\b(?!\.\d)(?!\s*(?:${UNIT_AFTER}))`,
+    // final fixes: a model or product number of one to three digits right after a name (ChatQA 2, Llama 4,
+    // Claude 3 Opus), not after a function word, a month or a sentence word that leads a figure (In 2, Over 300).
+    // A plain capitalised word counts only inside a sentence (Reported 7 deaths. is a figure); a name with a
+    // capital or digit inside, or in capitals (ChatQA, PMLR), counts anywhere.
+    String.raw`(?<=(?:\b(?!${NOT_NAMES}\b)(?:[A-Z][\p{L}\p{N}]*[\p{Lu}\p{N}][\p{L}\p{N}]*)|(?<=[\p{L}\p{N},)]\s)(?!${NOT_NAMES}\b)[A-Z][\p{L}\p{N}]*)\s)\d{1,3}\b(?![.,/]\d|\s*[-–]\s*\d|\s+(?:${MONTH_WORDS})\b)(?!\s*(?:${UNIT_AFTER}))`,
     String.raw`\b(?:ISO(?:\/IEC)?|IEC|EN|RFC|NIST(?:\s+SP)?|SP|SOC|PCI(?:\s+DSS)?|IEEE|ECMA|ANSI|BS|FIPS|CWE|CVE)[\s-]+\d[\d.:-]*(?:\(\w+\))*`,
     String.raw`(?<=\b(?:Regulation|Directive|Decision|Reg\.|Dir\.|No\.?)\s*(?:\((?:EU|EC|EEC|Euratom)\)\s*)?)\d{2,4}\/\d{1,5}(?:\/(?:EU|EC|EEC))?\b`,
     String.raw`\b(?:19|20)\d{2}\/\d{1,5}(?:\/[A-Z]{2,4})?\b`,
@@ -347,7 +356,7 @@ const DATE_WORDS = String.raw`(?:\d{4}-\d{2}-\d{2}|\d{1,2}\.\d{1,2}\.\d{4}|\d{1,
 const SOURCE_LABELS = new RegExp(
   [
     String.raw`(?<=\b(?!(?:In|By|On|From|Since|Until|As|At|For|Of|To|After|Before|During|And|Or|The|A|An|Q[1-4]|H[12]|FY|CY|Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec|January|February|March|April|June|July|August|September|October|November|December)\b)[A-Z][\p{L}'’-]+(?:\s+et\s+al\.?)?(?:\s+and\s+[A-Z][\p{L}'’-]+)?\s)(?:19|20)\d{2}\b(?![\s-]*(?:%|-\d))(?!\s*(?:${UNIT_AFTER}))`,
-    String.raw`\b(?:key\s+)?findings?\s+#?\d{1,9}(?:\s*(?:,|and|-|–|to)\s*#?\d{1,9})*`,
+    String.raw`\b(?:[Kk]ey\s+)?[Ff]indings?\s+#?\d{1,9}(?:\s*(?:,|and|-|–|to)\s*#?\d{1,9})*`,
     String.raw`\bNo\.\s*\d+`,
     String.raw`(?<=\b(?!(?:In|By|On|From|Since|Until|As|At|For|Of|To|After|Before|During|And|Or|The|A|An)\b)[A-Z][\p{L}\p{N}'’.-]*(?:\s+et\s+al\.?)?\s)\((?:19|20)\d{2}[a-z]?\)`,
     String.raw`\b(?:COM|SWD|C|JOIN)\s*\(\d{4}\)\s*\d+`,
@@ -374,6 +383,9 @@ function authored(rest: string): string {
 // finding 10000.
 const REF_GROUP = /\((?:see |cf\.? )?(?:(?:key )?findings? |KF )?#?\d{1,9}(?:\s*(?:,|-|–|and|to)\s*#?\d{1,9})*\)|\b(?:see|cf\.?)\s+#?\d{1,9}(?:\s*(?:,|-|–|and|to)\s*#?\d{1,9})*/gi;
 
+/** final fixes: a note on how a page prints something (renders the exponent as "1025"): the quoted string is what the page shows, not a figure. */
+const RENDERED = /\b(?:renders?|rendered|rendering|prints?|printed|shows?|showed|shown|displays?|displayed|reads?|spells?|spelled|writes?|wrote|written)\b[^."“\n]{0,40}?["“][^"”\n]{1,40}["”]/gu;
+
 /** "on <date>" where the date is the day the report was written: when the fact was read, not a claim. */
 const ON_DATE = new RegExp(String.raw`\b[Oo]n\s+(${DATE_WORDS})`, "gu");
 
@@ -385,6 +397,7 @@ function claimText(rest: string, ids: Set<number>, today: string | null): string
     .replace(/!?\[[^\]\n]*\]\([^)\n]*\)/g, " ")
     .replace(/https?:\/\/\S+/gi, " ")
     .replace(NAMED_NUMBERS, " ")
+    .replace(RENDERED, " ")
     .replace(REF_GROUP, (m) => {
       const ns = [...m.matchAll(/\d{1,9}/g)].map((x) => Number(x[0]));
       const range = /\d\s*(?:-|–|to)\s*#?\d/.test(m);
@@ -437,7 +450,7 @@ export function checkQuotes(lines: string[], fenced: Set<number>, headings: Map<
     }
     if (quotes.length === 0) continue;
     if (u.finding && !OWN.test(authored(rest))) {
-      const missing = numbersNotInQuotes(claimText(rest, ids, today), quotes);
+      const missing = numbersNotInQuotes(claimText(rest, ids, today), quotes, authored(rest));
       if (missing.length > 0) items.push({ kind: "number-not-in-quote", line, text: cut("finding states " + missing.join(", ") + " but its quote does not: quote the sentence that holds each, or mark the finding own: with its inputs") });
     }
     const sources = sourcesOf(rest);

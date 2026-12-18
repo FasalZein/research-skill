@@ -17,11 +17,11 @@ Time is seldom the reason to stop.
 - A focused answer holds when a second independent source agrees; a reprint, a syndicated copy and a page that cites the first source count as the first source. A multi-angle question gets one pass per independent angle.
 - When sources conflict, record the conflict as a finding.
 - A fact that can change carries its date. A brief's as-of date bounds the answer: a fact later than it goes under a heading `After <date>`, and a recommendation names only versions, prices and events that existed on that date.
-- A finding that something does not exist names the register, index or search that would show it, and what that returned.
+- A finding that a source lacks something reads "not found in <where>": it names the page, register or index and the search terms it looked with, the second route tried, and what each returned.
 
 **4. Write the report.**
 - Each finding under `## Key Findings` is one numbered item: `1. <finding> [<title>](<url>) quote: "<words as the page has them>"`. Copy the whole sentence with its conditions and the base of its number. Each number and date the finding states stands in its quote; your own arithmetic or inference, or a figure from elsewhere, is marked `own:` with its inputs.
-- Every source is a page you fetched in this run or a file on this machine. Save the output of a command that a finding rests on to a folder named `<report name>.evidence/` beside the report, and quote from that file.
+- Every source is a page you fetched in this run or a file on this machine. Fetch with `--pin` and that evidence folder, so `W check` reads the page you read; cite the URL as before. Save the output of a command that a finding rests on to a folder named `<report name>.evidence/` beside the report, and quote from that file.
 - Write the TL;DR last: each sentence keeps the scope its findings have.
 - Tick a Brief check line by ending it with the numbers of the findings that answer it, or with `gap`: `- [x] offer price: Key Findings 1, 4`. A `gap` line has a Gap pass row whose Open item starts with the line's words: `- [x] D4 valuation: gap` beside `| D4 valuation | ... |`.
 
