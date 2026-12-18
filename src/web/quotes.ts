@@ -105,7 +105,7 @@ export function tooShort(quote: string): boolean {
 }
 
 const QUOTE_MAX = 300;
-function cut(s: string, n = QUOTE_MAX): string {
+function cutText(s: string, n = QUOTE_MAX): string {
   const one = s.replace(/\s+/g, " ").trim();
   return one.length > n ? one.slice(0, n - 1) + "\u2026" : one;
 }
@@ -415,7 +415,9 @@ function claimText(rest: string, ids: Set<number>, today: string | null): string
     .replace(/\b(?:read|accessed|retrieved|fetched|checked)(?: on)?:?\s+(?:\d{4}-\d{2}-\d{2}|\d{1,2}\s+[A-Za-z]{3,9}\.?,?\s+\d{4}|[A-Za-z]{3,9}\.?\s+\d{1,2},?\s+\d{4})(?:[ T]\d{1,2}:\d{2}(?::\d{2})?\s*(?:UTC|Z)?)?/gi, " ");
 }
 
-export function checkQuotes(lines: string[], fenced: Set<number>, headings: Map<number, { level: number; title: string }>, lookup: Lookup, today: string | null = null): QuoteResult {
+export function checkQuotes(lines: string[], fenced: Set<number>, headings: Map<number, { level: number; title: string }>, lookup: Lookup, today: string | null = null, mask: (s: string) => string = (s) => s): QuoteResult {
+  // Each diagnostic is masked before it is cut; the quotes themselves are compared as written.
+  const cut = (s: string, n?: number) => cutText(mask(s), n);
   const items: QuoteItem[] = [];
   let found = 0;
   let total = 0;
