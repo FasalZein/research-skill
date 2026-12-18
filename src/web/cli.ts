@@ -10,6 +10,13 @@ import { lastLine, NO_PROVIDER_MESSAGE, renderSearch, runSearch, searchOrder, sh
 import { type Deps, SEARCH_PROVIDERS, type SearchProvider } from "./types.ts";
 import { planRoutes } from "./fetch.ts";
 
+/**
+ * Characters fetch prints when --max-chars is not given. Measured on the 24 runs of the 2026-12-18 benchmark:
+ * half of 900 quoted passages end within the first 4,000 characters of their page, and the rest were reached
+ * through the saved file or --grep; 4,000 prints 44% of what 12,000 printed.
+ */
+export const FETCH_PRINT_DEFAULT = 4000;
+
 export interface Io {
   out(s: string): void;
   err(s: string): void;
@@ -169,7 +176,7 @@ async function cmdFetch(deps: Deps, io: Io, args: string[]): Promise<number> {
     grep = { text: grepRaw, re };
   }
   const o: FetchOptions = {
-    maxChars: maxRaw === undefined ? 12000 : intIn("fetch", "--max-chars", maxRaw, 1, 100_000_000),
+    maxChars: maxRaw === undefined ? FETCH_PRINT_DEFAULT : intIn("fetch", "--max-chars", maxRaw, 1, 100_000_000),
     full: p.opts.has("--full"),
     grep,
     noCache: p.opts.has("--no-cache"),

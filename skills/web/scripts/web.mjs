@@ -5508,6 +5508,8 @@ function renderSearch(r) {
 }
 
 // src/web/cli.ts
+var FETCH_PRINT_DEFAULT = 4000;
+
 class UsageError extends Error {
 }
 var USAGE = `usage:
@@ -5660,7 +5662,7 @@ async function cmdFetch(deps, io, args) {
     grep = { text: grepRaw, re };
   }
   const o = {
-    maxChars: maxRaw === undefined ? 12000 : intIn("fetch", "--max-chars", maxRaw, 1, 1e8),
+    maxChars: maxRaw === undefined ? FETCH_PRINT_DEFAULT : intIn("fetch", "--max-chars", maxRaw, 1, 1e8),
     full: p.opts.has("--full"),
     grep,
     noCache: p.opts.has("--no-cache"),

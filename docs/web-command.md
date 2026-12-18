@@ -116,14 +116,14 @@ This is the one lifecycle of the command. Write it as an XState 5 machine: one t
 ### Output for one URL
 
 ```
-# web fetch status=ok url=<the URL as given> via=tinyfish tried=plain:403 chars=12000/48211 truncated=yes title="<title>" file=<cache path>
+# web fetch status=ok url=<the URL as given> via=tinyfish tried=plain:403 chars=4000/48211 truncated=yes title="<title>" file=<cache path>
 <text, cut at --max-chars>
-[cut at 12000 of 48211 characters. The whole page is in the file above; read it there or use --grep.]
+[cut at 4000 of 48211 characters. The whole page is in the file above; read it there or use --grep.]
 ```
 
 - With `--wait MS` the header gains `wait=MS` after `via=` (after `url=` when the status is not ok), and so does the cache file's first line. A cache hit shows the wait the page was read with.
 - `url=<the URL as given>` is the second field of every fetch header line (ok, blocked, missing, failed).
-- `--max-chars` default 12,000. `--full` prints the whole page.
+- `--max-chars` default 4,000. `--full` prints the whole page. Why 4,000: in the 24 runs of the 2026-12-18 benchmark, half of 900 quoted passages ended within the first 4,000 characters of their page (68% within 12,000, the earlier default); the rest were reached through the saved file or `--grep` at either default. 4,000 prints 44% of the characters 12,000 printed over the same 731 fetches. Measurement: research-skill v1 BUILD.md.
 - `--grep PATTERN` (a JavaScript regular expression, case-insensitive) prints only matching lines with 2 lines of context, and the header gains `matches=<k>`. When no line matches, the pattern is tried once more across line breaks: on each run of 3 adjacent non-empty lines (blank lines skipped) with every run of whitespace made one space, a match starting in the first of them, so a phrase split by a hard wrap (SEC filings are saved that way) is found. Each such match prints with 100 characters of context on both sides (about 2 non-empty lines: the median non-empty line in 194 cached pages is 51 characters), groups split by `--` as for lines, after the line `[no line matched; these matches cross line breaks (whitespace joined to one space)]`; `matches=` counts the matches shown. When any line matches, the output is the line form alone. When the pattern as a regular expression matches nothing in either form, or is not a valid regular expression (not a usage error), it is read once more as plain text, case-insensitive, by line and then across line breaks, and the output starts with `[no regular-expression match; the pattern was read as plain text]`, so `--grep 'between $70'` finds "between $70.00"; `matches=0` means the plain text is not in the page either. Output past `--max-chars` is cut with a line that gives the match count and says to narrow the pattern. Zero matches is exit 0 with `matches=0` and the page's size in the header, so "no match" and "no page" look different.
 - A cache hit prints `via=cache(<provider that first read it>)`.
 - Status `blocked`, `missing` or `failed`: the header line alone, with `tried=` listing every route and its outcome. For `blocked` add one line: `Every route was tried. Record this source as blocked, with the tried list.`

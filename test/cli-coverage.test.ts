@@ -154,3 +154,12 @@ test("the cross-line grep pass finds a phrase broken over two lines, and counts 
   const e = grepWrapped("one two\nthree four\n", /q*|two three/);
   expect(e.matches).toBe(0);
 });
+
+test("fetch prints the first 4,000 characters by default and saves the whole page (measured default, BUILD.md of research-skill v1)", async () => {
+  const body = "<html><body><main>" + Array.from({ length: 400 }, (_, i) => `<p>Sentence number ${i} of a long page about one topic.</p>`).join("") + "</main></body></html>";
+  const f = fakeDeps({ on: () => text(body) });
+  const r = await web(f, "fetch", "https://example.org/long");
+  expect(r.code).toBe(0);
+  expect(r.out).toMatch(/chars=4000\/\d+ truncated=yes/);
+  expect(r.out).toContain("[cut at 4000 of");
+});
