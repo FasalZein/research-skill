@@ -2,7 +2,7 @@
 // of that source (spec "check"); rule i: its numbers and dates stand in that quote. Pure: report lines plus a lookup "source -> saved text or null" in, items out.
 
 import { extractNumbers, numbersNotInQuotes } from "./numbers.ts";
-import { allIn, parseAnswer } from "./refs.ts";
+import { allIn, parseAnswer, parseRefs, type Parsed } from "./refs.ts";
 
 /**
  * Saved text of a source as written in the report (a URL or a local path); null when there is none;
@@ -202,8 +202,8 @@ export function extractQuotes(text: string): { quotes: string[]; rest: string } 
     const q = end === -1 ? seg : seg.slice(0, end);
     // Several quoted sentences after one quote: are several quotes, each looked up on its own. An empty
     // part of a joined quote ("valid" and "") stays a quote, so rule h reports it as too short.
-    const joined = q.split(JOIN);
-    quotes.push(...(joined.length > 1 ? joined : joined.filter((p) => p.trim() !== "")));
+    // A separately marked empty quote (quote: "") is a quote too (release review finding 18).
+    quotes.push(...q.split(JOIN));
     rest += text.slice(pos, s.at) + " ";
     pos = s.body + (end === -1 ? seg.length : end + 1);
   });
@@ -321,7 +321,7 @@ const UNIT_AFTER = String.raw`%|percent\b|[kKmMbBtT]\b|thousand\b|million\b|bill
 
 const MONTH_WORDS = String.raw`(?:[Jj]an|[Ff]eb|[Mm]ar|[Aa]pr|[Mm]ay|[Jj]un|[Jj]ul|[Aa]ug|[Ss]ep|[Ss]ept|[Oo]ct|[Nn]ov|[Dd]ec)[a-z]*`;
 // Capitalised words that are no name: function words, months, and words that lead a figure.
-const NOT_NAMES = String.raw`(?:In|By|On|From|Since|Until|As|At|For|Of|To|After|Before|During|And|Or|The|A|An|All|Only|Over|Under|About|Around|Nearly|Almost|Approximately|Roughly|Some|Each|Every|Up|Top|Within|Between|With|Without|Total|Just|Than|Is|Are|Was|Were|Has|Have|Had|Findings?|Key|Q[1-4]|H[12]|FY|CY|Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec|January|February|March|April|June|July|August|September|October|November|December)`;
+const NOT_NAMES = String.raw`(?:In|By|On|From|Since|Until|As|At|For|Of|To|After|Before|During|And|Or|The|A|An|All|Only|Over|Under|About|Around|Nearly|Almost|Approximately|Roughly|Some|Each|Every|Up|Top|Within|Between|With|Without|Total|Just|Than|Is|Are|Was|Were|Has|Have|Had|Findings?|Key|KF|USD|EUR|GBP|Q[1-4]|H[12]|FY|CY|Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec|January|February|March|April|June|July|August|September|October|November|December)`;
 
 /**
  * Numbers that are part of a name, not figures (rule i): a version of three or more parts (Bun 1.4.4,
@@ -333,7 +333,7 @@ const NOT_NAMES = String.raw`(?:In|By|On|From|Since|Until|As|At|For|Of|To|After|
 export const NAMED_NUMBERS = new RegExp(
   [
     String.raw`\b(?!\d{1,2}\.\d{1,2}\.(?:19|20)\d{2}\b)v?\d+\.\d+\.\d+(?:[-.+][\w.]+)?\b`,
-    String.raw`(?<=\b[A-Z][\p{L}]*[-\s])v?\d+\.\d+\b(?!\.\d)(?!\s*(?:${UNIT_AFTER}))`,
+    String.raw`(?<=\b[A-Z][\p{L}]*[-\s])(?<!\b(?:USD|EUR|GBP)\s)v?\d+\.\d+\b(?!\.\d)(?!\s*(?:${UNIT_AFTER}))`,
     // final fixes: a model or product number of one to three digits right after a name (ChatQA 2, Llama 4,
     // Claude 3 Opus), not after a function word, a month or a sentence word that leads a figure (In 2, Over 300).
     // A plain capitalised word counts only inside a sentence (Reported 7 deaths. is a figure); a name with a
@@ -380,17 +380,47 @@ function authored(rest: string): string {
   return rest.replace(/!?\[[^\]\n]*\]\([^)\n]*\)/g, " ").replace(/https?:\/\/\S+/gi, " ");
 }
 
-// A reference to findings: in parentheses, after "see"/"cf.", or named in words ("finding 7", "Key Findings
-// 2 and 4"). It is read with the Brief check answer grammar (refs.ts) and removed only when every ID it
-// names is a finding of the report, so "(10000)" stays a figure when there is no finding 10000, and a
-// backwards range ("(5-3)") or a reference to findings the report lacks ("findings 99 and 100") stays too.
-const REF_GROUP = /\((?:see |cf\.? )?(?:(?:key )?findings? |KF )?#?\d{1,9}(?:\s*(?:,|-|–|and|to)\s*#?\d{1,9})*\)|\b(?:see|cf\.?)\s+#?\d{1,9}(?:\s*(?:,|-|–|and|to)\s*#?\d{1,9})*|\b(?:key\s+)?findings?\s+#?\d{1,9}(?:\s*(?:,|and|-|–|to)\s*#?\d{1,9})*/gi;
+// Where a reference to findings may start: a parenthesis not glued to a word ("(1 & 2)", not the "(1)" of
+// "53(1)"), "see"/"cf." before an ID, or a finding word before an ID ("finding 7", "Key Findings 2 and 4", "KF 3").
+const REF_START = /(?<![\p{L}\p{N}])(?:\(|(?:see|cf\.?)\s+(?=#?\d)|(?=(?:key\s+(?:findings?|claims?)|findings?|KF)\s*#?\d))/giu;
 
-/** True when a REF_GROUP match names only findings the report has. */
-function refersToFindings(m: string, ids: Set<number>): boolean {
-  const inner = m.replace(/^\(\s*/, "").replace(/\s*\)$/, "").replace(/^(?:see|cf\.?)\s+/i, "");
-  const r = parseAnswer(inner);
-  return r !== null && r !== "malformed" && !r.refs.gap && inner.slice(r.end).trim() === "" && (r.refs.numbers.size > 0 || r.refs.ranges.length > 0) && allIn(r.refs, ids);
+/** True when the references name at least one ID, no gap, and only findings the report has. */
+function namesFindings(r: { refs: Parsed } | "malformed" | null, ids: Set<number>): r is { refs: Parsed; end: number } {
+  return r !== null && r !== "malformed" && !r.refs.gap && (r.refs.numbers.size > 0 || r.refs.ranges.length > 0) && allIn(r.refs, ids);
+}
+
+/**
+ * The text with its references to findings taken out (rule i). Each is read with the Brief check answer
+ * grammar (refs.ts: "(1 & 2)", "(1; 2)", "(1—2)", "finding 2 and 4", "KF 3"), before names are taken out, and
+ * removed only when every ID it names is a finding of the report: "(10000)" stays a figure when there is no
+ * finding 10000, and so do a backwards range ("(5-3)") and "KF 99" when the report lacks finding 99.
+ */
+function withoutRefs(text: string, ids: Set<number>): string {
+  let out = "";
+  let from = 0;
+  REF_START.lastIndex = 0;
+  for (let m = REF_START.exec(text); m !== null; m = REF_START.exec(text)) {
+    if (m.index < from) continue;
+    let end = -1;
+    if (m[0] === "(") {
+      const close = text.indexOf(")", m.index);
+      const inner = close === -1 ? "" : text.slice(m.index + 1, close).replace(/^\s*(?:see|cf\.?)\s+/i, "");
+      const r = close === -1 ? null : parseAnswer(inner);
+      if (namesFindings(r, ids) && inner.slice(r.end).trim() === "") end = close + 1;
+    } else {
+      const at = m.index + m[0].length;
+      const r = parseRefs(text.slice(at), true);
+      if (namesFindings(r, ids)) end = at + r.end;
+    }
+    if (end === -1) {
+      if (m[0] === "") REF_START.lastIndex++;
+      continue;
+    }
+    out += text.slice(from, m.index) + " ";
+    from = end;
+    REF_START.lastIndex = end;
+  }
+  return out + text.slice(from);
 }
 
 /** final fixes: a note on how a page prints something (renders the exponent as "1025"): the quoted string is what the page shows, not a figure. */
@@ -401,14 +431,15 @@ const ON_DATE = new RegExp(String.raw`\b[Oo]n\s+(${DATE_WORDS})`, "gu");
 
 /** The claim text of a finding for rule i: no list marker, quotes, links, URLs, paths, finding references or read dates. */
 function claimText(rest: string, ids: Set<number>, today: string | null): string {
-  return rest
+  const plain = rest
     .replace(ON_DATE, (m, d: string) => (today !== null && extractNumbers(d).some((t) => t.key === "d:" + today) ? " " : m))
     .replace(/^\s*(?:[-*+]|\d{1,9}[.)])\s/, " ")
     .replace(/!?\[[^\]\n]*\]\([^)\n]*\)/g, " ")
-    .replace(/https?:\/\/\S+/gi, " ")
+    .replace(/https?:\/\/\S+/gi, " ");
+  // Finding references before names: "KF 2" is a reference when finding 2 exists, a figure when not.
+  return withoutRefs(plain, ids)
     .replace(NAMED_NUMBERS, " ")
     .replace(RENDERED, " ")
-    .replace(REF_GROUP, (m) => (refersToFindings(m, ids) ? " " : m))
     .replace(/\barXiv:?\s*\d{4}\.\d{4,5}(?:v\d+)?\b|\b10\.\d{4,9}\/\S+/gi, " ") // arXiv IDs (named as such) and DOIs name a source
     .replace(SOURCE_LABELS, " ")
     .replace(/(^|[\s(`])(?:~|\.{1,2})?\/[^\s`)]+/g, "$1 ")
