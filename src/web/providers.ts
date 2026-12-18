@@ -419,12 +419,28 @@ function providerError(r: HttpResult): RouteAnswer | null {
   return null;
 }
 
-export async function fetchTinyfish(deps: Deps, url: string, provider = "tinyfish"): Promise<RouteAnswer> {
+/**
+ * The oldest copy, in seconds, a remote reader may serve from its own cache: the age of the command's own
+ * cache (CACHE_TTL_MS in fetch.ts), or 0 under --no-cache (a live read). Without it TinyFish serves any cached
+ * copy (docs.tinyfish.ai/tinyfetch/how-to/keep-content-fresh.md), Firecrawl one up to 2 days old
+ * (docs.firecrawl.dev/features/fast-scraping), context.dev one up to 1 day old (monid inspect), and Exa its
+ * cache whenever it has one (exa.ai/docs/reference/get-contents, maxAgeHours). Seen 2026-12-18: TinyFish gave
+ * an old GitHub release (v2.9.8) under --no-cache in 35 ms; with ttl 0 it gave the current one (v2.9.9).
+ */
+export const READER_MAX_AGE_S = 3600;
+
+/** The reader's maximum age for one call: 0 for a fresh read (--no-cache), else READER_MAX_AGE_S. */
+export function readerMaxAge(fresh: boolean): number {
+  return fresh ? 0 : READER_MAX_AGE_S;
+}
+
+export async function fetchTinyfish(deps: Deps, url: string, provider = "tinyfish", fresh = false): Promise<RouteAnswer> {
   const r = await withKey(deps, provider, deps.fetchTimeoutMs, (key, d) =>
     httpCall(d, "https://api.fetch.tinyfish.ai", {
       method: "POST",
       headers: { "X-API-Key": key ?? "", "Content-Type": "application/json" },
-      body: JSON.stringify({ urls: [url], format: "markdown", links: false, image_links: false }),
+      // ttl: seconds; 0 asks for a live fetch (docs.tinyfish.ai/tinyfetch/how-to/keep-content-fresh.md).
+      body: JSON.stringify({ urls: [url], format: "markdown", links: false, image_links: false, ttl: readerMaxAge(fresh) }),
     }, deps.fetchTimeoutMs));
   const err = providerError(r);
   if (err) return err;
@@ -442,12 +458,13 @@ export async function fetchTinyfish(deps: Deps, url: string, provider = "tinyfis
   return { kind: "error", detail: "provider-error" };
 }
 
-export async function fetchExa(deps: Deps, url: string, provider = "exa"): Promise<RouteAnswer> {
+export async function fetchExa(deps: Deps, url: string, provider = "exa", fresh = false): Promise<RouteAnswer> {
   const r = await withKey(deps, provider, deps.fetchTimeoutMs, (key, d) =>
     httpCall(d, "https://api.exa.ai/contents", {
       method: "POST",
       headers: { "x-api-key": key ?? "", "Content-Type": "application/json" },
-      body: JSON.stringify({ urls: [url], text: true }),
+      // maxAgeHours: 0 fetches fresh content (exa.ai/docs/reference/get-contents).
+      body: JSON.stringify({ urls: [url], text: true, maxAgeHours: readerMaxAge(fresh) / 3600 }),
     }, deps.fetchTimeoutMs));
   const err = providerError(r);
   if (err) return err;
@@ -462,8 +479,9 @@ export async function fetchExa(deps: Deps, url: string, provider = "exa"): Promi
   return { kind: "error", detail: "provider-error" };
 }
 
-export async function fetchFirecrawl(deps: Deps, url: string, stealth: boolean, wait: number | null, provider = "firecrawl"): Promise<RouteAnswer> {
-  const payload: Record<string, unknown> = { url, formats: ["markdown"], onlyMainContent: true };
+export async function fetchFirecrawl(deps: Deps, url: string, stealth: boolean, wait: number | null, provider = "firecrawl", fresh = false): Promise<RouteAnswer> {
+  // maxAge: milliseconds; 0 always scrapes (docs.firecrawl.dev/features/fast-scraping).
+  const payload: Record<string, unknown> = { url, formats: ["markdown"], onlyMainContent: true, maxAge: readerMaxAge(fresh) * 1000 };
   if (wait !== null) payload.waitFor = wait;
   if (stealth) payload.proxy = "stealth";
   const r = await withKey(deps, provider, deps.fetchTimeoutMs, (key, d) =>
@@ -491,16 +509,35 @@ export async function fetchFirecrawl(deps: Deps, url: string, stealth: boolean, 
 const UA = "Mozilla/5.0 (compatible; web-fetch/1.0; +https://github.com/)";
 const TEXT_TYPES = /^(text\/markdown|text\/x-markdown|text\/plain|application\/json|text\/csv|application\/x-yaml|text\/yaml|application\/yaml|application\/xml|text\/xml)/i;
 
+/**
+ * A JSON answer printed with one field per line (2-space indent), so --grep shows the matching field and its
+ * neighbours, not one minified line (GitHub's API answers on one line of 100 KB). Any other body, or JSON that
+ * does not parse, stays as sent.
+ */
+export function indentJson(body: string, contentType: string): string {
+  if (!/^application\/([\w.+-]*\+)?json\b/i.test(contentType.trim())) return body;
+  try {
+    return JSON.stringify(JSON.parse(body), null, 2);
+  } catch {
+    return body;
+  }
+}
+
 /** Step 3: a text-like URL. Only a markdown, plain text or JSON answer counts as the page. */
-export async function fetchPlainText(deps: Deps, url: string): Promise<RouteAnswer> {
+/** Request headers of the plain routes: under --no-cache a shared cache on the way must check with the site (RFC 9111, 5.2.1.4). */
+function plainHeaders(accept: string, fresh: boolean): Record<string, string> {
+  return fresh ? { Accept: accept, "User-Agent": UA, "Cache-Control": "no-cache" } : { Accept: accept, "User-Agent": UA };
+}
+
+export async function fetchPlainText(deps: Deps, url: string, fresh = false): Promise<RouteAnswer> {
   const r = await httpCall(deps, url, {
-    headers: { Accept: "text/markdown, text/plain;q=0.9, */*;q=0.5", "User-Agent": UA },
+    headers: plainHeaders("text/markdown, text/plain;q=0.9, */*;q=0.5", fresh),
     redirect: "follow",
   }, deps.fetchTimeoutMs);
   if (r.kind !== "response") return r.kind === "timeout" ? r : { kind: "error", detail: r.detail };
   const ok = r.status >= 200 && r.status < 300;
   if (ok && !TEXT_TYPES.test(r.contentType)) return { kind: "error", detail: "not-text" };
-  return { kind: "page", status: r.status, text: ok ? r.body : r.body.slice(0, 2999), title: "", contentType: r.contentType };
+  return { kind: "page", status: r.status, text: ok ? indentJson(r.body, r.contentType) : r.body.slice(0, 2999), title: "", contentType: r.contentType };
 }
 
 /** Text, markdown, JSON, XML or HTML. Anything else (images, archives, octet-stream) is not a page. */
@@ -509,9 +546,9 @@ export function isTextType(contentType: string): boolean {
 }
 
 /** Step 9: any page, HTML reduced to text. */
-export async function fetchPlainHtml(deps: Deps, url: string): Promise<RouteAnswer> {
+export async function fetchPlainHtml(deps: Deps, url: string, fresh = false): Promise<RouteAnswer> {
   const r = await httpCall(deps, url, {
-    headers: { Accept: "text/html, text/markdown;q=0.9, */*;q=0.5", "User-Agent": UA },
+    headers: plainHeaders("text/html, text/markdown;q=0.9, */*;q=0.5", fresh),
     redirect: "follow",
   }, deps.fetchTimeoutMs);
   if (r.kind !== "response") return r.kind === "timeout" ? r : { kind: "error", detail: r.detail };
@@ -628,10 +665,11 @@ export async function searchMonid(deps: Deps, provider: string, q: SearchRequest
 }
 
 /** Monid context.dev /web/scrape/markdown, or tinyfish /free/fetch for the monid-tinyfish type. */
-export async function fetchMonid(deps: Deps, url: string, free: boolean, provider = free ? "monid-tinyfish" : "monid"): Promise<RouteAnswer> {
+export async function fetchMonid(deps: Deps, url: string, free: boolean, provider = free ? "monid-tinyfish" : "monid", fresh = false): Promise<RouteAnswer> {
+  // Freshness fields from `monid inspect` (2026-12-18): tinyfish ttl in seconds, context.dev maxAgeMs; 0 is a live read.
   const r = free
-    ? await monidRun(deps, "tinyfish", "/free/fetch", { input: { urls: [url] } }, deps.fetchTimeoutMs)
-    : await monidRun(deps, "context.dev", "/web/scrape/markdown", { query: { url } }, deps.fetchTimeoutMs);
+    ? await monidRun(deps, "tinyfish", "/free/fetch", { input: { urls: [url], ttl: readerMaxAge(fresh) } }, deps.fetchTimeoutMs)
+    : await monidRun(deps, "context.dev", "/web/scrape/markdown", { query: { url, maxAgeMs: readerMaxAge(fresh) * 1000 } }, deps.fetchTimeoutMs);
   if (r.kind !== "ok") return r;
   if (r.status < 200 || r.status >= 300) return { kind: "error", detail: `provider-http${r.status}`, waitMs: r.status === 429 ? decide429(deps, provider, null) : undefined };
   const o = r.output as Record<string, unknown> | undefined;

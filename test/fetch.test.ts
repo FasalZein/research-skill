@@ -116,7 +116,7 @@ describe("route order", () => {
     const f = fakeDeps({ env: { EXA_API_KEY: "e-test-key" }, on: (c) => (host(c.url) === "api.exa.ai" ? fixture("exa-contents") : "network") });
     const r = await run(f, [PAGE]);
     expect(r.header).toContain("via=exa");
-    expect(f.calls[0]!.body).toEqual({ urls: [PAGE], text: true });
+    expect(f.calls[0]!.body).toEqual({ urls: [PAGE], text: true, maxAgeHours: 1 });
   });
   test("step 7: stealth runs only after a blocked route, and sends proxy stealth", async () => {
     const bodies: unknown[] = [];
