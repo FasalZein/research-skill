@@ -1,0 +1,80 @@
+// web check, rule i (research-skill v1 repair): every number and date in a Key Findings item stands in that
+// item's quote, or the item is marked own: with its inputs. Pure: text in, number and date tokens out.
+
+/** A number or a date as written, with the key two spellings of one value share. */
+export interface NumToken {
+  raw: string;
+  kind: "number" | "date";
+  /** "d:YYYY-MM-DD" for a date, "n:<value>" for a number (multipliers applied, grouping commas dropped). */
+  key: string;
+}
+
+const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+const MON = String.raw`(jan|feb|mar|apr|may|jun|jul|aug|sept?|oct|nov|dec)[a-z]*\.?`;
+const ISO = /(?<![\p{L}\p{N}])(\d{4})-(\d{2})-(\d{2})(?![\p{L}\p{N}])/gu;
+const DMY = new RegExp(String.raw`(?<![\p{L}\p{N}])(\d{1,2})(?:st|nd|rd|th)?\s+${MON},?\s+(\d{4})(?![\p{L}\p{N}])`, "giu");
+const MDY = new RegExp(String.raw`(?<![\p{L}\p{N}])${MON}\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})(?![\p{L}\p{N}])`, "giu");
+// A number: grouped (1,234) or plain digits, an optional decimal part, an optional multiplier or percent.
+// Not part of an identifier: no letter or letter-hyphen before it (S-1, GPT-4, Q3, v5), no letter after it
+// other than a multiplier (424B4, 10x is kept as 10).
+const NUM = /(?<![\p{L}\p{N}_]|\p{L}-|\d[.,])(\d{1,3}(?:,\d{3})+|\d+)(\.\d+)?(?:\s?(%|percent\b|per cent\b|thousand\b|million\b|billion\b|trillion\b|bn\b|mn\b|[kKmMbBtT](?![\p{L}\p{N}])))?(?![\p{L}\p{N}]|[.,]\d)/gu;
+const MULT: Record<string, number> = { k: 1e3, thousand: 1e3, m: 1e6, mn: 1e6, million: 1e6, b: 1e9, bn: 1e9, billion: 1e9, t: 1e12, trillion: 1e12 };
+
+function pad(n: number): string {
+  return String(n).padStart(2, "0");
+}
+
+function dateKey(y: number, m: number, d: number): string | null {
+  if (m < 1 || m > 12 || d < 1 || d > 31) return null;
+  return "d:" + y + "-" + pad(m) + "-" + pad(d);
+}
+
+function numKey(v: number): string {
+  return "n:" + Number(v.toPrecision(12));
+}
+
+/** The numbers and dates of a text, in order of their kind (dates first), each once per spelling. */
+export function extractNumbers(text: string): NumToken[] {
+  const out: NumToken[] = [];
+  let rest = text;
+  const blank = (s: string, at: number, len: number) => s.slice(0, at) + " ".repeat(len) + s.slice(at + len);
+  const take = (re: RegExp, f: (m: RegExpExecArray) => string | null) => {
+    re.lastIndex = 0;
+    for (const m of [...rest.matchAll(re)]) {
+      const key = f(m as RegExpExecArray);
+      if (key === null) continue;
+      out.push({ raw: m[0], kind: "date", key });
+      rest = blank(rest, m.index!, m[0].length);
+    }
+  };
+  take(ISO, (m) => dateKey(Number(m[1]), Number(m[2]), Number(m[3])));
+  take(DMY, (m) => dateKey(Number(m[3]), MONTHS.indexOf(m[2]!.slice(0, 3).toLowerCase()) + 1, Number(m[1])));
+  take(MDY, (m) => dateKey(Number(m[3]), MONTHS.indexOf(m[1]!.slice(0, 3).toLowerCase()) + 1, Number(m[2])));
+  NUM.lastIndex = 0;
+  for (const m of rest.matchAll(NUM)) {
+    const mant = Number(m[1]!.replace(/,/g, "") + (m[2] ?? ""));
+    const unit = (m[3] ?? "").toLowerCase();
+    const v = unit in MULT ? mant * MULT[unit]! : mant;
+    out.push({ raw: m[0], kind: "number", key: numKey(v) });
+  }
+  return out;
+}
+
+/** The keys a quote supplies: its numbers and dates, and the year, month and day of each date. */
+export function quoteKeys(quote: string): Set<string> {
+  const keys = new Set<string>();
+  for (const t of extractNumbers(quote)) {
+    keys.add(t.key);
+    if (t.kind === "date") for (const part of t.key.slice(2).split("-")) keys.add(numKey(Number(part)));
+  }
+  return keys;
+}
+
+/** The numbers and dates of a finding that its quotes do not hold, each raw spelling once. */
+export function numbersNotInQuotes(finding: string, quotes: string[]): string[] {
+  const have = new Set<string>();
+  for (const q of quotes) for (const k of quoteKeys(q)) have.add(k);
+  const missing: string[] = [];
+  for (const t of extractNumbers(finding)) if (!have.has(t.key) && !missing.includes(t.raw.trim())) missing.push(t.raw.trim());
+  return missing;
+}

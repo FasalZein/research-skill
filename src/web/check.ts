@@ -1,5 +1,5 @@
 // web check: what a research report still leaves open (spec "check"). Pure: report text and a lookup of saved pages in, open items out.
-import { checkQuotes, type Lookup, QUOTE_NUDGE, type QuoteKind } from "./quotes.ts";
+import { checkQuotes, findingIds, type Lookup, QUOTE_NUDGE, type QuoteKind } from "./quotes.ts";
 
 /** Why a line of the report is open work. */
 export type OpenKind =
@@ -7,6 +7,7 @@ export type OpenKind =
   | "brief-empty" // rule d: a Brief check section with no task-list line
   | "brief-unticked" // rule d: an unticked task-list line under Brief check
   | "brief-unlinked" // rule d2: a ticked Brief check line that names no finding number and no gap, or a number no finding has
+  | "gap-no-row" // rule d3: a Brief check line ticked as gap that no Gap pass row names
   | "row" // rule b: a gap pass row whose second route is empty or was not taken
   | "gaps-line" // rule c: a line under a "Gaps" heading that says something was not read
   | QuoteKind; // rules e to h (quotes.ts)
@@ -78,6 +79,11 @@ function cellValue(c: string): string {
     v = v.replace(/^[*_`]+|[*_`]+$/g, "").replace(/\.$/, "").trim();
   }
   return v;
+}
+
+/** A header cell as compared: its value in lower case, letters and spaces only. */
+function headKey(c: string): string {
+  return cellValue(c).toLowerCase().replace(/[^a-z]+/g, " ").trim();
 }
 
 function splitRow(line: string): string[] {
@@ -175,32 +181,113 @@ const BRIEF_CHECK = /^brief check/i;
 /** A GFM task-list item: a bullet (-, *, +) or an ordered marker (1. or 1)), then [ ], [x] or [X], then a space or the line end. */
 const TASK = /^\s*(?:[-*+]|\d{1,9}[.)])\s+\[([ xX])\](?:\s|$)/;
 const GAPS = /^gaps/i;
-const KEY_FINDINGS = /^key (?:findings|claims)\b/i;
-const NUM_LIST = String.raw`#?\d{1,4}(?:\s*(?:,|;|–|-|and|&)\s*#?\d{1,4})*`;
-/** Where a ticked line names its findings: "(3)", "(1, 4)", "Key Findings 2", "finding 3", "KF 2", "#4", or numbers after the last colon. */
-const FINDING_REFS = [
-  new RegExp(String.raw`\((?:(?:key\s+)?findings?\s*|KF\s*)?(${NUM_LIST})\)`, "gi"),
-  new RegExp(String.raw`\b(?:key\s+findings?|findings?|KF|claims?)\s*(${NUM_LIST})`, "gi"),
-  new RegExp(String.raw`(?:^|\s)(#\d{1,4})\b`, "g"),
-  new RegExp(String.raw`:\s*(${NUM_LIST})\s*\.?\s*$`, "g"),
-];
-const GAP_WORD = /\bgaps?\b/i;
+/** One finding ID or a range of them, then the separators and groups an answer may use. */
+const ID = String.raw`#?\d{1,9}`;
+const PREFIX = String.raw`(?:(?:key\s+)?(?:findings?|claims?)\s*|KF\s*)`;
+const RANGE_SEP = String.raw`\s*(?:-|–|—|\bto\b)\s*`;
+const REF = String.raw`${PREFIX}?${ID}(?:${RANGE_SEP}${ID})?`;
+const ATOM = String.raw`(?:gaps?(?:\s+pass)?(?:\s+rows?(?:\s+\d{1,9})?)?\b|${REF}(?![\p{L}\p{N}]))`;
+const SEP = String.raw`(?:\s*(?:,|;|&|\+|\band\b)\s*|\s+)`;
+const INNER = `${ATOM}(?:${SEP}${ATOM})*`;
+const ITEM = String.raw`(?:\(\s*${INNER}\s*\)|${INNER})`;
+/** A whole answer: "(3)", "(1-3, 5)", "finding 2 and 4", "#7", "gap", "(2), gap"; a closing full stop is allowed. */
+const ANSWER = new RegExp(String.raw`^${ITEM}(?:${SEP}?${ITEM})*\s*\.?$`, "iu");
+const PARTS = new RegExp(String.raw`${PREFIX}?(${ID})(?:${RANGE_SEP}(${ID}))?|\b(gaps?)(?:\s+(?:pass|rows?))?\b`, "giu");
 
-/** The finding numbers a ticked Brief check line names (its text after the tick), and whether it says gap. */
-export function tickRefs(text: string): { numbers: number[]; gap: boolean } {
-  const after = text.replace(TASK, "");
+/** What a ticked Brief check line names: single finding IDs, ranges (each ID inside one is named), gap. */
+export interface TickRefs {
+  numbers: number[];
+  ranges: Array<[number, number]>;
+  gap: boolean;
+  /** The text the answer was read from, or null when the line holds no answer. */
+  answer: string | null;
+  /** The line's own words before its answer (what the brief asked for). */
+  item: string;
+}
+
+function parseAnswer(s: string): Omit<TickRefs, "answer" | "item"> | null {
+  if (!ANSWER.test(s)) return null;
   const numbers = new Set<number>();
-  for (const re of FINDING_REFS) {
-    re.lastIndex = 0;
-    for (const m of after.matchAll(re)) {
-      const list = m[1]!;
-      const range = /^#?(\d+)\s*[–-]\s*#?(\d+)$/.exec(list.trim());
-      if (range && Number(range[2]) >= Number(range[1]) && Number(range[2]) - Number(range[1]) < 200) {
-        for (let n = Number(range[1]); n <= Number(range[2]); n++) numbers.add(n);
-      } else for (const d of list.match(/\d+/g) ?? []) numbers.add(Number(d));
+  const ranges: Array<[number, number]> = [];
+  let gap = false;
+  for (const m of s.matchAll(PARTS)) {
+    if (m[3]) {
+      gap = true;
+      continue;
+    }
+    const lo = Number(m[1]!.replace("#", ""));
+    if (m[2] === undefined) numbers.add(lo);
+    else {
+      const hi = Number(m[2].replace("#", ""));
+      if (hi < lo) return null; // a range written backwards is no answer
+      if (hi === lo) numbers.add(lo);
+      else ranges.push([lo, hi]);
     }
   }
-  return { numbers: [...numbers].sort((a, b) => a - b), gap: GAP_WORD.test(after) };
+  return { numbers: [...numbers].sort((x, y) => x - y), ranges, gap };
+}
+
+// Where an answer may start inside a line: an opening parenthesis, "gap", a finding word or "#".
+const ANSWER_START = new RegExp(String.raw`^(?:\(|gaps?\b|${PREFIX}#?\d|#\d)`, "iu");
+// Where a note after an answer starts: "(", a dash, or a word after ";", "," or "and". A digit or "#"
+// there means the list itself is malformed ("5, 6a, 7a"), so it is no note.
+const NOTE = /\s*(?:\(|[;,]\s*(?=[\p{L}"'])|\s+and\s+(?=[\p{L}])|\s+[—–]\s*)/gu;
+
+/** The answer at the start of s: all of s, or the part before a note. */
+function leadingAnswer(s: string): { refs: Omit<TickRefs, "answer" | "item">; text: string; note: string } | null {
+  const whole = parseAnswer(s.trim());
+  if (whole) return { refs: whole, text: s.trim(), note: "" };
+  for (const m of s.matchAll(NOTE)) {
+    const head = s.slice(0, m.index!).trim();
+    const r = head === "" ? null : parseAnswer(head);
+    if (r) return { refs: r, text: head, note: s.slice(m.index!).trim() };
+  }
+  return null;
+}
+
+/**
+ * The answer of a ticked Brief check line. The answer region is the text after the last colon outside
+ * parentheses that a space follows ("FY results (2025): (1)" names 1, "issue #292: gap" says gap), else
+ * the whole line. The answer is the region itself, or starts in it at "(", "gap", a finding word or "#",
+ * or after a dash; it runs to the end of the line or to a note ("Key Findings 3, 5 (Railway: gap)").
+ * Anything else names nothing: "5, 6a, 7a" is no list, "TL;DR" no answer.
+ */
+export function tickRefs(text: string): TickRefs {
+  const after = text.replace(TASK, "").replace(/[*_`]/g, "").trim();
+  let colon = -1;
+  let depth = 0;
+  for (let i = 0; i < after.length; i++) {
+    const c = after[i]!;
+    if (c === "(") depth++;
+    else if (c === ")") depth = Math.max(0, depth - 1);
+    else if (c === ":" && depth === 0 && (i + 1 === after.length || /\s/.test(after[i + 1]!))) colon = i;
+  }
+  const region = colon === -1 ? after : after.slice(colon + 1);
+  const label = colon === -1 ? "" : after.slice(0, colon).trim();
+  for (let i = 0; i < region.length; i++) {
+    if (i > 0 && !/[\s(]/.test(region[i - 1]!) && region[i] !== "(") continue;
+    const tail = region.slice(i);
+    const dashed = /[—–→=-]\s*$/.test(region.slice(0, i));
+    const atStart = colon !== -1 && region.slice(0, i).trim() === "";
+    if (!atStart && !dashed && !ANSWER_START.test(tail)) continue;
+    const r = leadingAnswer(tail);
+    if (r) return { ...r.refs, answer: r.text, item: [label, region.slice(0, i).replace(/[—–→=-]\s*$/, "").trim(), r.note].filter((x) => x !== "").join(" ") };
+  }
+  return { numbers: [], ranges: [], gap: false, answer: null, item: after };
+}
+
+/** The IDs a tick names that no finding has, at most five. */
+function unknownIds(refs: TickRefs, ids: Set<number>): number[] {
+  const out = refs.numbers.filter((n) => !ids.has(n));
+  for (const [lo, hi] of refs.ranges) {
+    for (let n = lo; n <= hi && out.length < 5; n++) if (!ids.has(n) && !out.includes(n)) out.push(n);
+  }
+  return out.slice(0, 5);
+}
+
+const STOP = new Set(["the", "and", "for", "with", "from", "gap", "gaps", "not", "any", "are", "was", "its", "this", "that", "per", "all", "each", "what", "which", "how", "does", "did", "has", "have", "into", "over", "under"]);
+function words(s: string): Set<string> {
+  return new Set((s.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).filter((w) => w.length >= 3 && !STOP.has(w)));
 }
 
 export function checkReport(report: string, lookup: Lookup = NO_PAGES): CheckResult {
@@ -213,15 +300,40 @@ export function checkReport(report: string, lookup: Lookup = NO_PAGES): CheckRes
   let ticked = 0;
   let total = 0;
   const briefIdx = hs.flatMap((h, k) => (BRIEF_CHECK.test(h.title) ? [k] : []));
+  const headMap = new Map(hs.map((h) => [h.line, { level: h.level, title: h.title }]));
   // Numbers of the top-level numbered items under Key Findings (or Key Claims): what a tick may point at.
-  const findingNumbers = new Set<number>();
-  hs.forEach((h, k) => {
-    if (!KEY_FINDINGS.test(h.title)) return;
-    for (const x of body(lines, fenced, hs, k)) {
-      const m = /^ {0,3}(\d{1,9})[.)]\s/.exec(x.text);
-      if (m) findingNumbers.add(Number(m[1]));
+  const findingNumbers = findingIds(lines, fenced, headMap);
+  // Gap pass rows (rule b) are read first: a gap tick (rule d3) must name one of them.
+  const rowItems: string[] = [];
+  const rowOpen: OpenItem[] = [];
+  for (const k of hs.flatMap((h, k) => (GAP_PASS.test(h.title) ? [k] : []))) {
+    // Each table on its own: its first row is the header (a separator row after it is skipped, and none is
+    // needed), the rest are data rows. A route column is found by its header (an exact "First route" /
+    // "Second route" first, then a header holding the phrase), else by position (second and third column).
+    for (const table of tables(body(lines, fenced, hs, k))) {
+      const header = splitRow(table[0]!.text).map(headKey);
+      const pick = (p: string) => {
+        const exact = header.indexOf(p);
+        return exact !== -1 ? exact : header.findIndex((c) => c.includes(p));
+      };
+      const col = pick("second route");
+      const firstCol = pick("first route");
+      for (const x of table.slice(1)) {
+        if (SEPARATOR.test(x.text)) continue;
+        const cells = splitRow(x.text);
+        // "| None | — | — | — |": the template's "or None" written as a row, not a gap.
+        if (/^none$/i.test(cellValue(cells[0] ?? ""))) continue;
+        rows++;
+        rowItems.push(cellValue(cells[0] ?? ""));
+        const cell = cellValue(cells[col === -1 ? 2 : col] ?? "");
+        const first = cellValue(cells[firstCol === -1 ? 1 : firstCol] ?? "");
+        // Both routes must have been taken: a first-route cell that says "not run", or a first-route column
+        // named in the header and left empty, is as open as a second one.
+        if (EMPTY_CELL.test(cell) || ROUTE_NOT_TAKEN.test(cell) || FIRST_ROUTE_NOT_TAKEN.test(first) || (firstCol !== -1 && EMPTY_CELL.test(first))) rowOpen.push({ kind: "row", line: x.i + 1, text: cut(x.text) });
+      }
     }
-  });
+  }
+  const rowWords = rowItems.map(words);
   if (briefIdx.length === 0) {
     open.push({ kind: "no-brief-check", line: null, text: "no Brief check section: add one unticked line for each thing the brief asks for" });
   }
@@ -241,43 +353,30 @@ export function checkReport(report: string, lookup: Lookup = NO_PAGES): CheckRes
         continue;
       }
       const refs = tickRefs(t.text);
-      if (refs.numbers.length === 0 && !refs.gap) {
-        open.push({ kind: "brief-unlinked", line: t.i + 1, text: cut(t.text + "  ← name the finding that answers it, as (3), or gap") });
-      } else if (findingNumbers.size > 0) {
-        const unknown = refs.numbers.filter((n) => !findingNumbers.has(n));
+      if (refs.numbers.length === 0 && refs.ranges.length === 0 && !refs.gap) {
+        open.push({ kind: "brief-unlinked", line: t.i + 1, text: cut(t.text + "  ← end the line with the finding that answers it, as : (3) or : (1-3, 5), or : gap") });
+        continue;
+      }
+      if (findingNumbers.size > 0) {
+        const unknown = unknownIds(refs, findingNumbers);
         if (unknown.length > 0) open.push({ kind: "brief-unlinked", line: t.i + 1, text: cut(t.text + "  ← no finding numbered " + unknown.join(", ")) });
+      }
+      if (refs.gap) {
+        const mine = words(refs.item);
+        if (!rowWords.some((w) => [...w].some((x) => mine.has(x)))) open.push({ kind: "gap-no-row", line: t.i + 1, text: cut(t.text + "  ← ticked as gap, but no Gap pass row names it: add the row with both routes and what each returned") });
       }
     }
   }
 
   // A missing or empty Gap pass is not an item: a report with every brief line ticked and no gap needs no table.
-  for (const k of hs.flatMap((h, k) => (GAP_PASS.test(h.title) ? [k] : []))) {
-    // Each table on its own: its first row is the header (a separator row after it is skipped, and none is
-    // needed), the rest are data rows. The second-route column is found by its header, else the third column.
-    for (const table of tables(body(lines, fenced, hs, k))) {
-      const header = splitRow(table[0]!.text);
-      const col = header.findIndex((c) => /second route/i.test(c));
-      const firstCol = header.findIndex((c) => /first route/i.test(c));
-      for (const x of table.slice(1)) {
-        if (SEPARATOR.test(x.text)) continue;
-        const cells = splitRow(x.text);
-        // "| None | — | — | — |": the template's "or None" written as a row, not a gap.
-        if (/^none$/i.test(cellValue(cells[0] ?? ""))) continue;
-        rows++;
-        const cell = cellValue(cells[col === -1 ? 2 : col] ?? "");
-        const first = cellValue(cells[firstCol === -1 ? 1 : firstCol] ?? "");
-        // Both routes must have been taken: a first-route cell that says "not run" is as open as a second one.
-        if (EMPTY_CELL.test(cell) || ROUTE_NOT_TAKEN.test(cell) || FIRST_ROUTE_NOT_TAKEN.test(first)) open.push({ kind: "row", line: x.i + 1, text: cut(x.text) });
-      }
-    }
-  }
+  open.push(...rowOpen);
   hs.forEach((h, k) => {
     if (!GAPS.test(h.title)) return;
     for (const x of body(lines, fenced, hs, k)) {
       if (PAGE_NOT_READ.test(x.text)) open.push({ kind: "gaps-line", line: x.i + 1, text: cut(x.text) });
     }
   });
-  const q = checkQuotes(lines, fenced, new Map(hs.map((h) => [h.line, { level: h.level, title: h.title }])), lookup);
+  const q = checkQuotes(lines, fenced, headMap, lookup);
   open.push(...q.items);
   open.sort((a, b) => (a.line ?? 0) - (b.line ?? 0));
   return { open, brief: briefIdx.length === 0 ? null : { ticked, total }, rows, quotes: { found: q.found, total: q.total } };
@@ -286,7 +385,7 @@ export function checkReport(report: string, lookup: Lookup = NO_PAGES): CheckRes
 export const CHECK_NUDGE =
   'Each line above is work this run can still do. Take each by a route not used yet for it: the primary page, the saved copy (web fetch <url> --grep "<words>"), a second search, or a browser read (web fetch <url> --wait 6000). When a route answers the item, put the finding in the report and tick its Brief check line. When the second route fails too, add a row under Gap pass that names both routes and what each returned, and tick the line as a gap. Then run web check again: the report is done when it prints open=0.';
 
-const QUOTE_KINDS: ReadonlySet<OpenKind> = new Set<OpenKind>(["finding-no-quote", "findings-no-quote", "quote-no-source", "quote-too-short", "quote-no-copy", "quote-not-found"]);
+const QUOTE_KINDS: ReadonlySet<OpenKind> = new Set<OpenKind>(["finding-no-quote", "findings-no-quote", "quote-no-source", "quote-too-short", "quote-no-copy", "quote-not-found", "number-not-in-quote"]);
 
 /** The closing text for the items listed: the route block for items a to d, the quote block for items e to h, each only when present. */
 export function closingText(items: OpenItem[]): string | null {

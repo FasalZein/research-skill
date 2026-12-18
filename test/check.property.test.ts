@@ -23,7 +23,7 @@ const NOISE_LINES = ["- [ ] a task elsewhere", "1. [x] done elsewhere: gap", "- 
 // in the generator, so rules a to d and e to h are generated together).
 const NOISE_TITLES = ["Evidence Trail", "Background", "Table", "Recommendations", "Key Findings"];
 
-const BRIEF = "## Brief check\n- [x] item: gap";
+const BRIEF = "## Brief check\n- [x] item: (1)";
 const HEAD = "| Open item | First route | Second route | Outcome |\n|---|---|---|---|";
 const cellGen = gs.arrays(gs.sampledFrom(WORDS), { minSize: 1, maxSize: 4 }).map((ws) => ws.join(" "));
 
@@ -61,7 +61,7 @@ test("check: text outside the Brief check, Gap pass and Gaps sections, task-list
     const ticks = tc.draw(gs.arrays(gs.booleans(), { maxSize: 5 }), "ticks");
     const hasBrief = tc.draw(gs.booleans(), "hasBrief");
     const core = [
-      ...(hasBrief ? ["## Brief check", ...ticks.map((t, i) => "- [" + (t ? "x" : " ") + "] field " + i + ": gap")] : []),
+      ...(hasBrief ? ["## Brief check", ...ticks.map((t, i) => "- [" + (t ? "x" : " ") + "] field " + i + ": (1)")] : []),
       ...(hasPass ? ["## Gap pass", HEAD, ...rows.map(([c, s]) => "| " + c + " | grep | " + s + " | x |")] : []),
       "## Gaps / Uncertainty",
       ...gaps,
@@ -79,7 +79,7 @@ function briefGen() {
   return gs.arrays(gs.tuples(gs.sampledFrom(MARKERS), gs.sampledFrom([" ", "x", "X"]), gs.sampledFrom(WORDS)), { minSize: 1, maxSize: 10 });
 }
 function briefText(lines: Array<[string, string, string]>, rest: string): string {
-  return ["# Report", "## Brief check", ...lines.map(([m, t, w]) => m + " [" + t + "] " + w + ": gap"), rest].join("\n");
+  return ["# Report", "## Brief check", ...lines.map(([m, t, w]) => m + " [" + t + "] " + w + ": (1)"), rest].join("\n");
 }
 
 test("check: ticking one Brief check line lowers open by exactly one", () =>
@@ -141,7 +141,7 @@ const docGen = gs.tuples(
 /** The report as lines; tables are separated by a non-table line, so they stay separate tables. */
 function render(d: Doc, between = ""): string[] {
   const h = (n: number) => "#".repeat(n) + " ";
-  const out = [h(d.levels[0]) + d.briefTitle, ...d.brief.map(([m, t], i) => m + "[" + (t ? "x" : " ") + "] field " + i + ": gap")];
+  const out = [h(d.levels[0]) + d.briefTitle, ...d.brief.map(([m, t], i) => m + "[" + (t ? "x" : " ") + "] field " + i + ": (1)")];
   out.push(h(d.levels[1]) + "Key Findings", ...d.findings);
   out.push(h(d.levels[1]) + "Gap pass");
   d.tables.forEach((tb, k) => {
@@ -240,7 +240,7 @@ test("check d2: a tick that names existing finding numbers is closed; one with n
     const doc = (tick: string) => ["# R", "## Key Findings", ...findings, "## Brief check", tick].join("\n");
     const linked = checkReport(doc("- [x] " + text + ": " + REF_FORMS[form]!(ns)));
     if (linked.open.length !== 0) fail("linked tick gave items: " + JSON.stringify(linked.open));
-    const gap = checkReport(doc("- [x] " + text + ": gap"));
+    const gap = checkReport(doc("- [x] " + text + ": gap") + "\n## Gap pass\n" + HEAD + "\n| " + text + " | vendor page | archive | not published |");
     if (gap.open.length !== 0) fail("gap tick gave items: " + JSON.stringify(gap.open));
     const bare = checkReport(doc("- [x] " + text + tc.draw(gs.sampledFrom(["", ": TL;DR", ": Key Findings", ": see the table"]), "bareTail")));
     if (bare.open.length !== 1 || bare.open[0]!.kind !== "brief-unlinked") fail("bare tick: " + JSON.stringify(bare.open));

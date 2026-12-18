@@ -25,7 +25,7 @@ function tmpReport(body: string): string {
   return f;
 }
 
-const BRIEF = "## Brief check\n- [x] item: gap\n";
+const BRIEF = "## Brief check\n- [x] item: (1)\n";
 const TABLE = BRIEF + "## Gap pass\n| Open item | First route | Second route | Outcome |\n|---|---|---|---|\n";
 
 // Amendment 2026-12-03: rule a now asks for a "Brief check" section, not a "Gap pass" one. None of the five
@@ -90,13 +90,13 @@ describe("real reports (bench 2026-12-02)", () => {
 
 describe("rules", () => {
   test("rule a: a Brief check heading of any level and case is enough; Gap pass may be missing, empty or prose", () => {
-    expect(checkReport("### BRIEF CHECKLIST\n- [x] a: gap\n").open).toEqual([]);
+    expect(checkReport("### BRIEF CHECKLIST\n- [x] a: (1)\n").open).toEqual([]);
     expect(checkReport(BRIEF + "## Gap pass\nI looked again.\n## Next\n").open).toEqual([]);
     expect(checkReport(BRIEF + "### GAP PASS\n| Open item | First route | Second route | Outcome |\n|---|---|---|---|\n").open).toEqual([]);
     expect(checkReport("## Gap pass\nnone\n").open).toEqual([NO_BRIEF]);
   });
   test("rule d: each unticked task-list line under Brief check is an item; the header counts ticked/total", () => {
-    const r = checkReport("## Brief check\n- [ ] offer price\n* [x] ticker: KF 2\n+ [X] proceeds: gap\n1. [ ] lock-ups\n2) [ ]\n- plain bullet\n- [] not a task\n");
+    const r = checkReport("## Brief check\n- [ ] offer price\n* [x] ticker: KF 2\n+ [X] proceeds: (1)\n1. [ ] lock-ups\n2) [ ]\n- plain bullet\n- [] not a task\n");
     expect(r.brief).toEqual({ ticked: 2, total: 5 });
     expect(r.open.map((o) => o.line)).toEqual([2, 5, 6]);
     expect(renderCheck("r.md", r).split("\n")[0]).toBe("# web check file=r.md open=3 brief=2/5 quotes=0/0 rows=0");
@@ -128,7 +128,7 @@ describe("rules", () => {
   });
   test("rule d2: a ticked line names a finding number or gap (research-skill v1)", () => {
     const kf = "## Key Findings\n1. a own: x\n2. b own: y\n";
-    expect(checkReport(kf + "## Brief check\n- [x] price: gap\n- [x] plan: (2)\n- [x] tier: Key Findings 1\n").open).toEqual([]);
+    expect(checkReport(kf + "## Brief check\n- [x] price: gap\n- [x] plan: (2)\n- [x] tier: Key Findings 1\n## Gap pass\n| Open item | First route | Second route | Outcome |\n| Price | vendor page | archive | not published |\n").open).toEqual([]);
     expect(checkReport(kf + "## Brief check\n- [x] price: TL;DR\n").open.map((o) => o.kind)).toEqual(["brief-unlinked"]);
     expect(checkReport(kf + "## Brief check\n- [x] price: (7)\n").open.map((o) => o.text)).toEqual(["- [x] price: (7) ← no finding numbered 7"]);
   });
@@ -216,13 +216,13 @@ describe("review repairs", () => {
     expect(r.rows).toBe(2);
   });
   test("5: headings with a number or emphasis are recognised", () => {
-    expect(checkReport("## **Brief check**\n- [x] a: gap\n").brief).toEqual({ ticked: 1, total: 1 });
+    expect(checkReport("## **Brief check**\n- [x] a: (1)\n").brief).toEqual({ ticked: 1, total: 1 });
     expect(checkReport("## 7. Brief check\n- [ ] a\n").open.map((o) => o.kind)).toEqual(["brief-unticked"]);
     expect(kinds(checkReport(BRIEF + "## 5. Gap pass\n" + H + "| a | b | none | c |\n"))).toEqual([["row", 6]]);
     expect(kinds(checkReport(BRIEF + "### 3) Gaps / Uncertainty\n- the 8-K was not read\n"))).toEqual([["gaps-line", 4]]);
   });
   test("6: lines inside a fenced code block are read by no rule", () => {
-    const r = checkReport("## Brief check\n```\n- [ ] example\n```\n- [x] a: gap\n## Gap pass\n~~~\n| a | b |  | c |\n~~~\n## Gaps\n````\n- the 8-K was not read\n```\nstill fenced: not read\n````\n");
+    const r = checkReport("## Brief check\n```\n- [ ] example\n```\n- [x] a: (1)\n## Gap pass\n~~~\n| a | b |  | c |\n~~~\n## Gaps\n````\n- the 8-K was not read\n```\nstill fenced: not read\n````\n");
     expect(r).toEqual({ open: [], brief: { ticked: 1, total: 1 }, rows: 0, quotes: NO_QUOTES });
     // A fenced task cannot stand in for a real one: the section still lists nothing.
     expect(checkReport("## Brief check\n```\n- [x] example: gap\n```\n").open.map((o) => o.kind)).toEqual(["brief-empty"]);
@@ -244,7 +244,7 @@ describe("review repairs", () => {
   });
   test("9: a heading with a long run of spaces is parsed in linear time", () => {
     const t0 = performance.now();
-    const r = checkReport("## Brief" + " ".repeat(8000) + "x\n## Brief check" + " ".repeat(8000) + "\n- [x] a: gap\n");
+    const r = checkReport("## Brief" + " ".repeat(8000) + "x\n## Brief check" + " ".repeat(8000) + "\n- [x] a: (1)\n");
     expect(performance.now() - t0).toBeLessThan(500); // the old pattern took 62 s for 8,000 spaces
     expect(r.brief).toEqual({ ticked: 1, total: 1 });
   });

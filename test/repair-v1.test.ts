@@ -1,0 +1,66 @@
+// Repair round (review Astra 2026-12-18): the reduced counterexamples of the review, each a check that
+// failed before the repair. Example-based because each pins one reduced input the review named; the
+// property file beside it covers the classes.
+import { expect, test } from "bun:test";
+import { checkReport, tickRefs } from "../src/web/check.ts";
+import { fixtureText } from "./helpers.ts";
+
+const kinds = (s: string) => checkReport(s).open.map((o) => o.kind);
+const KF = (n: number) => "## Key Findings\n" + Array.from({ length: n }, (_, i) => i + 1 + ". fact own: given").join("\n") + "\n";
+
+test("d2: r04 with finding 2 removed opens the ticks that name 2 (was open=0)", () => {
+  const text = fixtureText("reports/bench-r04.md");
+  const lines = text.split("\n");
+  const at = lines.findIndex((l) => /^2\. /.test(l));
+  const cut = [...lines.slice(0, at), ...lines.slice(at + 1)].join("\n");
+  const before = checkReport(text).open.filter((o) => o.kind === "brief-unlinked");
+  const after = checkReport(cut).open.filter((o) => o.kind === "brief-unlinked");
+  expect(before).toEqual([]);
+  expect(after.length).toBeGreaterThan(0);
+  expect(after.every((o) => o.text.includes("no finding numbered 2"))).toBe(true);
+});
+
+test("d2: each interval of a list is read on its own; a large span checks every ID inside it", () => {
+  expect(kinds(KF(5).replace("2. fact own: given\n", "") + "## Brief check\n- [x] a: (1-3, 5)\n")).toEqual(["brief-unlinked"]);
+  expect(kinds(KF(300).replace("\n2. fact own: given", "") + "## Brief check\n- [x] a: (1-201)\n")).toEqual(["brief-unlinked"]);
+  expect(tickRefs("- [x] a: 20 to 24")).toMatchObject({ ranges: [[20, 24]] });
+});
+
+test("d2: the answer after the last colon wins over numbers and words in the task", () => {
+  expect(kinds(KF(1) + "## Brief check\n- [x] FY results (2025): (1)\n")).toEqual([]);
+  expect(tickRefs("- [x] issue #292: gap")).toMatchObject({ numbers: [], gap: true });
+  expect(kinds(KF(1) + "## Brief check\n- [x] pay gap: TL;DR\n")).toEqual(["brief-unlinked"]);
+  expect(tickRefs("- [x] q: Key Findings 5, 6a, 7a, 12, 14")).toMatchObject({ numbers: [], answer: null });
+  expect(tickRefs("- [x] finding 10000").numbers).toEqual([10000]);
+  expect(tickRefs("- [x] a: (10000)").numbers).toEqual([10000]);
+});
+
+test("d2: a nested numbered step is part of its finding and names no finding", () => {
+  const r = checkReport("## Key Findings\n1. cost own: 1+2\n   2. component only\n## Brief check\n- [x] price: (2)\n");
+  expect(r.open.map((o) => o.kind)).toEqual(["brief-unlinked"]);
+});
+
+test("b: route columns are found by exact heading first; an empty named first route is open", () => {
+  const head = "## Brief check\n- [x] x: (1)\n## Gap pass\n| Item | First route result | First route | Second route |\n|---|---|---|---|\n";
+  expect(kinds(head + "| x | pending | not tried | searched |\n")).toEqual(["row"]);
+  expect(kinds(head + "| x | not done | database | searched |\n")).toEqual([]);
+  const std = "## Brief check\n- [x] x: (1)\n## Gap pass\n| Open item | First route | Second route | Outcome |\n|---|---|---|---|\n";
+  for (const c of ["", "—", "none", "N/A"]) expect(kinds(std + "| x | " + c + " | searched | gap |\n")).toEqual(["row"]);
+});
+
+test("d3: a gap tick needs a Gap pass row that names it", () => {
+  const brief = "## Brief check\n- [x] valuation: gap\n";
+  expect(kinds(brief)).toEqual(["gap-no-row"]);
+  expect(kinds(brief + "## Gap pass\n| Open item | First route | Second route | Outcome |\n| lock-ups | 424B4 grep | S-1 grep | none |\n")).toEqual(["gap-no-row"]);
+  expect(kinds(brief + "## Gap pass\n| Open item | First route | Second route | Outcome |\n| Valuation (diluted) | 424B4 grep | S-1 grep | not stated |\n")).toEqual([]);
+});
+
+test("i: a number or date in a finding that its quote does not hold is open; own: is exempt", () => {
+  const f = (s: string) => kinds("## Brief check\n- [x] a: (1)\n## Key Findings\n" + s + "\n").filter((k) => k === "number-not-in-quote");
+  expect(f('1. Revenue was $3.4B in 2025. [10-K](https://x.com/a) quote: "revenue of $3,400 million in fiscal 2025"')).toEqual([]);
+  expect(f('1. Revenue was $3.5B. [10-K](https://x.com/a) quote: "revenue of $3,400 million in fiscal 2025"')).toEqual(["number-not-in-quote"]);
+  expect(f('1. Filed 18 Dec 2026. [index](https://x.com/a) quote: "Filing Date 2026-12-18"')).toEqual([]);
+  expect(f('1. Filed 17 Dec 2026. [index](https://x.com/a) quote: "Filing Date 2026-12-18"')).toEqual(["number-not-in-quote"]);
+  expect(f("1. Bill is 2 x 3 = 6 own: 2 and 3 from (2), (3)")).toEqual([]);
+  expect(f('1. Price range $70-78 (arXiv 2407.16833, read 2026-12-18). [p](https://x.com/a) quote: "between $70 and $78 per share"')).toEqual([]);
+});

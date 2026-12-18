@@ -1,5 +1,7 @@
 // web check, rules e to h: each finding carries a quote from its source, and the quote is in the saved copy
-// of that source (spec "check"). Pure: report lines plus a lookup "source -> saved text or null" in, items out.
+// of that source (spec "check"); rule i: its numbers and dates stand in that quote. Pure: report lines plus a lookup "source -> saved text or null" in, items out.
+
+import { numbersNotInQuotes } from "./numbers.ts";
 
 /**
  * Saved text of a source as written in the report (a URL or a local path); null when there is none;
@@ -14,7 +16,8 @@ export type QuoteKind =
   | "quote-no-source" // rule f
   | "quote-too-short" // rule h: too short to prove anything
   | "quote-no-copy" // rule g
-  | "quote-not-found"; // rule h
+  | "quote-not-found" // rule h
+  | "number-not-in-quote"; // rule i: a number or date of a finding that its quote does not hold
 
 export interface QuoteItem {
   kind: QuoteKind;
@@ -292,6 +295,31 @@ export function sourcesOf(rest: string): string[] {
 
 const OWN = /(?:^|[\s(])own:/i;
 
+/**
+ * The numbers of the top-level numbered items under Key Findings or Key Claims: the same units the quote
+ * rules read, so a nested numbered step belongs to its parent and names no finding of its own.
+ */
+export function findingIds(lines: string[], fenced: Set<number>, headings: Map<number, { level: number; title: string }>): Set<number> {
+  const ids = new Set<number>();
+  for (const u of units(lines, fenced, headings)) {
+    const m = /^\s*(\d{1,9})[.)](?:\s|$)/.exec(u.text);
+    if (u.finding && m) ids.add(Number(m[1]));
+  }
+  return ids;
+}
+
+/** The claim text of a finding for rule i: no list marker, quotes, links, URLs, paths, finding references or read dates. */
+function claimText(rest: string): string {
+  return rest
+    .replace(/^\s*(?:[-*+]|\d{1,9}[.)])\s/, " ")
+    .replace(/!?\[[^\]\n]*\]\([^)\n]*\)/g, " ")
+    .replace(/https?:\/\/\S+/gi, " ")
+    .replace(/\b(?:arXiv:?\s*)?\d{4}\.\d{4,5}(?:v\d+)?\b|\b10\.\d{4,9}\/\S+/gi, " ") // arXiv IDs and DOIs name a source
+    .replace(/(^|[\s(`])(?:~|\.{1,2})?\/[^\s`)]+/g, "$1 ")
+    .replace(/\((?:see |cf\.? )?(?:(?:key )?findings? |KF )?#?\d{1,4}(?:\s*(?:,|-|–|and)\s*#?\d{1,4})*\)/gi, " ")
+    .replace(/\b(?:read|accessed|retrieved|fetched|checked)(?: on)?:?\s+(?:\d{4}-\d{2}-\d{2}|\d{1,2}\s+[A-Za-z]{3,9}\.?,?\s+\d{4}|[A-Za-z]{3,9}\.?\s+\d{1,2},?\s+\d{4})(?:[ T]\d{1,2}:\d{2}(?::\d{2})?\s*(?:UTC|Z)?)?/gi, " ");
+}
+
 export function checkQuotes(lines: string[], fenced: Set<number>, headings: Map<number, { level: number; title: string }>, lookup: Lookup): QuoteResult {
   const items: QuoteItem[] = [];
   let found = 0;
@@ -330,6 +358,10 @@ export function checkQuotes(lines: string[], fenced: Set<number>, headings: Map<
       items.push({ kind: "finding-no-quote", line, text: cut("finding without a quote or own: " + first) });
     }
     if (quotes.length === 0) continue;
+    if (u.finding && !OWN.test(u.text)) {
+      const missing = numbersNotInQuotes(claimText(rest), quotes);
+      if (missing.length > 0) items.push({ kind: "number-not-in-quote", line, text: cut("finding states " + missing.join(", ") + " but its quote does not: quote the sentence that holds each, or mark the finding own: with its inputs") });
+    }
     const sources = sourcesOf(rest);
     for (const q of quotes) {
       total++;
@@ -357,4 +389,4 @@ export function checkQuotes(lines: string[], fenced: Set<number>, headings: Map<
 }
 
 export const QUOTE_NUDGE =
-  'For a quote the saved page does not hold: open the saved copy (web fetch <url> --grep "<two or three words of it>"), copy the sentence as the page has it, and correct the finding to what the page says. For a source with no saved copy: fetch it, then check again. A finding that is your own arithmetic or inference is marked own: with the inputs, not quoted.';
+  'For a quote the saved page does not hold: open the saved copy (web fetch <url> --grep "<two or three words of it>"), copy the sentence as the page has it, and correct the finding to what the page says. For a source with no saved copy: fetch it, then check again. A finding that is your own arithmetic or inference is marked own: with the inputs, not quoted. A number or date a finding states stands in its quote; one computed or taken from elsewhere makes the finding own: with its inputs.';

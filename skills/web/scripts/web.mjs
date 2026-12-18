@@ -4005,6 +4005,73 @@ import { delimiter, join as join3 } from "node:path";
 import { readFileSync as readFileSync2 } from "node:fs";
 import { dirname, join as join2, resolve } from "node:path";
 
+// src/web/numbers.ts
+var MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+var MON = String.raw`(jan|feb|mar|apr|may|jun|jul|aug|sept?|oct|nov|dec)[a-z]*\.?`;
+var ISO = /(?<![\p{L}\p{N}])(\d{4})-(\d{2})-(\d{2})(?![\p{L}\p{N}])/gu;
+var DMY = new RegExp(String.raw`(?<![\p{L}\p{N}])(\d{1,2})(?:st|nd|rd|th)?\s+${MON},?\s+(\d{4})(?![\p{L}\p{N}])`, "giu");
+var MDY = new RegExp(String.raw`(?<![\p{L}\p{N}])${MON}\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})(?![\p{L}\p{N}])`, "giu");
+var NUM = /(?<![\p{L}\p{N}_]|\p{L}-|\d[.,])(\d{1,3}(?:,\d{3})+|\d+)(\.\d+)?(?:\s?(%|percent\b|per cent\b|thousand\b|million\b|billion\b|trillion\b|bn\b|mn\b|[kKmMbBtT](?![\p{L}\p{N}])))?(?![\p{L}\p{N}]|[.,]\d)/gu;
+var MULT = { k: 1000, thousand: 1000, m: 1e6, mn: 1e6, million: 1e6, b: 1e9, bn: 1e9, billion: 1e9, t: 1000000000000, trillion: 1000000000000 };
+function pad(n) {
+  return String(n).padStart(2, "0");
+}
+function dateKey(y, m, d) {
+  if (m < 1 || m > 12 || d < 1 || d > 31)
+    return null;
+  return "d:" + y + "-" + pad(m) + "-" + pad(d);
+}
+function numKey(v) {
+  return "n:" + Number(v.toPrecision(12));
+}
+function extractNumbers(text) {
+  const out = [];
+  let rest = text;
+  const blank = (s, at, len) => s.slice(0, at) + " ".repeat(len) + s.slice(at + len);
+  const take = (re, f) => {
+    re.lastIndex = 0;
+    for (const m of [...rest.matchAll(re)]) {
+      const key = f(m);
+      if (key === null)
+        continue;
+      out.push({ raw: m[0], kind: "date", key });
+      rest = blank(rest, m.index, m[0].length);
+    }
+  };
+  take(ISO, (m) => dateKey(Number(m[1]), Number(m[2]), Number(m[3])));
+  take(DMY, (m) => dateKey(Number(m[3]), MONTHS.indexOf(m[2].slice(0, 3).toLowerCase()) + 1, Number(m[1])));
+  take(MDY, (m) => dateKey(Number(m[3]), MONTHS.indexOf(m[1].slice(0, 3).toLowerCase()) + 1, Number(m[2])));
+  NUM.lastIndex = 0;
+  for (const m of rest.matchAll(NUM)) {
+    const mant = Number(m[1].replace(/,/g, "") + (m[2] ?? ""));
+    const unit = (m[3] ?? "").toLowerCase();
+    const v = unit in MULT ? mant * MULT[unit] : mant;
+    out.push({ raw: m[0], kind: "number", key: numKey(v) });
+  }
+  return out;
+}
+function quoteKeys(quote) {
+  const keys = new Set;
+  for (const t of extractNumbers(quote)) {
+    keys.add(t.key);
+    if (t.kind === "date")
+      for (const part of t.key.slice(2).split("-"))
+        keys.add(numKey(Number(part)));
+  }
+  return keys;
+}
+function numbersNotInQuotes(finding, quotes) {
+  const have = new Set;
+  for (const q of quotes)
+    for (const k of quoteKeys(q))
+      have.add(k);
+  const missing = [];
+  for (const t of extractNumbers(finding))
+    if (!have.has(t.key) && !missing.includes(t.raw.trim()))
+      missing.push(t.raw.trim());
+  return missing;
+}
+
 // src/web/quotes.ts
 function normalise(s) {
   return s.replace(/\\([!-/:-@[-`{-~])/g, "$1").replace(/\[([^\]\n]*)\]\([^)\s]*\)/g, "$1").replace(/[\u00a0\u2007\u202f]/g, " ").replace(/["'\u2018\u2019\u201a\u201b\u201c\u201d\u201e\u201f\u2032\u2033\u00ab\u00bb]/g, "'").replace(/[\u2010\u2011\u2012\u2013\u2014\u2015\u2212]/g, "-").replace(/[*_]/g, "").replace(/\|/g, " ").replace(/\s+/g, " ").toLowerCase().trim();
@@ -4222,6 +4289,18 @@ function sourcesOf(rest) {
   return out;
 }
 var OWN = /(?:^|[\s(])own:/i;
+function findingIds(lines, fenced, headings) {
+  const ids = new Set;
+  for (const u of units(lines, fenced, headings)) {
+    const m = /^\s*(\d{1,9})[.)](?:\s|$)/.exec(u.text);
+    if (u.finding && m)
+      ids.add(Number(m[1]));
+  }
+  return ids;
+}
+function claimText(rest) {
+  return rest.replace(/^\s*(?:[-*+]|\d{1,9}[.)])\s/, " ").replace(/!?\[[^\]\n]*\]\([^)\n]*\)/g, " ").replace(/https?:\/\/\S+/gi, " ").replace(/\b(?:arXiv:?\s*)?\d{4}\.\d{4,5}(?:v\d+)?\b|\b10\.\d{4,9}\/\S+/gi, " ").replace(/(^|[\s(`])(?:~|\.{1,2})?\/[^\s`)]+/g, "$1 ").replace(/\((?:see |cf\.? )?(?:(?:key )?findings? |KF )?#?\d{1,4}(?:\s*(?:,|-|–|and)\s*#?\d{1,4})*\)/gi, " ").replace(/\b(?:read|accessed|retrieved|fetched|checked)(?: on)?:?\s+(?:\d{4}-\d{2}-\d{2}|\d{1,2}\s+[A-Za-z]{3,9}\.?,?\s+\d{4}|[A-Za-z]{3,9}\.?\s+\d{1,2},?\s+\d{4})(?:[ T]\d{1,2}:\d{2}(?::\d{2})?\s*(?:UTC|Z)?)?/gi, " ");
+}
 function checkQuotes(lines, fenced, headings, lookup) {
   const items = [];
   let found = 0;
@@ -4261,6 +4340,11 @@ function checkQuotes(lines, fenced, headings, lookup) {
     }
     if (quotes.length === 0)
       continue;
+    if (u.finding && !OWN.test(u.text)) {
+      const missing = numbersNotInQuotes(claimText(rest), quotes);
+      if (missing.length > 0)
+        items.push({ kind: "number-not-in-quote", line, text: cut("finding states " + missing.join(", ") + " but its quote does not: quote the sentence that holds each, or mark the finding own: with its inputs") });
+    }
     const sources = sourcesOf(rest);
     for (const q of quotes) {
       total++;
@@ -4288,7 +4372,7 @@ function checkQuotes(lines, fenced, headings, lookup) {
   }
   return { items, found, total };
 }
-var QUOTE_NUDGE = 'For a quote the saved page does not hold: open the saved copy (web fetch <url> --grep "<two or three words of it>"), copy the sentence as the page has it, and correct the finding to what the page says. For a source with no saved copy: fetch it, then check again. A finding that is your own arithmetic or inference is marked own: with the inputs, not quoted.';
+var QUOTE_NUDGE = 'For a quote the saved page does not hold: open the saved copy (web fetch <url> --grep "<two or three words of it>"), copy the sentence as the page has it, and correct the finding to what the page says. For a source with no saved copy: fetch it, then check again. A finding that is your own arithmetic or inference is marked own: with the inputs, not quoted. A number or date a finding states stands in its quote; one computed or taken from elsewhere makes the finding own: with its inputs.';
 
 // src/web/check.ts
 var NO_PAGES = () => null;
@@ -4315,6 +4399,9 @@ function cellValue(c) {
     v = v.replace(/^[*_`]+|[*_`]+$/g, "").replace(/\.$/, "").trim();
   }
   return v;
+}
+function headKey(c) {
+  return cellValue(c).toLowerCase().replace(/[^a-z]+/g, " ").trim();
 }
 function splitRow(line) {
   let s = line.trim();
@@ -4398,32 +4485,97 @@ var GAP_PASS = /^gap pass\b/i;
 var BRIEF_CHECK = /^brief check/i;
 var TASK = /^\s*(?:[-*+]|\d{1,9}[.)])\s+\[([ xX])\](?:\s|$)/;
 var GAPS = /^gaps/i;
-var KEY_FINDINGS = /^key (?:findings|claims)\b/i;
-var NUM_LIST = String.raw`#?\d{1,4}(?:\s*(?:,|;|–|-|and|&)\s*#?\d{1,4})*`;
-var FINDING_REFS = [
-  new RegExp(String.raw`\((?:(?:key\s+)?findings?\s*|KF\s*)?(${NUM_LIST})\)`, "gi"),
-  new RegExp(String.raw`\b(?:key\s+findings?|findings?|KF|claims?)\s*(${NUM_LIST})`, "gi"),
-  new RegExp(String.raw`(?:^|\s)(#\d{1,4})\b`, "g"),
-  new RegExp(String.raw`:\s*(${NUM_LIST})\s*\.?\s*$`, "g")
-];
-var GAP_WORD = /\bgaps?\b/i;
-function tickRefs(text) {
-  const after = text.replace(TASK, "");
+var ID = String.raw`#?\d{1,9}`;
+var PREFIX = String.raw`(?:(?:key\s+)?(?:findings?|claims?)\s*|KF\s*)`;
+var RANGE_SEP = String.raw`\s*(?:-|–|—|\bto\b)\s*`;
+var REF = String.raw`${PREFIX}?${ID}(?:${RANGE_SEP}${ID})?`;
+var ATOM = String.raw`(?:gaps?(?:\s+pass)?(?:\s+rows?(?:\s+\d{1,9})?)?\b|${REF}(?![\p{L}\p{N}]))`;
+var SEP = String.raw`(?:\s*(?:,|;|&|\+|\band\b)\s*|\s+)`;
+var INNER = `${ATOM}(?:${SEP}${ATOM})*`;
+var ITEM = String.raw`(?:\(\s*${INNER}\s*\)|${INNER})`;
+var ANSWER = new RegExp(String.raw`^${ITEM}(?:${SEP}?${ITEM})*\s*\.?$`, "iu");
+var PARTS = new RegExp(String.raw`${PREFIX}?(${ID})(?:${RANGE_SEP}(${ID}))?|\b(gaps?)(?:\s+(?:pass|rows?))?\b`, "giu");
+function parseAnswer(s) {
+  if (!ANSWER.test(s))
+    return null;
   const numbers = new Set;
-  for (const re of FINDING_REFS) {
-    re.lastIndex = 0;
-    for (const m of after.matchAll(re)) {
-      const list = m[1];
-      const range = /^#?(\d+)\s*[–-]\s*#?(\d+)$/.exec(list.trim());
-      if (range && Number(range[2]) >= Number(range[1]) && Number(range[2]) - Number(range[1]) < 200) {
-        for (let n = Number(range[1]);n <= Number(range[2]); n++)
-          numbers.add(n);
-      } else
-        for (const d of list.match(/\d+/g) ?? [])
-          numbers.add(Number(d));
+  const ranges = [];
+  let gap = false;
+  for (const m of s.matchAll(PARTS)) {
+    if (m[3]) {
+      gap = true;
+      continue;
+    }
+    const lo = Number(m[1].replace("#", ""));
+    if (m[2] === undefined)
+      numbers.add(lo);
+    else {
+      const hi = Number(m[2].replace("#", ""));
+      if (hi < lo)
+        return null;
+      if (hi === lo)
+        numbers.add(lo);
+      else
+        ranges.push([lo, hi]);
     }
   }
-  return { numbers: [...numbers].sort((a, b) => a - b), gap: GAP_WORD.test(after) };
+  return { numbers: [...numbers].sort((x, y) => x - y), ranges, gap };
+}
+var ANSWER_START = new RegExp(String.raw`^(?:\(|gaps?\b|${PREFIX}#?\d|#\d)`, "iu");
+var NOTE = /\s*(?:\(|[;,]\s*(?=[\p{L}"'])|\s+and\s+(?=[\p{L}])|\s+[—–]\s*)/gu;
+function leadingAnswer(s) {
+  const whole = parseAnswer(s.trim());
+  if (whole)
+    return { refs: whole, text: s.trim(), note: "" };
+  for (const m of s.matchAll(NOTE)) {
+    const head = s.slice(0, m.index).trim();
+    const r = head === "" ? null : parseAnswer(head);
+    if (r)
+      return { refs: r, text: head, note: s.slice(m.index).trim() };
+  }
+  return null;
+}
+function tickRefs(text) {
+  const after = text.replace(TASK, "").replace(/[*_`]/g, "").trim();
+  let colon = -1;
+  let depth = 0;
+  for (let i = 0;i < after.length; i++) {
+    const c = after[i];
+    if (c === "(")
+      depth++;
+    else if (c === ")")
+      depth = Math.max(0, depth - 1);
+    else if (c === ":" && depth === 0 && (i + 1 === after.length || /\s/.test(after[i + 1])))
+      colon = i;
+  }
+  const region = colon === -1 ? after : after.slice(colon + 1);
+  const label = colon === -1 ? "" : after.slice(0, colon).trim();
+  for (let i = 0;i < region.length; i++) {
+    if (i > 0 && !/[\s(]/.test(region[i - 1]) && region[i] !== "(")
+      continue;
+    const tail = region.slice(i);
+    const dashed = /[—–→=-]\s*$/.test(region.slice(0, i));
+    const atStart = colon !== -1 && region.slice(0, i).trim() === "";
+    if (!atStart && !dashed && !ANSWER_START.test(tail))
+      continue;
+    const r = leadingAnswer(tail);
+    if (r)
+      return { ...r.refs, answer: r.text, item: [label, region.slice(0, i).replace(/[—–→=-]\s*$/, "").trim(), r.note].filter((x) => x !== "").join(" ") };
+  }
+  return { numbers: [], ranges: [], gap: false, answer: null, item: after };
+}
+function unknownIds(refs, ids) {
+  const out = refs.numbers.filter((n) => !ids.has(n));
+  for (const [lo, hi] of refs.ranges) {
+    for (let n = lo;n <= hi && out.length < 5; n++)
+      if (!ids.has(n) && !out.includes(n))
+        out.push(n);
+  }
+  return out.slice(0, 5);
+}
+var STOP = new Set(["the", "and", "for", "with", "from", "gap", "gaps", "not", "any", "are", "was", "its", "this", "that", "per", "all", "each", "what", "which", "how", "does", "did", "has", "have", "into", "over", "under"]);
+function words(s) {
+  return new Set((s.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).filter((w) => w.length >= 3 && !STOP.has(w)));
 }
 function checkReport(report, lookup = NO_PAGES) {
   const lines = report.split(/\r?\n/);
@@ -4434,16 +4586,35 @@ function checkReport(report, lookup = NO_PAGES) {
   let ticked = 0;
   let total = 0;
   const briefIdx = hs.flatMap((h, k) => BRIEF_CHECK.test(h.title) ? [k] : []);
-  const findingNumbers = new Set;
-  hs.forEach((h, k) => {
-    if (!KEY_FINDINGS.test(h.title))
-      return;
-    for (const x of body(lines, fenced, hs, k)) {
-      const m = /^ {0,3}(\d{1,9})[.)]\s/.exec(x.text);
-      if (m)
-        findingNumbers.add(Number(m[1]));
+  const headMap = new Map(hs.map((h) => [h.line, { level: h.level, title: h.title }]));
+  const findingNumbers = findingIds(lines, fenced, headMap);
+  const rowItems = [];
+  const rowOpen = [];
+  for (const k of hs.flatMap((h, k) => GAP_PASS.test(h.title) ? [k] : [])) {
+    for (const table of tables(body(lines, fenced, hs, k))) {
+      const header = splitRow(table[0].text).map(headKey);
+      const pick = (p) => {
+        const exact = header.indexOf(p);
+        return exact !== -1 ? exact : header.findIndex((c) => c.includes(p));
+      };
+      const col = pick("second route");
+      const firstCol = pick("first route");
+      for (const x of table.slice(1)) {
+        if (SEPARATOR.test(x.text))
+          continue;
+        const cells = splitRow(x.text);
+        if (/^none$/i.test(cellValue(cells[0] ?? "")))
+          continue;
+        rows++;
+        rowItems.push(cellValue(cells[0] ?? ""));
+        const cell = cellValue(cells[col === -1 ? 2 : col] ?? "");
+        const first = cellValue(cells[firstCol === -1 ? 1 : firstCol] ?? "");
+        if (EMPTY_CELL.test(cell) || ROUTE_NOT_TAKEN.test(cell) || FIRST_ROUTE_NOT_TAKEN.test(first) || firstCol !== -1 && EMPTY_CELL.test(first))
+          rowOpen.push({ kind: "row", line: x.i + 1, text: cut2(x.text) });
+      }
     }
-  });
+  }
+  const rowWords = rowItems.map(words);
   if (briefIdx.length === 0) {
     open.push({ kind: "no-brief-check", line: null, text: "no Brief check section: add one unticked line for each thing the brief asks for" });
   }
@@ -4463,34 +4634,23 @@ function checkReport(report, lookup = NO_PAGES) {
         continue;
       }
       const refs = tickRefs(t.text);
-      if (refs.numbers.length === 0 && !refs.gap) {
-        open.push({ kind: "brief-unlinked", line: t.i + 1, text: cut2(t.text + "  ← name the finding that answers it, as (3), or gap") });
-      } else if (findingNumbers.size > 0) {
-        const unknown = refs.numbers.filter((n) => !findingNumbers.has(n));
+      if (refs.numbers.length === 0 && refs.ranges.length === 0 && !refs.gap) {
+        open.push({ kind: "brief-unlinked", line: t.i + 1, text: cut2(t.text + "  ← end the line with the finding that answers it, as : (3) or : (1-3, 5), or : gap") });
+        continue;
+      }
+      if (findingNumbers.size > 0) {
+        const unknown = unknownIds(refs, findingNumbers);
         if (unknown.length > 0)
           open.push({ kind: "brief-unlinked", line: t.i + 1, text: cut2(t.text + "  ← no finding numbered " + unknown.join(", ")) });
       }
-    }
-  }
-  for (const k of hs.flatMap((h, k) => GAP_PASS.test(h.title) ? [k] : [])) {
-    for (const table of tables(body(lines, fenced, hs, k))) {
-      const header = splitRow(table[0].text);
-      const col = header.findIndex((c) => /second route/i.test(c));
-      const firstCol = header.findIndex((c) => /first route/i.test(c));
-      for (const x of table.slice(1)) {
-        if (SEPARATOR.test(x.text))
-          continue;
-        const cells = splitRow(x.text);
-        if (/^none$/i.test(cellValue(cells[0] ?? "")))
-          continue;
-        rows++;
-        const cell = cellValue(cells[col === -1 ? 2 : col] ?? "");
-        const first = cellValue(cells[firstCol === -1 ? 1 : firstCol] ?? "");
-        if (EMPTY_CELL.test(cell) || ROUTE_NOT_TAKEN.test(cell) || FIRST_ROUTE_NOT_TAKEN.test(first))
-          open.push({ kind: "row", line: x.i + 1, text: cut2(x.text) });
+      if (refs.gap) {
+        const mine = words(refs.item);
+        if (!rowWords.some((w) => [...w].some((x) => mine.has(x))))
+          open.push({ kind: "gap-no-row", line: t.i + 1, text: cut2(t.text + "  ← ticked as gap, but no Gap pass row names it: add the row with both routes and what each returned") });
       }
     }
   }
+  open.push(...rowOpen);
   hs.forEach((h, k) => {
     if (!GAPS.test(h.title))
       return;
@@ -4499,13 +4659,13 @@ function checkReport(report, lookup = NO_PAGES) {
         open.push({ kind: "gaps-line", line: x.i + 1, text: cut2(x.text) });
     }
   });
-  const q = checkQuotes(lines, fenced, new Map(hs.map((h) => [h.line, { level: h.level, title: h.title }])), lookup);
+  const q = checkQuotes(lines, fenced, headMap, lookup);
   open.push(...q.items);
   open.sort((a, b) => (a.line ?? 0) - (b.line ?? 0));
   return { open, brief: briefIdx.length === 0 ? null : { ticked, total }, rows, quotes: { found: q.found, total: q.total } };
 }
 var CHECK_NUDGE = 'Each line above is work this run can still do. Take each by a route not used yet for it: the primary page, the saved copy (web fetch <url> --grep "<words>"), a second search, or a browser read (web fetch <url> --wait 6000). When a route answers the item, put the finding in the report and tick its Brief check line. When the second route fails too, add a row under Gap pass that names both routes and what each returned, and tick the line as a gap. Then run web check again: the report is done when it prints open=0.';
-var QUOTE_KINDS = new Set(["finding-no-quote", "findings-no-quote", "quote-no-source", "quote-too-short", "quote-no-copy", "quote-not-found"]);
+var QUOTE_KINDS = new Set(["finding-no-quote", "findings-no-quote", "quote-no-source", "quote-too-short", "quote-no-copy", "quote-not-found", "number-not-in-quote"]);
 function closingText(items) {
   const blocks = [];
   if (items.some((o) => !QUOTE_KINDS.has(o.kind)))

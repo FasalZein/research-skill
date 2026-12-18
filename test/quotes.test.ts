@@ -17,7 +17,7 @@ const UFCA = "https://register.fca.org.uk/s/firm?id=001b000000MfF1EAAV";
 const FCA_PAGE = "Revolut Ltd\nFirm reference number 900562\nStatus\n\nAuthorised\n";
 const pages: Record<string, string> = { [U424]: PAGE, [UFCA]: FCA_PAGE, "/tmp/fca-export.csv": CSV };
 const lookup = (s: string) => pages[s] ?? null;
-const BRIEF = "## Brief check\n- [x] all: gap\n";
+const BRIEF = "## Brief check\n- [x] all: (1)\n";
 const run = (findings: string, l: Lookup = lookup) => checkReport(BRIEF + "## Key Findings\n" + findings + "\n", l);
 const kinds = (r: ReturnType<typeof checkReport>) => r.open.map((o) => o.kind);
 
@@ -71,7 +71,7 @@ describe("rules e, f, g", () => {
     expect(r.open).toEqual([{ kind: "finding-no-quote", line: 4, text: "finding without a quote or own: - A claim with no quote." }]);
   });
   test("f: a quote with no source in its item is an item, also outside Key Findings", () => {
-    expect(kinds(run('- Revenue was $21.9 billion. quote: "Revenue"'))).toEqual(["quote-no-source"]);
+    expect(kinds(run('- Revenue was $21.9 billion. quote: "Revenue"'))).toEqual(["number-not-in-quote", "quote-no-source"]);
     expect(kinds(checkReport(BRIEF + '## Notes\nThe filing says quote: "Revenue" somewhere.\n', lookup))).toEqual(["quote-no-source"]);
   });
   test("g: a source never fetched is an item that gives the command; a missing local file says so", () => {
