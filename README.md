@@ -20,16 +20,18 @@ git clone <this repo> ~/src/research-skill   # local only for now: no public rem
 R=~/src/research-skill/skills
 ```
 
-Per harness: link both folders into its skills directory. The directories below are the usual ones; each row says whether it was confirmed against the harness's current docs in this build (it was not, for lack of time: confirm before publishing).
+Per harness: link both folders into a skills directory the harness reads. Directories were checked on 2026-12-18 against each harness's docs (source per row); whether each harness has a subagent tool that SKILL.md's second launch branch can use was not checked: where it has none, the caller follows reader.md itself.
 
-| Harness | Command | Subagent branch of SKILL.md | Confirmed |
-|---|---|---|---|
-| Claude Code | `ln -s $R/research $R/web ~/.claude/skills/` (or `.claude/skills/` in a project) | the `Task`/`Agent` tool with reader.md | no |
-| Codex | `ln -s $R/research $R/web ~/.agents/skills/` | its subagent tool if present, else inline | no |
-| Cursor | `ln -s $R/research $R/web ~/.cursor/skills/` | its background agent if present, else inline | no |
-| OpenCode | `ln -s $R/research $R/web ~/.config/opencode/skills/` | the `task` tool with reader.md | no |
-| Gemini CLI | `ln -s $R/research $R/web ~/.gemini/skills/` | its subagent if present, else inline | no |
-| pi | `ln -s $R/research $R/web ~/.pi/agent/skills/` plus an agent file whose body reads reader.md (see `researcher-v1.md` in BUILD notes) | the `researcher` agent | no (the agent file pattern is in use on the author's machine) |
+| Harness | User-level install | Directory source |
+|---|---|---|
+| Claude Code | `ln -s $R/research $R/web ~/.claude/skills/` (project: `.claude/skills/`) | code.claude.com/docs/en/skills (search snippet of the official page; page not opened) |
+| Codex | `ln -s $R/research $R/web ~/.agents/skills/` (project: `.agents/skills/`) | learn.chatgpt.com/docs/build-skills, "Where Codex loads local skills" (page read) |
+| Cursor | `ln -s $R/research $R/web ~/.cursor/skills/` or `~/.agents/skills/` | cursor.com/cn/docs/context/skills (search snippet of the official page; page not opened) |
+| OpenCode | `ln -s $R/research $R/web ~/.config/opencode/skills/` (also reads `~/.claude/skills`, `~/.agents/skills`) | opencode.ai/docs/skills (page read) |
+| Gemini CLI | `ln -s $R/research $R/web ~/.gemini/skills/` or `~/.agents/skills/` | geminicli.com/docs/cli/using-agent-skills (search snippet of the official page; page not opened) |
+| pi | `ln -s $R/research $R/web ~/.pi/agent/skills/`, plus an agent file named `researcher` whose body tells it to read reader.md (pattern: `~/.pi/agent/agents/researcher-v1.md` on the author's machine) | the author's machine, where `~/.pi/agent/skills/web` is such a link (not from pi docs) |
+
+One link in `~/.agents/skills/` serves Codex, Cursor, OpenCode and Gemini CLI by those docs.
 
 `npx skills add` may also work once the repo is public; not tested.
 
