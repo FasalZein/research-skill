@@ -94,6 +94,10 @@ test("i: source labels, finding names, number words and dotted dates from the re
   expect(f("The test is at line 242.")).toEqual([]);
   expect(f("Versions as of 2026-12-18.")).toEqual([]);
   expect(f("Paper dated 23 Jul 2024.")).toEqual([]);
+  expect(f("A trial of 24 weeks.", "This is a 24-week trial")).toEqual([]);
+  expect(f("Render 1 CPU with 2 GB.", "| 1 CPU | 2GB RAM |")).toEqual([]);
+  expect(f("n = 29 subjects.", "Twenty-nine healthy subjects")).toEqual([]);
+  expect(f("Shaky for other reasons, see 5 to 7.")).toEqual([]);
   // still open: a figure or a claimed event date the quote does not hold
   expect(f("Released 23 Jul 2024.")).toEqual(["number-not-in-quote"]);
   expect(f("In 2025 revenue grew.")).toEqual(["number-not-in-quote"]);
