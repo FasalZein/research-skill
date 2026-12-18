@@ -2,6 +2,7 @@
 // of that source (spec "check"); rule i: its numbers and dates stand in that quote. Pure: report lines plus a lookup "source -> saved text or null" in, items out.
 
 import { extractNumbers, numbersNotInQuotes } from "./numbers.ts";
+import { allIn, parseAnswer } from "./refs.ts";
 
 /**
  * Saved text of a source as written in the report (a URL or a local path); null when there is none;
@@ -199,8 +200,10 @@ export function extractQuotes(text: string): { quotes: string[]; rest: string } 
     for (let m = CLOSE_MARK.exec(seg); m !== null; m = CLOSE_MARK.exec(seg)) end = m.index;
     CLOSE_MARK.lastIndex = 0;
     const q = end === -1 ? seg : seg.slice(0, end);
-    // Several quoted sentences after one quote: are several quotes, each looked up on its own.
-    quotes.push(...q.split(JOIN).filter((p) => p.trim() !== ""));
+    // Several quoted sentences after one quote: are several quotes, each looked up on its own. An empty
+    // part of a joined quote ("valid" and "") stays a quote, so rule h reports it as too short.
+    const joined = q.split(JOIN);
+    quotes.push(...(joined.length > 1 ? joined : joined.filter((p) => p.trim() !== "")));
     rest += text.slice(pos, s.at) + " ";
     pos = s.body + (end === -1 ? seg.length : end + 1);
   });
@@ -349,14 +352,13 @@ const DATE_WORDS = String.raw`(?:\d{4}-\d{2}-\d{2}|\d{1,2}\.\d{1,2}\.\d{4}|\d{1,
 /**
  * Labels that name a source or a finding rather than state a figure (rule i, repair round part 2, from the
  * 40-item replay sample): an author-year or body-year label (Avgerinos 2018, Xu et al. 2024, EFSA 2024), a
- * finding named in words (finding 7, Key Findings 2 and 4), a document number (Amendment No. 2), and a page's
+ * document number (Amendment No. 2), and a page's
  * own date given as provenance (updated Nov 12, 2026; last updated 2026-12-14; dated ...; a date alone in
  * parentheses after a source).
  */
 const SOURCE_LABELS = new RegExp(
   [
     String.raw`(?<=\b(?!(?:In|By|On|From|Since|Until|As|At|For|Of|To|After|Before|During|And|Or|The|A|An|Q[1-4]|H[12]|FY|CY|Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec|January|February|March|April|June|July|August|September|October|November|December)\b)[A-Z][\p{L}'’-]+(?:\s+et\s+al\.?)?(?:\s+and\s+[A-Z][\p{L}'’-]+)?\s)(?:19|20)\d{2}\b(?![\s-]*(?:%|-\d))(?!\s*(?:${UNIT_AFTER}))`,
-    String.raw`\b(?:[Kk]ey\s+)?[Ff]indings?\s+#?\d{1,9}(?:\s*(?:,|and|-|–|to)\s*#?\d{1,9})*`,
     String.raw`\bNo\.\s*\d+`,
     String.raw`(?<=\b(?!(?:In|By|On|From|Since|Until|As|At|For|Of|To|After|Before|During|And|Or|The|A|An)\b)[A-Z][\p{L}\p{N}'’.-]*(?:\s+et\s+al\.?)?\s)\((?:19|20)\d{2}[a-z]?\)`,
     String.raw`\b(?:COM|SWD|C|JOIN)\s*\(\d{4}\)\s*\d+`,
@@ -378,10 +380,18 @@ function authored(rest: string): string {
   return rest.replace(/!?\[[^\]\n]*\]\([^)\n]*\)/g, " ").replace(/https?:\/\/\S+/gi, " ");
 }
 
-// A reference to findings in parentheses or after "see"/"cf.", read with the full ID grammar; it is removed
-// only when every ID it names is a finding of the report, so "(10000)" stays a figure when there is no
-// finding 10000.
-const REF_GROUP = /\((?:see |cf\.? )?(?:(?:key )?findings? |KF )?#?\d{1,9}(?:\s*(?:,|-|–|and|to)\s*#?\d{1,9})*\)|\b(?:see|cf\.?)\s+#?\d{1,9}(?:\s*(?:,|-|–|and|to)\s*#?\d{1,9})*/gi;
+// A reference to findings: in parentheses, after "see"/"cf.", or named in words ("finding 7", "Key Findings
+// 2 and 4"). It is read with the Brief check answer grammar (refs.ts) and removed only when every ID it
+// names is a finding of the report, so "(10000)" stays a figure when there is no finding 10000, and a
+// backwards range ("(5-3)") or a reference to findings the report lacks ("findings 99 and 100") stays too.
+const REF_GROUP = /\((?:see |cf\.? )?(?:(?:key )?findings? |KF )?#?\d{1,9}(?:\s*(?:,|-|–|and|to)\s*#?\d{1,9})*\)|\b(?:see|cf\.?)\s+#?\d{1,9}(?:\s*(?:,|-|–|and|to)\s*#?\d{1,9})*|\b(?:key\s+)?findings?\s+#?\d{1,9}(?:\s*(?:,|and|-|–|to)\s*#?\d{1,9})*/gi;
+
+/** True when a REF_GROUP match names only findings the report has. */
+function refersToFindings(m: string, ids: Set<number>): boolean {
+  const inner = m.replace(/^\(\s*/, "").replace(/\s*\)$/, "").replace(/^(?:see|cf\.?)\s+/i, "");
+  const r = parseAnswer(inner);
+  return r !== null && r !== "malformed" && !r.refs.gap && inner.slice(r.end).trim() === "" && (r.refs.numbers.size > 0 || r.refs.ranges.length > 0) && allIn(r.refs, ids);
+}
 
 /** final fixes: a note on how a page prints something (renders the exponent as "1025"): the quoted string is what the page shows, not a figure. */
 const RENDERED = /\b(?:renders?|rendered|rendering|prints?|printed|shows?|showed|shown|displays?|displayed|reads?|spells?|spelled|writes?|wrote|written)\b[^."“\n]{0,40}?["“][^"”\n]{1,40}["”]/gu;
@@ -398,12 +408,7 @@ function claimText(rest: string, ids: Set<number>, today: string | null): string
     .replace(/https?:\/\/\S+/gi, " ")
     .replace(NAMED_NUMBERS, " ")
     .replace(RENDERED, " ")
-    .replace(REF_GROUP, (m) => {
-      const ns = [...m.matchAll(/\d{1,9}/g)].map((x) => Number(x[0]));
-      const range = /\d\s*(?:-|–|to)\s*#?\d/.test(m);
-      const all = range ? ns.length === 2 && Array.from({ length: Math.max(0, ns[1]! - ns[0]! + 1) }, (_, i) => ns[0]! + i).every((n) => ids.has(n)) : ns.every((n) => ids.has(n));
-      return all && ns.length > 0 ? " " : m;
-    })
+    .replace(REF_GROUP, (m) => (refersToFindings(m, ids) ? " " : m))
     .replace(/\barXiv:?\s*\d{4}\.\d{4,5}(?:v\d+)?\b|\b10\.\d{4,9}\/\S+/gi, " ") // arXiv IDs (named as such) and DOIs name a source
     .replace(SOURCE_LABELS, " ")
     .replace(/(^|[\s(`])(?:~|\.{1,2})?\/[^\s`)]+/g, "$1 ")
@@ -437,7 +442,8 @@ export function checkQuotes(lines: string[], fenced: Set<number>, headings: Map<
   // findings are tables or paragraphs) is one item. A section with list items is covered item by item.
   for (const s of new Set(all.flatMap((u) => (u.section === null ? [] : [u.section])))) {
     const inSec = all.filter((u) => u.section === s);
-    if (!inSec.some((u) => u.finding) && !inSec.some((u) => extractQuotes(u.text).quotes.length > 0 || OWN.test(u.text))) {
+    // An own: marker counts only in the unit's authored text: not inside a quote, a link or a URL.
+    if (!inSec.some((u) => u.finding) && !inSec.some((u) => { const x = extractQuotes(u.text); return x.quotes.length > 0 || OWN.test(authored(x.rest)); })) {
       items.push({ kind: "findings-no-quote", line: s + 1, text: "Key Findings carries no quote: give each finding its source and a quote, or mark it own:" });
     }
   }
@@ -445,7 +451,7 @@ export function checkQuotes(lines: string[], fenced: Set<number>, headings: Map<
     const { quotes, rest } = extractQuotes(u.text);
     const line = u.start + 1;
     const first = u.text.split("\n")[0]!;
-    if (u.finding && quotes.length === 0 && !OWN.test(u.text)) {
+    if (u.finding && quotes.length === 0 && !OWN.test(authored(rest))) {
       items.push({ kind: "finding-no-quote", line, text: cut("finding without a quote or own: " + first) });
     }
     if (quotes.length === 0) continue;
