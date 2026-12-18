@@ -4057,8 +4057,15 @@ function childEnv(env, secrets, platform) {
 import { fileURLToPath } from "node:url";
 
 // src/web/cli.ts
-import { readFileSync as readFileSync4, statSync as statSync3 } from "node:fs";
+import { closeSync as closeSync3, fstatSync as fstatSync2, openSync as openSync3, readFileSync as readFileSync4, statSync as statSync3 } from "node:fs";
 import { basename as basename2, dirname, join as join6, resolve } from "node:path";
+
+// src/web/calendar.ts
+function isCalendarDay(y, m, d) {
+  if (![y, m, d].every(Number.isInteger) || y < 1 || y > 9999 || m < 1 || m > 12 || d < 1)
+    return false;
+  return d <= new Date(Date.UTC(2000, m, 0)).getUTCDate() - (m === 2 && !(y % 4 === 0 && (y % 100 !== 0 || y % 400 === 0)) ? 1 : 0);
+}
 
 // src/web/numbers.ts
 var MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
@@ -4145,6 +4152,8 @@ function pad(n) {
 function dateKey(y, m, d) {
   if (m < 1 || m > 12 || d < 1 || d > 31)
     return null;
+  if (!isCalendarDay(y, m, d))
+    return "x";
   return "d:" + y + "-" + pad(m) + "-" + pad(d);
 }
 function exactKey(negative, digits, exp, unit) {
@@ -4170,7 +4179,7 @@ function extractNumbers(text, words = "none") {
       const key = f(m);
       if (key === null)
         continue;
-      out.push({ raw: m[0], kind: "date", key });
+      out.push({ raw: m[0], kind: "date", key: key === "x" ? "x:" + m[0].toLowerCase().replace(/\s+/g, " ") : key, at: m.index });
       rest = blank(rest, m.index, m[0].length);
     }
   };
@@ -4186,7 +4195,7 @@ function extractNumbers(text, words = "none") {
     const unit = (m[4] ?? "").toLowerCase();
     const percent = unit === "%" || unit.startsWith("per");
     const exp = (MULT.get(unit) ?? 0) - frac.length;
-    out.push({ raw: m[0], kind: "number", key: exactKey(m[1] !== undefined, int + frac, exp, percent ? "%" : "") });
+    out.push({ raw: m[0], kind: "number", key: exactKey(m[1] !== undefined, int + frac, exp, percent ? "%" : ""), at: m.index });
   }
   if (words !== "none") {
     WORD_RUN.lastIndex = 0;
@@ -4198,7 +4207,7 @@ function extractNumbers(text, words = "none") {
         const pct = percent && k === qs.length - 1;
         if (words === "counts" && q.value === 1 && q.words === 1 && !pct)
           return;
-        out.push({ raw: pct ? run.slice(q.start) + m[1] : run.slice(q.start, q.end), kind: "number", key: exactKey(false, String(q.value), 0, pct ? "%" : "") });
+        out.push({ raw: pct ? run.slice(q.start) + m[1] : run.slice(q.start, q.end), kind: "number", key: exactKey(false, String(q.value), 0, pct ? "%" : ""), at: m.index + q.start });
       });
     }
   }
@@ -4208,7 +4217,7 @@ function quoteKeys(quote) {
   const keys = new Set;
   for (const t of extractNumbers(quote, "all")) {
     keys.add(t.key);
-    if (t.kind === "date")
+    if (t.key.startsWith("d:"))
       for (const part of t.key.slice(2).split("-"))
         keys.add(intKey(Number(part)));
   }
@@ -4250,6 +4259,8 @@ function ownCounts(text) {
     out.add(1 + (m[1].match(/\d{1,9}/g) ?? []).length);
   return out;
 }
+var UNIT_NEXT = /^\s*(?:%|per\s?cent(?![\p{L}])|(?:thousand|million|billion|trillion|bn|mn|k|m|b|t|x|times|kg|g|mg|lbs?|oz|tons?|tonnes?|km|cm|mm|mi|miles?|ft|feet|kb|mb|gb|tb|ms|s|h|min|secs?|seconds?|minutes?|hours?|days?|weeks?|months?|years?|usd|eur|gbp|dollars?|euros?|pounds?|cents?|per)(?![\p{L}\p{N}])|\/)/iu;
+var UNIT_BEFORE = /(?:(?<![\p{L}])(?:USD|EUR|GBP|US\$)|[$€£])\s*$/u;
 function numbersNotInQuotes(finding, quotes, own = "") {
   const have = new Set;
   const derived = new Set([...ownCounts(own)].map(intKey));
@@ -4264,9 +4275,10 @@ function numbersNotInQuotes(finding, quotes, own = "") {
   for (const t of extractNumbers(finding, "counts")) {
     if (have.has(t.key) || missing.includes(t.raw.trim()))
       continue;
-    if (listed.has(t.key) && /^(?:\d{1,9}|\p{L}[\p{L}\s-]*)$/u.test(t.raw.trim()))
+    const unit = UNIT_NEXT.test(finding.slice(t.at + t.raw.length)) || UNIT_BEFORE.test(finding.slice(0, t.at));
+    if (!unit && listed.has(t.key) && /^(?:\d{1,9}|\p{L}[\p{L}\s-]*)$/u.test(t.raw.trim()))
       continue;
-    if (/^\p{L}/u.test(t.raw) && derived.has(t.key))
+    if (!unit && /^\p{L}/u.test(t.raw) && derived.has(t.key))
       continue;
     missing.push(t.raw.trim());
   }
@@ -4281,12 +4293,21 @@ var RANGE_SEP_RE = /^\s*(?:-|–|—|to(?![\p{L}]))\s*/iu;
 var LIST_SEP_RE = /^\s*(?:,|;|&|\+|and(?![\p{L}]))\s*|^\s+/iu;
 var BAD_ID_RE = /^#?\d/u;
 function parseAnswer(s) {
+  const r = parseRefs(s);
+  if (r === null || r === "malformed")
+    return r;
+  const tail = s.slice(r.end);
+  if (/^\s*\.?\s*$/u.test(tail) || /^\s*(?:\(|[;,]\s*[\p{L}"'“]|\s(?:-|–|—)\s|(?:–|—)\s*)/u.test(tail))
+    return r;
+  return null;
+}
+function parseRefs(s, inline = false) {
   const refs = { numbers: new Set, ranges: [], gap: false };
   let i = 0;
   let items = 0;
   const atom = () => {
     const rest = s.slice(i);
-    const g = GAP_RE.exec(rest);
+    const g = inline ? null : GAP_RE.exec(rest);
     if (g) {
       refs.gap = true;
       i += g[0].length;
@@ -4313,7 +4334,10 @@ function parseAnswer(s) {
         i = j;
         return true;
       }
-      if (BAD_ID_RE.test(s.slice(j + sep[0].length)))
+      const after = s.slice(j + sep[0].length);
+      if (BAD_ID_RE.test(after))
+        return null;
+      if (/^\s*(?:$|[),;&+])/u.test(after))
         return null;
     }
     refs.numbers.add(lo);
@@ -4324,6 +4348,7 @@ function parseAnswer(s) {
     if (s[i] !== "(")
       return atom();
     const open = i;
+    const kept = { numbers: new Set(refs.numbers), ranges: [...refs.ranges], gap: refs.gap };
     i++;
     while (s[i] === " ")
       i++;
@@ -4355,7 +4380,12 @@ function parseAnswer(s) {
       i++;
       return true;
     }
+    if (n > 0 && !s.slice(i).includes(")"))
+      return null;
     i = open;
+    refs.numbers = kept.numbers;
+    refs.ranges = kept.ranges;
+    refs.gap = kept.gap;
     return false;
   };
   for (;; ) {
@@ -4373,7 +4403,7 @@ function parseAnswer(s) {
       i += sep[0].length;
       break;
     }
-    if (GAP_RE.test(next) || PREFIX_RE.test(next) || ID_RE.test(next) || next[0] === "(" && /^\(\s*(?:gaps?|(?:(?:key\s+)?(?:findings?|claims?)|KF)?\s*#?\d)/iu.test(next)) {
+    if (!inline && GAP_RE.test(next) || PREFIX_RE.test(next) || ID_RE.test(next) || !inline && next[0] === "(" && /^\(\s*(?:gaps?|(?:(?:key\s+)?(?:findings?|claims?)|KF)?\s*#?\d)/iu.test(next)) {
       i += sep[0].length;
       continue;
     }
@@ -4383,10 +4413,7 @@ function parseAnswer(s) {
   }
   if (items === 0)
     return null;
-  const tail = s.slice(i);
-  if (/^\s*\.?\s*$/u.test(tail) || /^\s*(?:\(|[;,]\s*[\p{L}"'“]|\s(?:-|–|—)\s|(?:–|—)\s*)/u.test(tail))
-    return { refs, end: i };
-  return null;
+  return { refs, end: i };
 }
 function allIn(refs, ids) {
   if (![...refs.numbers].every((n) => ids.has(n)))
@@ -4446,7 +4473,7 @@ function tooShort(quote) {
   return parts.length === 0 || parts.some((p) => p.split(" ").filter((w) => WORD.test(w)).length < 2 && p.replace(/ /g, "").length < 8);
 }
 var QUOTE_MAX = 300;
-function cut(s, n = QUOTE_MAX) {
+function cutText(s, n = QUOTE_MAX) {
   const one = s.replace(/\s+/g, " ").trim();
   return one.length > n ? one.slice(0, n - 1) + "…" : one;
 }
@@ -4522,8 +4549,7 @@ function extractQuotes(text) {
       end = m.index;
     CLOSE_MARK.lastIndex = 0;
     const q = end === -1 ? seg : seg.slice(0, end);
-    const joined = q.split(JOIN);
-    quotes.push(...joined.length > 1 ? joined : joined.filter((p) => p.trim() !== ""));
+    quotes.push(...q.split(JOIN));
     rest += text.slice(pos, s.at) + " ";
     pos = s.body + (end === -1 ? seg.length : end + 1);
   });
@@ -4631,10 +4657,10 @@ function findingIds(lines, fenced, headings) {
 }
 var UNIT_AFTER = String.raw`%|percent\b|[kKmMbBtT]\b|thousand\b|million\b|billion\b|trillion\b|x\b|kg\b|g\b|mg\b|lb\b|GB\b|MB\b|TB\b|ms\b|s\b|h\b|hours?\b|days?\b|weeks?\b|months?\b|years?\b|USD\b|EUR\b|GBP\b|dollars?\b|euros?\b|pounds?\b|per\b|\/`;
 var MONTH_WORDS = String.raw`(?:[Jj]an|[Ff]eb|[Mm]ar|[Aa]pr|[Mm]ay|[Jj]un|[Jj]ul|[Aa]ug|[Ss]ep|[Ss]ept|[Oo]ct|[Nn]ov|[Dd]ec)[a-z]*`;
-var NOT_NAMES = String.raw`(?:In|By|On|From|Since|Until|As|At|For|Of|To|After|Before|During|And|Or|The|A|An|All|Only|Over|Under|About|Around|Nearly|Almost|Approximately|Roughly|Some|Each|Every|Up|Top|Within|Between|With|Without|Total|Just|Than|Is|Are|Was|Were|Has|Have|Had|Findings?|Key|Q[1-4]|H[12]|FY|CY|Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec|January|February|March|April|June|July|August|September|October|November|December)`;
+var NOT_NAMES = String.raw`(?:In|By|On|From|Since|Until|As|At|For|Of|To|After|Before|During|And|Or|The|A|An|All|Only|Over|Under|About|Around|Nearly|Almost|Approximately|Roughly|Some|Each|Every|Up|Top|Within|Between|With|Without|Total|Just|Than|Is|Are|Was|Were|Has|Have|Had|Findings?|Key|KF|USD|EUR|GBP|Q[1-4]|H[12]|FY|CY|Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec|January|February|March|April|June|July|August|September|October|November|December)`;
 var NAMED_NUMBERS = new RegExp([
   String.raw`\b(?!\d{1,2}\.\d{1,2}\.(?:19|20)\d{2}\b)v?\d+\.\d+\.\d+(?:[-.+][\w.]+)?\b`,
-  String.raw`(?<=\b[A-Z][\p{L}]*[-\s])v?\d+\.\d+\b(?!\.\d)(?!\s*(?:${UNIT_AFTER}))`,
+  String.raw`(?<=\b[A-Z][\p{L}]*[-\s])(?<!\b(?:USD|EUR|GBP)\s)v?\d+\.\d+\b(?!\.\d)(?!\s*(?:${UNIT_AFTER}))`,
   String.raw`(?<=(?:\b(?!${NOT_NAMES}\b)(?:[A-Z][\p{L}\p{N}]*[\p{Lu}\p{N}][\p{L}\p{N}]*)|(?<=[\p{L}\p{N},)]\s)(?!${NOT_NAMES}\b)[A-Z][\p{L}\p{N}]*)\s)\d{1,3}\b(?![.,/]\d|\s*[-–]\s*\d|\s+(?:${MONTH_WORDS})\b)(?!\s*(?:${UNIT_AFTER}))`,
   String.raw`\b(?:ISO(?:\/IEC)?|IEC|EN|RFC|NIST(?:\s+SP)?|SP|SOC|PCI(?:\s+DSS)?|IEEE|ECMA|ANSI|BS|FIPS|CWE|CVE)[\s-]+\d[\d.:-]*(?:\(\w+\))*`,
   String.raw`(?<=\b(?:Regulation|Directive|Decision|Reg\.|Dir\.|No\.?)\s*(?:\((?:EU|EC|EEC|Euratom)\)\s*)?)\d{2,4}\/\d{1,5}(?:\/(?:EU|EC|EEC))?\b`,
@@ -4659,18 +4685,49 @@ var SOURCE_LABELS = new RegExp([
 function authored(rest) {
   return rest.replace(/!?\[[^\]\n]*\]\([^)\n]*\)/g, " ").replace(/https?:\/\/\S+/gi, " ");
 }
-var REF_GROUP = /\((?:see |cf\.? )?(?:(?:key )?findings? |KF )?#?\d{1,9}(?:\s*(?:,|-|–|and|to)\s*#?\d{1,9})*\)|\b(?:see|cf\.?)\s+#?\d{1,9}(?:\s*(?:,|-|–|and|to)\s*#?\d{1,9})*|\b(?:key\s+)?findings?\s+#?\d{1,9}(?:\s*(?:,|and|-|–|to)\s*#?\d{1,9})*/gi;
-function refersToFindings(m, ids) {
-  const inner = m.replace(/^\(\s*/, "").replace(/\s*\)$/, "").replace(/^(?:see|cf\.?)\s+/i, "");
-  const r = parseAnswer(inner);
-  return r !== null && r !== "malformed" && !r.refs.gap && inner.slice(r.end).trim() === "" && (r.refs.numbers.size > 0 || r.refs.ranges.length > 0) && allIn(r.refs, ids);
+var REF_START = /(?<![\p{L}\p{N}])(?:\(|(?:see|cf\.?)\s+(?=#?\d)|(?=(?:key\s+(?:findings?|claims?)|findings?|KF)\s*#?\d))/giu;
+function namesFindings(r, ids) {
+  return r !== null && r !== "malformed" && !r.refs.gap && (r.refs.numbers.size > 0 || r.refs.ranges.length > 0) && allIn(r.refs, ids);
+}
+function withoutRefs(text, ids) {
+  let out = "";
+  let from = 0;
+  REF_START.lastIndex = 0;
+  for (let m = REF_START.exec(text);m !== null; m = REF_START.exec(text)) {
+    if (m.index < from)
+      continue;
+    let end = -1;
+    if (m[0] === "(") {
+      const close = text.indexOf(")", m.index);
+      const inner = close === -1 ? "" : text.slice(m.index + 1, close).replace(/^\s*(?:see|cf\.?)\s+/i, "");
+      const r = close === -1 ? null : parseAnswer(inner);
+      if (namesFindings(r, ids) && inner.slice(r.end).trim() === "")
+        end = close + 1;
+    } else {
+      const at = m.index + m[0].length;
+      const r = parseRefs(text.slice(at), true);
+      if (namesFindings(r, ids))
+        end = at + r.end;
+    }
+    if (end === -1) {
+      if (m[0] === "")
+        REF_START.lastIndex++;
+      continue;
+    }
+    out += text.slice(from, m.index) + " ";
+    from = end;
+    REF_START.lastIndex = end;
+  }
+  return out + text.slice(from);
 }
 var RENDERED = /\b(?:renders?|rendered|rendering|prints?|printed|shows?|showed|shown|displays?|displayed|reads?|spells?|spelled|writes?|wrote|written)\b[^."“\n]{0,40}?["“][^"”\n]{1,40}["”]/gu;
 var ON_DATE = new RegExp(String.raw`\b[Oo]n\s+(${DATE_WORDS})`, "gu");
 function claimText(rest, ids, today) {
-  return rest.replace(ON_DATE, (m, d) => today !== null && extractNumbers(d).some((t) => t.key === "d:" + today) ? " " : m).replace(/^\s*(?:[-*+]|\d{1,9}[.)])\s/, " ").replace(/!?\[[^\]\n]*\]\([^)\n]*\)/g, " ").replace(/https?:\/\/\S+/gi, " ").replace(NAMED_NUMBERS, " ").replace(RENDERED, " ").replace(REF_GROUP, (m) => refersToFindings(m, ids) ? " " : m).replace(/\barXiv:?\s*\d{4}\.\d{4,5}(?:v\d+)?\b|\b10\.\d{4,9}\/\S+/gi, " ").replace(SOURCE_LABELS, " ").replace(/(^|[\s(`])(?:~|\.{1,2})?\/[^\s`)]+/g, "$1 ").replace(/\b(?:read|accessed|retrieved|fetched|checked)(?: on)?:?\s+(?:\d{4}-\d{2}-\d{2}|\d{1,2}\s+[A-Za-z]{3,9}\.?,?\s+\d{4}|[A-Za-z]{3,9}\.?\s+\d{1,2},?\s+\d{4})(?:[ T]\d{1,2}:\d{2}(?::\d{2})?\s*(?:UTC|Z)?)?/gi, " ");
+  const plain = rest.replace(ON_DATE, (m, d) => today !== null && extractNumbers(d).some((t) => t.key === "d:" + today) ? " " : m).replace(/^\s*(?:[-*+]|\d{1,9}[.)])\s/, " ").replace(/!?\[[^\]\n]*\]\([^)\n]*\)/g, " ").replace(/https?:\/\/\S+/gi, " ");
+  return withoutRefs(plain, ids).replace(NAMED_NUMBERS, " ").replace(RENDERED, " ").replace(/\barXiv:?\s*\d{4}\.\d{4,5}(?:v\d+)?\b|\b10\.\d{4,9}\/\S+/gi, " ").replace(SOURCE_LABELS, " ").replace(/(^|[\s(`])(?:~|\.{1,2})?\/[^\s`)]+/g, "$1 ").replace(/\b(?:read|accessed|retrieved|fetched|checked)(?: on)?:?\s+(?:\d{4}-\d{2}-\d{2}|\d{1,2}\s+[A-Za-z]{3,9}\.?,?\s+\d{4}|[A-Za-z]{3,9}\.?\s+\d{1,2},?\s+\d{4})(?:[ T]\d{1,2}:\d{2}(?::\d{2})?\s*(?:UTC|Z)?)?/gi, " ");
 }
-function checkQuotes(lines, fenced, headings, lookup, today = null) {
+function checkQuotes(lines, fenced, headings, lookup, today = null, mask = (s) => s) {
+  const cut = (s, n) => cutText(mask(s), n);
   const items = [];
   let found = 0;
   let total = 0;
@@ -4761,7 +4818,7 @@ var ROUTE_NOT_TAKEN = notTaken(PARTICIPLE_B, BASE_B);
 var FIRST_ROUTE_NOT_TAKEN = notTaken("run|tried|attempted|done|taken", "run|try|attempt|do|take");
 var PAGE_NOT_READ = notTaken(PARTICIPLE_C, BASE_C);
 var EMPTY_CELL = /^(?:|-+|—+|–+|none|n\/a)$/i;
-function cut2(s) {
+function cutText2(s) {
   const one = s.replace(/\s+/g, " ").trim();
   return one.length > QUOTE_MAX2 ? one.slice(0, QUOTE_MAX2 - 1) + "…" : one;
 }
@@ -4928,6 +4985,8 @@ function gapRowMatches(item, rows) {
   return rows.some((r) => [...words(r)].some((w) => mine.has(w)));
 }
 function checkReport(report, lookup = NO_PAGES, opts = {}) {
+  const mask = opts.mask ?? ((s) => s);
+  const cut = (s) => cutText2(mask(s));
   const lines = report.split(/\r?\n/);
   const fenced = fencedLines(lines);
   const hs = headings(lines, fenced);
@@ -4960,7 +5019,7 @@ function checkReport(report, lookup = NO_PAGES, opts = {}) {
         const cell = cellValue(cells[col === -1 ? 2 : col] ?? "");
         const first = cellValue(cells[firstCol === -1 ? 1 : firstCol] ?? "");
         if (EMPTY_CELL.test(cell) || ROUTE_NOT_TAKEN.test(cell) || FIRST_ROUTE_NOT_TAKEN.test(first) || firstCol !== -1 && EMPTY_CELL.test(first))
-          rowOpen.push({ kind: "row", line: x.i + 1, text: cut2(x.text) });
+          rowOpen.push({ kind: "row", line: x.i + 1, text: cut(x.text) });
       }
     }
   }
@@ -4982,27 +5041,27 @@ function checkReport(report, lookup = NO_PAGES, opts = {}) {
     ticked += tasks.filter((t) => t.ticked).length;
     total += tasks.length;
     if (tasks.length === 0) {
-      open.push({ kind: "brief-empty", line: hs[k].line + 1, text: cut2(`${lines[hs[k].line]} lists nothing: add one unticked line for each thing the brief asks for`) });
+      open.push({ kind: "brief-empty", line: hs[k].line + 1, text: cut(`${lines[hs[k].line]} lists nothing: add one unticked line for each thing the brief asks for`) });
     }
     for (const t of tasks) {
       if (!t.ticked) {
-        open.push({ kind: "brief-unticked", line: t.i + 1, text: cut2(t.text) });
+        open.push({ kind: "brief-unticked", line: t.i + 1, text: cut(t.text) });
         continue;
       }
       const refs = tickRefs(t.text);
       if (refs.numbers.length === 0 && refs.ranges.length === 0 && !refs.gap) {
-        open.push({ kind: "brief-unlinked", line: t.i + 1, text: cut2(t.text + "  ← end the line with the finding that answers it, as : (3) or : (1-3, 5), or : gap") });
+        open.push({ kind: "brief-unlinked", line: t.i + 1, text: cut(t.text + "  ← end the line with the finding that answers it, as : (3) or : (1-3, 5), or : gap") });
         continue;
       }
       const unknown = unknownIds(refs, findingNumbers);
       if (unknown.length > 0)
-        open.push({ kind: "brief-unlinked", line: t.i + 1, text: cut2(t.text + (findingNumbers.size === 0 ? "  ← the report has no numbered finding: number the Key Findings items 1., 2., ..." : "  ← no finding numbered " + unknown.join(", "))) });
+        open.push({ kind: "brief-unlinked", line: t.i + 1, text: cut(t.text + (findingNumbers.size === 0 ? "  ← the report has no numbered finding: number the Key Findings items 1., 2., ..." : "  ← no finding numbered " + unknown.join(", "))) });
       if (refs.gap) {
         const d = deliverableId(refs.item);
         if (d !== null && (idLines.get(d) ?? 0) > 1)
-          open.push({ kind: "gap-no-row", line: t.i + 1, text: cut2(t.text + "  ← " + d + " is on " + idLines.get(d) + " Brief check lines, so no Gap pass row can tell them apart: give each brief's deliverables their own IDs (B1-D1, B2-D1) in ticks and rows") });
+          open.push({ kind: "gap-no-row", line: t.i + 1, text: cut(t.text + "  ← " + d + " is on " + idLines.get(d) + " Brief check lines, so no Gap pass row can tell them apart: give each brief's deliverables their own IDs (B1-D1, B2-D1) in ticks and rows") });
         else if (!gapRowMatches(refs.item, rowItems))
-          open.push({ kind: "gap-no-row", line: t.i + 1, text: cut2(t.text + "  ← ticked as gap, but no Gap pass row names it: add the row with both routes and what each returned") });
+          open.push({ kind: "gap-no-row", line: t.i + 1, text: cut(t.text + "  ← ticked as gap, but no Gap pass row names it: add the row with both routes and what each returned") });
       }
     }
   });
@@ -5012,10 +5071,10 @@ function checkReport(report, lookup = NO_PAGES, opts = {}) {
       return;
     for (const x of body(lines, fenced, hs, k)) {
       if (PAGE_NOT_READ.test(x.text))
-        open.push({ kind: "gaps-line", line: x.i + 1, text: cut2(x.text) });
+        open.push({ kind: "gaps-line", line: x.i + 1, text: cut(x.text) });
     }
   });
-  const q = checkQuotes(lines, fenced, headMap, lookup, opts.today ?? null);
+  const q = checkQuotes(lines, fenced, headMap, lookup, opts.today ?? null, mask);
   open.push(...q.items);
   open.sort((a, b) => (a.line ?? 0) - (b.line ?? 0));
   return { open, brief: briefIdx.length === 0 ? null : { ticked, total }, rows, quotes: { found: q.found, total: q.total } };
@@ -5042,6 +5101,7 @@ function renderCheck(file, r) {
 // src/web/fetch.ts
 import { createHash as createHash3, randomBytes } from "node:crypto";
 import { chmodSync, closeSync as closeSync2, fstatSync, linkSync, lstatSync, mkdirSync as mkdirSync2, openSync as openSync2, readdirSync as readdirSync2, readFileSync as readFileSync3, readSync, renameSync, statSync as statSync2, unlinkSync as unlinkSync2, writeFileSync } from "node:fs";
+import { hostname } from "node:os";
 import { basename, join as join5 } from "node:path";
 
 // node_modules/xstate/dist/xstate.development.cjs.mjs
@@ -5456,7 +5516,7 @@ function defaultProviders() {
   };
 }
 function defaultSettings() {
-  return { providers: defaultProviders(), profiles: { research: DEFAULT_PROFILE }, defaultProfile: "research" };
+  return { providers: defaultProviders(), profiles: { research: structuredClone(DEFAULT_PROFILE) }, defaultProfile: "research" };
 }
 
 class SettingsError extends Error {
@@ -5571,7 +5631,7 @@ function parseSettings(raw) {
       providers[name] = e;
     }
   }
-  const profiles = { research: DEFAULT_PROFILE };
+  const profiles = { research: structuredClone(DEFAULT_PROFILE) };
   if (raw.profiles !== undefined) {
     if (!isObj(raw.profiles))
       throw new SettingsError("settings: profiles must be an object of name -> profile");
@@ -5970,11 +6030,6 @@ function toDate(v) {
   const inst = Date.parse(t.replace(" ", "T"));
   return Number.isNaN(inst) ? null : new Date(inst).toISOString().slice(0, 10);
 }
-function isCalendarDay(y, m, d) {
-  if (![y, m, d].every(Number.isInteger) || y < 1 || y > 9999 || m < 1 || m > 12 || d < 1)
-    return false;
-  return d <= new Date(Date.UTC(2000, m, 0)).getUTCDate() - (m === 2 && !(y % 4 === 0 && (y % 100 !== 0 || y % 400 === 0)) ? 1 : 0);
-}
 function isIsoDay(s) {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
   return m !== null && isCalendarDay(Number(m[1]), Number(m[2]), Number(m[3]));
@@ -6100,11 +6155,15 @@ function providerError(r) {
     return { kind: "error", detail: `provider-http${r.status}`, waitMs: r.status === 429 ? r.waitMs ?? 0 : undefined };
   return null;
 }
-async function fetchTinyfish(deps, url, provider = "tinyfish") {
+var READER_MAX_AGE_S = 3600;
+function readerMaxAge(fresh) {
+  return fresh ? 0 : READER_MAX_AGE_S;
+}
+async function fetchTinyfish(deps, url, provider = "tinyfish", fresh = false) {
   const r = await withKey(deps, provider, deps.fetchTimeoutMs, (key, d) => httpCall(d, "https://api.fetch.tinyfish.ai", {
     method: "POST",
     headers: { "X-API-Key": key ?? "", "Content-Type": "application/json" },
-    body: JSON.stringify({ urls: [url], format: "markdown", links: false, image_links: false })
+    body: JSON.stringify({ urls: [url], format: "markdown", links: false, image_links: false, ttl: readerMaxAge(fresh) })
   }, deps.fetchTimeoutMs));
   const err = providerError(r);
   if (err)
@@ -6120,11 +6179,11 @@ async function fetchTinyfish(deps, url, provider = "tinyfish") {
     return { kind: "page", status: e.status, text: "", title: "" };
   return { kind: "error", detail: "provider-error" };
 }
-async function fetchExa(deps, url, provider = "exa") {
+async function fetchExa(deps, url, provider = "exa", fresh = false) {
   const r = await withKey(deps, provider, deps.fetchTimeoutMs, (key, d) => httpCall(d, "https://api.exa.ai/contents", {
     method: "POST",
     headers: { "x-api-key": key ?? "", "Content-Type": "application/json" },
-    body: JSON.stringify({ urls: [url], text: true })
+    body: JSON.stringify({ urls: [url], text: true, maxAgeHours: readerMaxAge(fresh) / 3600 })
   }, deps.fetchTimeoutMs));
   const err = providerError(r);
   if (err)
@@ -6138,8 +6197,8 @@ async function fetchExa(deps, url, provider = "exa") {
     return { kind: "page", status: code, text: "", title: "" };
   return { kind: "error", detail: "provider-error" };
 }
-async function fetchFirecrawl(deps, url, stealth, wait, provider = "firecrawl") {
-  const payload = { url, formats: ["markdown"], onlyMainContent: true };
+async function fetchFirecrawl(deps, url, stealth, wait, provider = "firecrawl", fresh = false) {
+  const payload = { url, formats: ["markdown"], onlyMainContent: true, maxAge: readerMaxAge(fresh) * 1000 };
   if (wait !== null)
     payload.waitFor = wait;
   if (stealth)
@@ -6165,9 +6224,21 @@ async function fetchFirecrawl(deps, url, stealth, wait, provider = "firecrawl") 
 }
 var UA = "Mozilla/5.0 (compatible; web-fetch/1.0; +https://github.com/)";
 var TEXT_TYPES = /^(text\/markdown|text\/x-markdown|text\/plain|application\/json|text\/csv|application\/x-yaml|text\/yaml|application\/yaml|application\/xml|text\/xml)/i;
-async function fetchPlainText(deps, url) {
+function indentJson(body, contentType) {
+  if (!/^application\/([\w.+-]*\+)?json\b/i.test(contentType.trim()))
+    return body;
+  try {
+    return JSON.stringify(JSON.parse(body), null, 2);
+  } catch {
+    return body;
+  }
+}
+function plainHeaders(accept, fresh) {
+  return fresh ? { Accept: accept, "User-Agent": UA, "Cache-Control": "no-cache" } : { Accept: accept, "User-Agent": UA };
+}
+async function fetchPlainText(deps, url, fresh = false) {
   const r = await httpCall(deps, url, {
-    headers: { Accept: "text/markdown, text/plain;q=0.9, */*;q=0.5", "User-Agent": UA },
+    headers: plainHeaders("text/markdown, text/plain;q=0.9, */*;q=0.5", fresh),
     redirect: "follow"
   }, deps.fetchTimeoutMs);
   if (r.kind !== "response")
@@ -6175,14 +6246,14 @@ async function fetchPlainText(deps, url) {
   const ok = r.status >= 200 && r.status < 300;
   if (ok && !TEXT_TYPES.test(r.contentType))
     return { kind: "error", detail: "not-text" };
-  return { kind: "page", status: r.status, text: ok ? r.body : r.body.slice(0, 2999), title: "", contentType: r.contentType };
+  return { kind: "page", status: r.status, text: ok ? indentJson(r.body, r.contentType) : r.body.slice(0, 2999), title: "", contentType: r.contentType };
 }
 function isTextType(contentType) {
   return /^(text\/|application\/(xhtml\+xml|xml|json|[\w.+-]*\+(json|xml)|x-yaml|yaml|javascript|x-ndjson)\b)/i.test(contentType.trim());
 }
-async function fetchPlainHtml(deps, url) {
+async function fetchPlainHtml(deps, url, fresh = false) {
   const r = await httpCall(deps, url, {
-    headers: { Accept: "text/html, text/markdown;q=0.9, */*;q=0.5", "User-Agent": UA },
+    headers: plainHeaders("text/html, text/markdown;q=0.9, */*;q=0.5", fresh),
     redirect: "follow"
   }, deps.fetchTimeoutMs);
   if (r.kind !== "response")
@@ -6200,20 +6271,48 @@ var BROWSER_TITLE_TIMEOUT_MS = 1e4;
 var BROWSER_CLOSE_TIMEOUT_MS = 5000;
 var browserQueue = Promise.resolve();
 function fetchBrowser(deps, url, wait) {
+  const deadline = deps.now() + deps.fetchTimeoutMs;
+  const left = () => deadline - deps.now();
+  const over = () => left() <= 0 || deps.signal?.aborted === true;
+  let answered;
+  let failed;
+  const answer = new Promise((res, rej) => {
+    answered = res;
+    failed = rej;
+  });
+  const close = async (session) => {
+    await deps.exec("agent-browser", ["--session", session, "close"], BROWSER_CLOSE_TIMEOUT_MS);
+  };
   const run = async () => {
     const session = `web-${deps.pid}`;
-    const deadline = deps.now() + deps.fetchTimeoutMs;
-    const left = () => deadline - deps.now();
-    const over = () => left() <= 0 || deps.signal?.aborted === true;
+    if (over()) {
+      answered({ kind: "timeout" });
+      return;
+    }
+    let opened = false;
+    try {
+      const r = await steps(session, () => {
+        opened = true;
+      });
+      answered(r);
+    } catch (e) {
+      failed(e);
+    } finally {
+      if (opened)
+        await close(session).catch(() => {
+          return;
+        });
+    }
+  };
+  const steps = async (session, markOpened) => {
     const probe = await httpCall(deps, url, { headers: { Accept: "text/html, */*;q=0.5", "User-Agent": UA }, redirect: "follow" }, left());
     if (probe.kind === "response" && (probe.status === 404 || probe.status === 410)) {
       return { kind: "page", status: probe.status, text: "", title: "" };
     }
     if (over())
       return { kind: "timeout" };
-    let opened = false;
-    try {
-      opened = true;
+    {
+      markOpened();
       const open = await deps.exec("agent-browser", ["--session", session, "open", url], left(), deps.signal);
       if (open.timedOut || over())
         return { kind: "timeout" };
@@ -6237,16 +6336,13 @@ function fetchBrowser(deps, url, wait) {
       if (body.code !== 0)
         return { kind: "error", detail: "browser-text" };
       return { kind: "page", status: 200, text: body.stdout.trim(), title: title.code === 0 ? title.stdout.trim() : "" };
-    } finally {
-      if (opened)
-        await deps.exec("agent-browser", ["--session", session, "close"], BROWSER_CLOSE_TIMEOUT_MS);
     }
   };
   const p = browserQueue.then(run, run);
   browserQueue = p.catch(() => {
     return;
   });
-  return p;
+  return answer;
 }
 async function fetchBird(deps, url, handle = null, provider = "bird") {
   const args = handle === null ? ["--backend", "fxtwitter", "read", url, "--plain"] : ["--backend", "fxtwitter", "user-tweets", handle, "--plain"];
@@ -6304,8 +6400,8 @@ async function searchMonid(deps, provider, q) {
     return { kind: "skip", http: "bad-answer" };
   return { kind: "hits", hits: validHits(list, (x) => ({ title: str(x.title), url: str(x.url), date: toDate(x.publishedDate ?? x.date ?? x.published_date), snippet: str(x.snippet ?? x.description ?? x.text) })) };
 }
-async function fetchMonid(deps, url, free, provider = free ? "monid-tinyfish" : "monid") {
-  const r = free ? await monidRun(deps, "tinyfish", "/free/fetch", { input: { urls: [url] } }, deps.fetchTimeoutMs) : await monidRun(deps, "context.dev", "/web/scrape/markdown", { query: { url } }, deps.fetchTimeoutMs);
+async function fetchMonid(deps, url, free, provider = free ? "monid-tinyfish" : "monid", fresh = false) {
+  const r = free ? await monidRun(deps, "tinyfish", "/free/fetch", { input: { urls: [url], ttl: readerMaxAge(fresh) } }, deps.fetchTimeoutMs) : await monidRun(deps, "context.dev", "/web/scrape/markdown", { query: { url, maxAgeMs: readerMaxAge(fresh) * 1000 } }, deps.fetchTimeoutMs);
   if (r.kind !== "ok")
     return r;
   if (r.status < 200 || r.status >= 300)
@@ -6705,6 +6801,15 @@ var TEXT_EXT = /\.(md|txt|json|xml|csv|yaml|yml)$/i;
 function isTextLike(url) {
   return url.hostname === "raw.githubusercontent.com" || TEXT_EXT.test(url.pathname);
 }
+var API_HOSTS = new Set(["registry.npmjs.org", "api.npmjs.org"]);
+function isApiUrl(url) {
+  const h = url.hostname.toLowerCase().replace(/\.$/, "");
+  if (h.startsWith("api.") || API_HOSTS.has(h))
+    return true;
+  if (/^\/api(\/|$)/i.test(url.pathname))
+    return true;
+  return h === "pypi.org" && /^\/pypi\/[^/]+(\/[^/]+)?\/json\/?$/i.test(url.pathname);
+}
 function isPdf(url) {
   return /\.pdf$/i.test(url.pathname);
 }
@@ -6776,7 +6881,7 @@ function planRoutes(deps, url, wait) {
   }
   if (wait !== null)
     return r;
-  if (isTextLike(url))
+  if (isTextLike(url) || isApiUrl(url))
     r.unshift("plain");
   if (kind !== "pdf")
     r.push("plain-html");
@@ -6804,11 +6909,11 @@ function planRun(deps, url, wait) {
 function anyRunnable(deps, routes) {
   return routes.some((r) => r === "plain" || r === "plain-html" || missing(deps, baseOf(r), "fetch") === null);
 }
-function runRoute(deps, route, url, wait) {
+function runRoute(deps, route, url, wait, fresh) {
   if (route === "plain")
-    return fetchPlainText(deps, url);
+    return fetchPlainText(deps, url, fresh);
   if (route === "plain-html")
-    return fetchPlainHtml(deps, url);
+    return fetchPlainHtml(deps, url, fresh);
   const name = baseOf(route);
   const why = missing(deps, name, "fetch");
   if (why !== null)
@@ -6820,19 +6925,19 @@ function runRoute(deps, route, url, wait) {
     case "browse-x":
       return fetchBrowseX(deps, url, name);
     case "tinyfish":
-      return fetchTinyfish(deps, url, name);
+      return fetchTinyfish(deps, url, name, fresh);
     case "exa":
-      return fetchExa(deps, url, name);
+      return fetchExa(deps, url, name, fresh);
     case "firecrawl":
-      return fetchFirecrawl(deps, url, isStealth(route), wait, name);
+      return fetchFirecrawl(deps, url, isStealth(route), wait, name, fresh);
     case "browser":
       return fetchBrowser(deps, url, wait);
     case "monid":
-      return fetchMonid(deps, url, false, name);
+      return fetchMonid(deps, url, false, name, fresh);
     case "alphaxiv":
       return fetchAlphaxiv(deps, url);
     case "monid-tinyfish":
-      return fetchMonid(deps, url, true, name);
+      return fetchMonid(deps, url, true, name, fresh);
     case "scrapling":
     case "command":
       return fetchCommand(deps, name, url);
@@ -6854,9 +6959,9 @@ function judgeRoute(answer, route, url, type) {
     return { outcome: "blocked", detail: "x-shell", timedOut: false };
   return j;
 }
-async function safeRunRoute(deps, route, url, wait) {
+async function safeRunRoute(deps, route, url, wait, fresh) {
   try {
-    return await runRoute(deps, route, url, wait);
+    return await runRoute(deps, route, url, wait, fresh);
   } catch {
     return { kind: "error", detail: "route-exception" };
   }
@@ -6872,7 +6977,7 @@ function beforeDeadline(p, ms) {
     });
   });
 }
-async function runRoutes(deps, url, routes, wait = null) {
+async function runRoutes(deps, url, routes, wait = null, fresh = false) {
   const services = {};
   for (const r of routes) {
     const t = entryOf(deps, baseOf(r))?.type;
@@ -6899,7 +7004,7 @@ async function runRoutes(deps, url, routes, wait = null) {
       actor.send({ type: "EXPIRED" });
       continue;
     }
-    const answer = await beforeDeadline(safeRunRoute(routeDeps, route, url, wait), deadline - deps.now());
+    const answer = await beforeDeadline(safeRunRoute(routeDeps, route, url, wait, fresh), deadline - deps.now());
     if (answer === "deadline") {
       cut.abort();
       actor.send({ type: "DEADLINE" });
@@ -6950,6 +7055,22 @@ function privateDir(dir) {
 function usableCacheDir(env) {
   const dir = cacheDir(env);
   return dir !== null && privateDir(dir) ? dir : null;
+}
+function readableCacheDir(env) {
+  const dir = cacheDir(env);
+  if (dir === null)
+    return null;
+  try {
+    const st = lstatSync(dir);
+    if (!st.isDirectory())
+      return null;
+    const uid = typeof process.getuid === "function" ? process.getuid() : null;
+    if (uid !== null && (st.uid !== uid || (st.mode & 18) !== 0))
+      return null;
+    return dir;
+  } catch {
+    return null;
+  }
 }
 function cachePath(env, url) {
   const dir = cacheDir(env);
@@ -7002,8 +7123,14 @@ function readCache(deps, file, url) {
 }
 function readPage(file, url) {
   try {
-    const c = parseCacheFile(readFileSync3(file, "utf8"));
-    return c !== null && urlKey(c.header.url) === urlKey(url) ? c.text : null;
+    const fd = openSync2(file, "r");
+    try {
+      const st = fstatSync(fd);
+      const c = parseCacheFile(readFileSync3(fd, "utf8"));
+      return c !== null && urlKey(c.header.url) === urlKey(url) ? { text: c.text, dev: st.dev, ino: st.ino } : null;
+    } finally {
+      closeSync2(fd);
+    }
   } catch {
     return null;
   }
@@ -7036,36 +7163,42 @@ function headerIndex(dir) {
       if (h === null)
         continue;
       const mtime = statSync2(file).mtimeMs;
-      const k = urlKey(h.url);
-      const had = m.get(k);
-      if (!had || had.mtime < mtime)
-        m.set(k, { file, mtime });
+      for (const k of new Set([`=${h.url}`, urlKey(h.url)]))
+        m.set(k, [...m.get(k) ?? [], { file, mtime }]);
     } catch {}
   }
-  return new Map([...m].map(([k, v]) => [k, v.file]));
+  return new Map([...m].map(([k, v]) => [k, v.sort((a, b) => b.mtime - a.mtime).map((x) => x.file)]));
 }
-function makeSavedCopy(env) {
+function fromIndex(index, url, skip) {
+  for (const file of [...index.get(`=${url}`) ?? [], ...index.get(urlKey(url)) ?? []]) {
+    const c = readPage(file, url);
+    if (c !== null && !skip(c))
+      return c;
+  }
+  return null;
+}
+var NO_SKIP = () => false;
+function makeSavedCopy(env, skip = NO_SKIP) {
   let index = null;
   return (url) => {
-    if (usableCacheDir(env) === null)
+    const dir = readableCacheDir(env);
+    if (dir === null)
       return null;
     for (const u of [url, url.replace(/#.*$/, "")]) {
       const p = cachePath(env, u);
       const t = p === null ? null : readPage(p, url);
-      if (t !== null)
+      if (t !== null && !skip(t))
         return t;
     }
-    index ??= headerIndex(cacheDir(env));
-    const file = index.get(urlKey(url));
-    return file === undefined ? null : readPage(file, url);
+    index ??= headerIndex(dir);
+    return fromIndex(index, url, skip);
   };
 }
-function makePinnedCopy(dir) {
+function makePinnedLookup(dir, skip = NO_SKIP) {
   let index = null;
   return (url) => {
     index ??= headerIndex(dir);
-    const file = index.get(urlKey(url));
-    return file === undefined ? null : readPage(file, url);
+    return fromIndex(index, url, skip);
   };
 }
 var PIN_NAME_MAX = 80;
@@ -7080,44 +7213,83 @@ function pinName(url) {
 }
 var PIN_LOCK = ".web-pin.lock";
 var PIN_LOCK_WAIT_MS = 5000;
-var PIN_LOCK_STALE_MS = 30000;
 function sleepSync(ms) {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
 function codeOf(e) {
   return e?.code;
 }
-function takePinLock(dir) {
-  const lock = join5(dir, PIN_LOCK);
-  const until = Date.now() + PIN_LOCK_WAIT_MS;
+function lockText(path) {
+  try {
+    return readFileSync3(path, "utf8");
+  } catch {
+    return null;
+  }
+}
+function deadOwner(text) {
+  const m = /^web-pin (\S+) (\d+) \S+\n$/.exec(text);
+  if (m === null || m[1] !== hostname())
+    return false;
+  try {
+    process.kill(Number(m[2]), 0);
+    return false;
+  } catch (e) {
+    return codeOf(e) === "ESRCH";
+  }
+}
+function takePinLock(dir, waitMs = PIN_LOCK_WAIT_MS) {
+  const path = join5(dir, PIN_LOCK);
+  const token = `web-pin ${hostname()} ${process.pid} ${randomBytes(9).toString("hex")}
+`;
+  const until = Date.now() + waitMs;
   for (;; ) {
     try {
-      closeSync2(openSync2(lock, "wx"));
-      return lock;
+      writeFileSync(path, token, { flag: "wx", mode: 384 });
+      return { path, token };
     } catch (e) {
       if (codeOf(e) !== "EEXIST")
         throw e;
     }
-    try {
-      if (Date.now() - statSync2(lock).mtimeMs > PIN_LOCK_STALE_MS)
-        unlinkSync2(lock);
-    } catch {}
+    const held = lockText(path);
+    if (held !== null && deadOwner(held)) {
+      const aside = `${path}.${randomBytes(6).toString("hex")}.stale`;
+      try {
+        renameSync(path, aside);
+        if (lockText(aside) === held)
+          unlinkSync2(aside);
+        else {
+          try {
+            linkSync(aside, path);
+          } catch {}
+          unlinkSync2(aside);
+        }
+      } catch {}
+      continue;
+    }
     if (Date.now() > until)
       return null;
     sleepSync(20);
   }
 }
-function pinPage(dir, headerUrl, url, content, pid = process.pid) {
+function releasePinLock(lock) {
+  if (lockText(lock.path) !== lock.token)
+    return;
+  try {
+    unlinkSync2(lock.path);
+  } catch {}
+}
+function pinPage(dir, headerUrl, url, content, opts = {}) {
   let tmp = null;
   let lock = null;
+  const link = opts.link ?? linkSync;
   try {
-    mkdirSync2(dir, { recursive: true });
-    lock = takePinLock(dir);
+    mkdirSync2(dir, { recursive: true, mode: 448 });
+    lock = takePinLock(dir, opts.lockWaitMs);
     if (lock === null)
       return { error: `evidence folder busy (${PIN_LOCK} held)` };
     const base = pinName(url);
-    tmp = join5(dir, `.${base}.${pid}.${randomBytes(6).toString("hex")}.tmp`);
-    writeFileSync(tmp, content, { flag: "wx" });
+    tmp = join5(dir, `.${base}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`);
+    writeFileSync(tmp, content, { flag: "wx", mode: 384 });
     const cite = (name) => ({ pin: `./${basename(dir)}/${name}.md` });
     for (let n = 1;n <= 1000; n++) {
       const name = n === 1 ? base : `${base}-${n}`;
@@ -7132,21 +7304,15 @@ function pinPage(dir, headerUrl, url, content, pid = process.pid) {
       }
       if (owner === undefined) {
         try {
-          linkSync(tmp, target);
+          link(tmp, target);
         } catch (e) {
           if (codeOf(e) === "EEXIST")
             continue;
-          try {
-            writeFileSync(target, content, { flag: "wx" });
-          } catch (e2) {
-            if (codeOf(e2) === "EEXIST")
-              continue;
-            throw e2;
-          }
+          return { error: `cannot install the copy without replacing a file (${codeOf(e) ?? "link failed"}: no hard links in this folder)` };
         }
         return cite(name);
       }
-      if (owner === null || urlKey(owner) !== urlKey(headerUrl))
+      if (owner !== headerUrl)
         continue;
       renameSync(tmp, target);
       tmp = null;
@@ -7156,13 +7322,13 @@ function pinPage(dir, headerUrl, url, content, pid = process.pid) {
   } catch (e) {
     return { error: e instanceof Error ? e.message : String(e) };
   } finally {
-    for (const f of [tmp, lock]) {
-      if (f === null)
-        continue;
+    if (tmp !== null) {
       try {
-        unlinkSync2(f);
+        unlinkSync2(tmp);
       } catch {}
     }
+    if (lock !== null)
+      releasePinLock(lock);
   }
 }
 function pinContent(raw, redact) {
@@ -7312,13 +7478,14 @@ async function fetchOne(deps, rawUrl, o) {
     const hit = file === null ? null : readCache(deps, file, rawUrl);
     const fits = hit !== null && (o.wait === null || hit.wait !== null && hit.wait >= o.wait);
     if (hit && fits) {
-      const r = shape2(rawUrl, "ok", `cache(${hit.via})`, hit.wait, [], { text: hit.text, title: hit.title }, file, o);
+      const redact = makeRedactor(deps);
+      const r = shape2(rawUrl, "ok", `cache(${hit.via})`, hit.wait, [], { text: redact(hit.text), title: redact(hit.title) }, file, o);
       return withPin(deps, r, o, hit.raw);
     }
   }
   const plan = planRun(deps, url, o.wait);
   const routes = plan.routes;
-  const run = await runRoutes(deps, rawUrl, routes, o.wait);
+  const run = await runRoutes(deps, rawUrl, routes, o.wait, o.noCache);
   if (run.status !== "ok" || run.page === null || run.via === null) {
     const reason = anyRunnable(deps, routes) ? null : o.wait !== null ? "wait-needs-firecrawl-or-browser" : isPdf(url) ? "pdf-needs-firecrawl-or-tinyfish" : null;
     return { url: rawUrl, status: run.status, via: null, tried: run.tried, skipped: plan.skipped, chars: 0, total: 0, truncated: false, title: "", file: null, wait: o.wait, matches: null, text: "", reason };
@@ -7653,7 +7820,7 @@ async function cmdFetch(deps, io, p) {
       x = null;
     }
     if (x === null || x.protocol !== "http:" && x.protocol !== "https:")
-      throw new UsageError(`web fetch: not an http(s) URL: "${u}"`);
+      throw new UsageError(`web fetch: URL ${i + 1} is not an http(s) URL`);
     if (x.username !== "" || x.password !== "" || /^[a-z][a-z0-9+.-]*:\/*[^/?#]*@/i.test(u.trim())) {
       throw new UsageError(`web fetch: URL ${i + 1} holds a user name or password (user:pass@host); remove it: URLs go to remote readers as written`);
     }
@@ -7808,52 +7975,61 @@ async function cmdRetraction(deps, io, p) {
     io.json({ results: out });
   return out.every((r) => r.status !== "error") ? 0 : 1;
 }
-function readText(file) {
+function readOpened(file) {
   try {
-    return readFileSync4(file, "utf8");
+    const fd = openSync3(file, "r");
+    try {
+      const st = fstatSync2(fd);
+      return { text: readFileSync4(fd, "utf8"), dev: st.dev, ino: st.ino };
+    } finally {
+      closeSync3(fd);
+    }
   } catch {
     return null;
   }
 }
-function sameFile(a, b) {
-  try {
-    const x = statSync3(a);
-    const y = statSync3(b);
-    return x.dev === y.dev && x.ino === y.ino;
-  } catch {
-    return false;
-  }
-}
-function savedPages(env, reportFile, redact) {
-  const urls = makeSavedCopy(env);
+function savedPages(env, reportFile, reportId) {
   const self2 = resolve(reportFile);
-  const own = (path) => path === self2 || sameFile(path, self2);
-  const masked = (t) => t === null ? null : redact(t);
+  const isSelf = (c) => reportId !== null && c.dev === reportId.dev && c.ino === reportId.ino;
+  let sawSelf = false;
+  const skip = (c) => {
+    if (!isSelf(c))
+      return false;
+    sawSelf = true;
+    return true;
+  };
+  const urls = makeSavedCopy(env, skip);
   const refused = { refused: "a report cannot be its own source" };
   const stem = basename2(self2).replace(/\.md$/i, "").replace(/(?:\.evidence)?$/, ".evidence");
-  const pinned = [...new Set([stem, basename2(self2) + ".evidence"])].map((d) => makePinnedCopy(join6(dirname(self2), d)));
+  const pinned = [...new Set([stem, basename2(self2) + ".evidence"])].map((d) => makePinnedLookup(join6(dirname(self2), d), skip));
+  const local = (path) => {
+    if (path === self2)
+      return refused;
+    const c = readOpened(path);
+    return c === null ? null : isSelf(c) ? refused : c.text;
+  };
   return (src) => {
     if (/^https?:\/\//i.test(src)) {
+      sawSelf = false;
       for (const p of pinned) {
-        const t = p(src);
-        if (t !== null)
-          return masked(t);
+        const c = p(src);
+        if (c !== null)
+          return c.text;
       }
-      return masked(urls(src));
+      const c = urls(src);
+      return c !== null ? c.text : sawSelf ? refused : null;
     }
     const path = src.startsWith("~/") ? join6(env.HOME ?? "~", src.slice(2)) : resolve(dirname(self2), src);
-    if (own(path))
-      return refused;
-    const t = readText(path);
+    const t = local(path);
     if (t !== null || !/%[0-9a-f]{2}/i.test(path))
-      return masked(t);
+      return t;
     let decoded;
     try {
       decoded = decodeURIComponent(path);
     } catch {
       return null;
     }
-    return own(decoded) ? refused : masked(readText(decoded));
+    return local(decoded);
   };
 }
 function cmdCheck(deps, io, p) {
@@ -7863,8 +8039,16 @@ function cmdCheck(deps, io, p) {
   const reports = [];
   for (const file of p.positional) {
     let text;
+    let reportId = null;
     try {
-      text = readFileSync4(file, "utf8");
+      const fd = openSync3(file, "r");
+      try {
+        const st = fstatSync2(fd);
+        reportId = { dev: st.dev, ino: st.ino };
+        text = readFileSync4(fd, "utf8");
+      } finally {
+        closeSync3(fd);
+      }
     } catch (e) {
       const reason = e instanceof Error ? e.message : String(e);
       reports.push({ file, open: 0, brief: null, rows: 0, quotes: { found: 0, total: 0 }, items: [], error: reason });
@@ -7878,8 +8062,7 @@ function cmdCheck(deps, io, p) {
     } catch {}
     const d = new Date(written);
     const today = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-    const redact = makeRedactor(deps);
-    const r = checkReport(redact(text), savedPages(deps.env, file, redact), { today });
+    const r = checkReport(text, savedPages(deps.env, file, reportId), { today, mask: makeRedactor(deps) });
     reports.push({ file, open: r.open.length, brief: r.brief, rows: r.rows, quotes: r.quotes, items: r.open, error: null });
     if (!json)
       io.out(renderCheck(file, r));
