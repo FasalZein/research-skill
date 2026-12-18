@@ -182,7 +182,7 @@ describe("outcomes end to end", () => {
     const r = await run(f, [PAGE]);
     expect(r.code).toBe(1);
     expect(r.out).toEqual([
-      `# web fetch status=blocked url=${PAGE} tried=tinyfish:provider-http429,firecrawl:provider-http429,exa:provider-http429,plain-html:403 skipped=3\nEvery route was tried. Record this source as blocked, with the tried list.`,
+      `# web fetch status=blocked url=${PAGE} tried=tinyfish:provider-http429,firecrawl:provider-http429,exa:provider-http429,plain-html:403 skipped=3\nOnly the routes in tried= ran; providers counted in skipped= and routes after a deadline did not. Read the source by a second, independent route, or record it as blocked with the tried list.`,
     ]);
   });
   test("all routes failed: status failed", async () => {

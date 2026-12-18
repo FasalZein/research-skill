@@ -1,8 +1,16 @@
 // The JSON schema of the settings file, built from the parser's own definitions (settings.ts), so the two
 // cannot drift: `bun run schema` writes schema/settings.schema.json and test/last-push.test.ts checks it.
-import { ARGV_JOBS, defaultProviders, KEY_PATTERN, KEYED_TYPES, KIND_JOBS, KINDS, MAX_RETRY_AFTER_DEFAULT, NAME_PATTERN, PROVIDER_TYPES, RATE_TYPES, RESERVED, SINGLE_TYPES, type ProviderType } from "./settings.ts";
+import { ARGV_JOBS, CAN, defaultProviders, KEY_PATTERN, KEYED_TYPES, KIND_JOBS, KINDS, MAX_RETRY_AFTER_DEFAULT, NAME_PATTERN, PROVIDER_TYPES, RATE_TYPES, RESERVED, SINGLE_TYPES, type ProviderType } from "./settings.ts";
 
-const order = { type: "array", items: { type: "string", minLength: 1 }, uniqueItems: true, description: "Provider names in the order they are tried; each name once." };
+/** An order for one job: provider names, each once; no built-in step and no built-in provider that cannot do the job. */
+function order(job: "search" | "fetch"): Record<string, unknown> {
+  const cannot = Object.entries(defaultProviders()).filter(([, e]) => !CAN[e.type][job]).map(([n]) => n);
+  return {
+    type: "array", uniqueItems: true,
+    items: { type: "string", pattern: NAME_PATTERN, not: { anyOf: [{ enum: [...RESERVED, ...cannot] }, { pattern: "-stealth$" }] } },
+    description: `Provider names in the order they are tried; each name once. Built-in providers that cannot ${job}: ${cannot.join(", ")}.`,
+  };
+}
 const argv = (placeholder: string) => ({ type: "array", prefixItems: [{ type: "string", minLength: 1, pattern: "^[^{}]+$" }], items: { type: "string", minLength: 1 }, minItems: 1, contains: { type: "string", pattern: `\\{${placeholder}\\}` } });
 
 function providerFields(type: ProviderType): Record<string, unknown> {
@@ -31,11 +39,11 @@ export function settingsSchema(): Record<string, unknown> {
       then: { additionalProperties: false, properties: { type: { const: t }, ...providerFields(t) }, ...(t === "command" ? { anyOf: [{ required: ["search"] }, { required: ["fetch"] }] } : {}) },
     })),
   };
-  const kinds = Object.fromEntries(KINDS.map((k) => [k, { type: "object", additionalProperties: false, properties: Object.fromEntries(KIND_JOBS[k].map((j) => [j, order])) }]));
+  const kinds = Object.fromEntries(KINDS.map((k) => [k, { type: "object", additionalProperties: false, properties: Object.fromEntries(KIND_JOBS[k].map((j) => [j, order(j)])) }]));
   return {
     $schema: "https://json-schema.org/draft/2020-12/schema",
     title: "research-skill web settings",
-    description: "Provider order and keys for the web command. Location: $RESEARCH_SKILL_SETTINGS, else %APPDATA%\\research-skill\\settings.json on Windows, else $XDG_CONFIG_HOME/research-skill/settings.json, else ~/.config/research-skill/settings.json. Generated from src/web/settings.ts by bun run schema; do not edit by hand.",
+    description: "Provider order and keys for the web command. Location: $RESEARCH_SKILL_SETTINGS, else %APPDATA%\\research-skill\\settings.json on Windows, else $XDG_CONFIG_HOME/research-skill/settings.json, else ~/.config/research-skill/settings.json. Generated from src/web/settings.ts by bun run schema; do not edit by hand. Checked by the web command only, not by this schema: each name in an order is a provider built in or defined under providers, a command provider in a search or fetch order has that command line, and profile names a defined profile.",
     type: "object", additionalProperties: false,
     properties: {
       $schema: { type: "string" },
@@ -43,7 +51,7 @@ export function settingsSchema(): Record<string, unknown> {
       profiles: {
         type: "object", description: "Job profiles by name. 'research' exists by default; a profile you define starts from it.",
         propertyNames: { pattern: NAME_PATTERN },
-        additionalProperties: { type: "object", additionalProperties: false, properties: { search: order, fetch: order, kinds: { type: "object", additionalProperties: false, properties: kinds } } },
+        additionalProperties: { type: "object", additionalProperties: false, properties: { search: order("search"), fetch: order("fetch"), kinds: { type: "object", additionalProperties: false, properties: kinds } } },
       },
       providers: {
         type: "object", description: "Providers by name. A built-in name changes that provider; a new name needs a type.",

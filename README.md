@@ -33,9 +33,9 @@ Then copy (`cp -R`) or link (`ln -s`) both folders into your tool's skills direc
 | Claude Code | `ln -s "$R/research" "$R/web" ~/.claude/skills/` | `.claude/skills/` | [code.claude.com/docs/en/skills](https://code.claude.com/docs/en/skills) |
 | Codex | `ln -s "$R/research" "$R/web" ~/.agents/skills/` | `.agents/skills/` | [developers.openai.com/codex/skills](https://developers.openai.com/codex/skills), "Where Codex loads local skills" |
 
-Create the skills directory first if it does not exist (`mkdir -p ~/.claude/skills`). Start a new session, then run `/research <topic>` (Codex: `$research` or the `/skills` picker).
+Create the skills directory first if it does not exist (`mkdir -p ~/.claude/skills`). Start a new session, then invoke the skill as in [Usage](#usage).
 
-Subagents: the research skill launches one fresh-context agent per angle when the tool has a subagent tool, and otherwise follows `reader.md` itself in the same session (same report, same checks). pi has no built-in subagent tool; with a subagent extension, install `agents/researcher.md` as an agent: its body reads `reader.md` and `web` from the paths in the launch text, else from `~/.pi/agent/skills/`. Its frontmatter names the author's models and extensions; edit those for your setup.
+Subagents: the research skill launches one fresh-context agent per angle when the tool has a subagent tool, and otherwise follows `reader.md` itself in the same session (same report, same checks). pi has no built-in subagent tool; with a subagent extension, copy `agents/researcher.md` into the agents folder that extension reads (see its documentation). The file names only pi's standard tools (read, write, grep, find, ls, bash) and no model or extension, so the agent runs on your default model; add a `model:` line or extensions in your copy if you want them. Its body reads `reader.md` and `web` from the paths in the launch text, else from `~/.pi/agent/skills/`. Without a subagent extension the skill follows `reader.md` in the session itself.
 
 ## Keys
 
@@ -46,7 +46,7 @@ Every key is optional. With none, `web fetch` reads pages over plain HTTP, and p
 | [Exa](https://exa.ai) | first search provider by default; page and PDF reads | `EXA_API_KEY` (https://dashboard.exa.ai/api-keys) | optional |
 | [TinyFish](https://tinyfish.ai) | free search and page reads; first page reader by default | `TINYFISH_API_KEY` (https://agent.tinyfish.ai/api-keys) | optional (the free way to get web search) |
 | [Firecrawl](https://firecrawl.dev) | reads pages that block other routes; search only when your settings list it | `FIRECRAWL_API_KEY` | optional |
-| Monid | context.dev search and page reads, billed to your Monid balance | no key: install the CLI (`npm i -g @monid-ai/cli`) and log in with `monid keys`; `web` uses the CLI's stored login | optional |
+| Monid | context.dev search and page reads, billed to your Monid balance | no key in the web settings: install the CLI (`npm i -g @monid-ai/cli`) and store a Monid API key in the CLI with `monid keys add --label <label> --key <key>` (see `monid keys --help`; clear the key from your shell history afterwards); `web` runs the CLI, which uses its active key | optional |
 | [Semantic Scholar](https://www.semanticscholar.org/product/api) | paper search works without a key; a key raises the rate limit (keyless calls often get 429) | `SEMANTIC_SCHOLAR_API_KEY` | optional |
 
 Set keys in the settings file as references to environment variables, so the file itself holds no secret. `keys` is accepted for `exa`, `tinyfish`, `firecrawl` and `semanticscholar`; several keys for one provider take turns per call:
@@ -63,11 +63,11 @@ Set keys in the settings file as references to environment variables, so the fil
 }
 ```
 
-and export the variables in your shell profile (`export EXA_API_KEY="your-key"`). Without a settings file, `web` reads the same variable names directly. A literal key in the file also works, but then the file holds a secret and `web providers` warns about it. Check the result with `skills/web/scripts/web providers` (Windows: `skills\web\scripts\web.cmd providers`): it prints the settings path, what is set up, what is missing and the order that results.
+(the `$schema` line points at `settings.schema.json` beside the settings file: copy `schema/settings.schema.json` there for editor checks, or leave the line out) and export the variables in your shell profile (`export EXA_API_KEY="your-key"`). Without a settings file, `web` reads the same variable names directly. A literal key in the file also works, but then the file holds a secret and `web providers` warns about it. Check the result with `skills/web/scripts/web providers` (Windows: `skills\web\scripts\web.cmd providers`): it prints the settings path, what is set up, what is missing and the order that results.
 
 ## Providers and settings
 
-With no setup at all, `web fetch` works through plain HTTP and papers search works (OpenAlex, arXiv, Semantic Scholar); general search needs one search provider (TinyFish is free). Each provider below adds coverage; `web` uses whichever it finds and falls back across them by itself. `skills/web/scripts/web providers` (Windows: `skills\web\scripts\web.cmd providers`) prints the settings path, what is set up, what is missing and the order that results.
+Each provider below adds coverage; `web` uses whichever it finds and falls back across them by itself.
 
 Default order (from the provider replay of 2026-12-18): search Exa, then Monid context.dev, then TinyFish (Firecrawl search only when your settings list it); fetch TinyFish, Scrapling, Firecrawl, Exa, Monid, browser; X posts bird first; papers OpenAlex, arXiv, Semantic Scholar, then Exa only when those found nothing, and AlphaXiv overviews for `alphaxiv.org/overview/<id>` links. A provider that is not set up is skipped: the header says `skipped=N` and `web providers` names them.
 
@@ -76,7 +76,7 @@ Default order (from the provider replay of 2026-12-18): search Exa, then Monid c
 | TinyFish | `TINYFISH_API_KEY` (https://agent.tinyfish.ai/api-keys) | search and fetch free |
 | Exa | `EXA_API_KEY` (https://dashboard.exa.ai/api-keys) | about $0.007 a search, $0.001 a page |
 | Firecrawl | `FIRECRAWL_API_KEY` (https://firecrawl.dev) | credits (1 a page, more for PDFs and X posts) |
-| Monid | `npm i -g @monid-ai/cli`, then log in with `monid keys` (Monid bills the CLI's stored login; there is no key in the settings) | $0.002 a context.dev search or page, from your Monid balance |
+| Monid | `npm i -g @monid-ai/cli`, then store a Monid API key in the CLI with `monid keys add --label <label> --key <key>` (the CLI's active key is billed; there is no key in the web settings) | $0.002 a context.dev search or page, from your Monid balance |
 | Scrapling | `pip install "scrapling[fetchers,rag]"` (`[rag]` is needed for markdown output), `scrapling` on PATH | free, local |
 | browser | [agent-browser](https://github.com/vercel-labs/agent-browser) on PATH | free, local |
 | bird | [bird](https://github.com/edxeth/bird) on PATH; X search runs only when `bird check` finds an X login in Safari, Chrome or Firefox (read commands only, one page per search) | free |
@@ -93,7 +93,7 @@ Optional. Without it the defaults apply. Location:
 | Windows | `%APPDATA%\research-skill\settings.json` |
 | any | `RESEARCH_SKILL_SETTINGS=/path/to/settings.json` overrides |
 
-Start from `schema/settings.example.json` (schema: `schema/settings.schema.json`). It holds job profiles (pick one with `--profile` or `RESEARCH_SKILL_PROFILE`), the search and fetch order per profile, per-kind orders (`papers`, `x`, `pdf`), and providers with their keys as `"$ENV_VAR"` references. A literal key in the file works but is discouraged: the file then holds a secret. Several keys for one provider take turns per call across runs; 401 and 402 move to the next key; a 429 waits what the service asks (at most 30 s) and goes to the next service. A command provider runs any scraper you have: `{"type": "command", "fetch": ["my-scraper", "{url}", "{out}"]}` (`{query}` and `{n}` for search, which prints JSON hits). Full contract: docs/web-command.md, "Settings file" and "Keys".
+Start from `schema/settings.example.json` (schema: `schema/settings.schema.json`; its relative `$schema` hint needs the schema file copied beside your settings file). The schema checks each field; the `web` command also checks what refers to another part of the file (an order names a defined provider, a command provider has the command line its order needs, `profile` names a defined profile), so run `web providers` after an edit. The file has no format version yet. It holds job profiles (pick one with `--profile` or `RESEARCH_SKILL_PROFILE`), the search and fetch order per profile, per-kind orders (`papers`, `x`, `pdf`), and providers with their keys as `"$ENV_VAR"` references. A literal key in the file works but is discouraged: the file then holds a secret. Several keys for one provider take turns per call across runs; 401 and 402 move to the next key; a 429 waits what the service asks (at most 30 s) and goes to the next service. A command provider runs any scraper you have: `{"type": "command", "fetch": ["my-scraper", "{url}", "{out}"]}` (`{query}` and `{n}` for search; the search program prints, or writes to `{out}`, a JSON list of hits, or `{"results": [...]}`, each hit `{"title": "...", "url": "...", "date": "YYYY-MM-DD", "snippet": "..."}` with `date` and `snippet` optional; exit 0). Full contract: docs/web-command.md, "Settings file" and "Keys".
 
 ### Where reports go
 
@@ -101,9 +101,13 @@ Each run gets a new folder, `research-<date-time>-<topic>`: under the place you 
 
 ## Usage
 
-```text
-/research <topic>
-```
+| Tool | Invocation |
+|---|---|
+| pi | `/skill:research <topic>` |
+| Claude Code | `/research <topic>` |
+| Codex | `$research <topic>`, or pick it in `/skills` |
+
+The skill also starts when a request matches its description (a multi-source research question).
 
 ## How it works
 
@@ -142,14 +146,14 @@ research-skill/
 │       ├── SKILL.md              # How to call web and read its header line
 │       └── scripts/
 │           ├── web               # Launcher (Bun, else Node)
-│           └── web.mjs           # The bundled command
+│           └── web.mjs           # The bundled command (bundled dependency notice: skills/web/THIRD-PARTY-NOTICES.md)
 ├── agents/researcher.md          # pi agent file: reads reader.md
 ├── src/web/                      # TypeScript source of web.mjs
 ├── test/                         # bun test test/
 └── docs/web-command.md           # The command's contract
 ```
 
-Build and test: `bun install && bun run build && bun test test/`.
+Build and test: `bun install && bun run build && bun test test/`. The tests also need, beyond the JavaScript dependencies: `python3` with `jsonschema` 4.x (`pip install "jsonschema>=4,<5"`; one test checks the settings schema with Draft 2020-12), `sh`, `bash` and `dirname` (the launcher and AlphaXiv tests run them with stub programs on PATH), symlinks and executable file modes, and a free loopback port (the launcher tests serve pages on 127.0.0.1). Some tests assume POSIX paths, so the suite runs on macOS and Linux, not native Windows.
 
 ## Release scope
 
@@ -171,7 +175,7 @@ None is required. Each adds calls that `web` leaves out; the research skill uses
 
 ## Troubleshooting
 
-- **The model refuses while writing the report** (seen once, on a health brief: a model's safety filter stopped the run at the report step, with the evidence already complete). Resume the same run with the message `write the report from the evidence file`.
+- **A reader stops before its report is done.** Both benchmark rounds had one run that needed a resume (2026-12-18 run r12; 2026-12-19 run r04). In r12, on a health brief, a model's safety filter refused at the report-writing step with the evidence already saved; the step at which r04 stopped is not recorded. Resume the same run, pointing it at what is already on disk: `continue from the evidence folder <report name>.evidence/ and the partial report <report path>; keep every closed finding and finish the open items`. The reader then keeps what is closed (reader.md step 1).
 
 ## License
 

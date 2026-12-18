@@ -725,7 +725,7 @@ export function headerLine(r: FetchResult): string {
 
 export function renderText(r: FetchResult): string {
   const lines = [headerLine(r)];
-  if (r.status === "blocked") lines.push("Every route was tried. Record this source as blocked, with the tried list.");
+  if (r.status === "blocked") lines.push("Only the routes in tried= ran; providers counted in skipped= and routes after a deadline did not. Read the source by a second, independent route, or record it as blocked with the tried list.");
   if (r.status === "ok") {
     if (r.text.length > 0) lines.push(r.text);
     if (r.truncated && r.matches !== null) {

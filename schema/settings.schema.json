@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "research-skill web settings",
-  "description": "Provider order and keys for the web command. Location: $RESEARCH_SKILL_SETTINGS, else %APPDATA%\\research-skill\\settings.json on Windows, else $XDG_CONFIG_HOME/research-skill/settings.json, else ~/.config/research-skill/settings.json. Generated from src/web/settings.ts by bun run schema; do not edit by hand.",
+  "description": "Provider order and keys for the web command. Location: $RESEARCH_SKILL_SETTINGS, else %APPDATA%\\research-skill\\settings.json on Windows, else $XDG_CONFIG_HOME/research-skill/settings.json, else ~/.config/research-skill/settings.json. Generated from src/web/settings.ts by bun run schema; do not edit by hand. Checked by the web command only, not by this schema: each name in an order is a provider built in or defined under providers, a command provider in a search or fetch order has that command line, and profile names a defined profile.",
   "type": "object",
   "additionalProperties": false,
   "properties": {
@@ -25,21 +25,60 @@
         "properties": {
           "search": {
             "type": "array",
+            "uniqueItems": true,
             "items": {
               "type": "string",
-              "minLength": 1
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$",
+              "not": {
+                "anyOf": [
+                  {
+                    "enum": [
+                      "plain",
+                      "plain-html",
+                      "firecrawl-stealth",
+                      "cache",
+                      "monid-tinyfish",
+                      "scrapling",
+                      "browser",
+                      "alphaxiv",
+                      "crossref"
+                    ]
+                  },
+                  {
+                    "pattern": "-stealth$"
+                  }
+                ]
+              }
             },
-            "uniqueItems": true,
-            "description": "Provider names in the order they are tried; each name once."
+            "description": "Provider names in the order they are tried; each name once. Built-in providers that cannot search: monid-tinyfish, scrapling, browser, alphaxiv, crossref."
           },
           "fetch": {
             "type": "array",
+            "uniqueItems": true,
             "items": {
               "type": "string",
-              "minLength": 1
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$",
+              "not": {
+                "anyOf": [
+                  {
+                    "enum": [
+                      "plain",
+                      "plain-html",
+                      "firecrawl-stealth",
+                      "cache",
+                      "semanticscholar",
+                      "openalex",
+                      "arxiv",
+                      "crossref"
+                    ]
+                  },
+                  {
+                    "pattern": "-stealth$"
+                  }
+                ]
+              }
             },
-            "uniqueItems": true,
-            "description": "Provider names in the order they are tried; each name once."
+            "description": "Provider names in the order they are tried; each name once. Built-in providers that cannot fetch: semanticscholar, openalex, arxiv, crossref."
           },
           "kinds": {
             "type": "object",
@@ -51,21 +90,60 @@
                 "properties": {
                   "search": {
                     "type": "array",
+                    "uniqueItems": true,
                     "items": {
                       "type": "string",
-                      "minLength": 1
+                      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$",
+                      "not": {
+                        "anyOf": [
+                          {
+                            "enum": [
+                              "plain",
+                              "plain-html",
+                              "firecrawl-stealth",
+                              "cache",
+                              "monid-tinyfish",
+                              "scrapling",
+                              "browser",
+                              "alphaxiv",
+                              "crossref"
+                            ]
+                          },
+                          {
+                            "pattern": "-stealth$"
+                          }
+                        ]
+                      }
                     },
-                    "uniqueItems": true,
-                    "description": "Provider names in the order they are tried; each name once."
+                    "description": "Provider names in the order they are tried; each name once. Built-in providers that cannot search: monid-tinyfish, scrapling, browser, alphaxiv, crossref."
                   },
                   "fetch": {
                     "type": "array",
+                    "uniqueItems": true,
                     "items": {
                       "type": "string",
-                      "minLength": 1
+                      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$",
+                      "not": {
+                        "anyOf": [
+                          {
+                            "enum": [
+                              "plain",
+                              "plain-html",
+                              "firecrawl-stealth",
+                              "cache",
+                              "semanticscholar",
+                              "openalex",
+                              "arxiv",
+                              "crossref"
+                            ]
+                          },
+                          {
+                            "pattern": "-stealth$"
+                          }
+                        ]
+                      }
                     },
-                    "uniqueItems": true,
-                    "description": "Provider names in the order they are tried; each name once."
+                    "description": "Provider names in the order they are tried; each name once. Built-in providers that cannot fetch: semanticscholar, openalex, arxiv, crossref."
                   }
                 }
               },
@@ -75,21 +153,60 @@
                 "properties": {
                   "search": {
                     "type": "array",
+                    "uniqueItems": true,
                     "items": {
                       "type": "string",
-                      "minLength": 1
+                      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$",
+                      "not": {
+                        "anyOf": [
+                          {
+                            "enum": [
+                              "plain",
+                              "plain-html",
+                              "firecrawl-stealth",
+                              "cache",
+                              "monid-tinyfish",
+                              "scrapling",
+                              "browser",
+                              "alphaxiv",
+                              "crossref"
+                            ]
+                          },
+                          {
+                            "pattern": "-stealth$"
+                          }
+                        ]
+                      }
                     },
-                    "uniqueItems": true,
-                    "description": "Provider names in the order they are tried; each name once."
+                    "description": "Provider names in the order they are tried; each name once. Built-in providers that cannot search: monid-tinyfish, scrapling, browser, alphaxiv, crossref."
                   },
                   "fetch": {
                     "type": "array",
+                    "uniqueItems": true,
                     "items": {
                       "type": "string",
-                      "minLength": 1
+                      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$",
+                      "not": {
+                        "anyOf": [
+                          {
+                            "enum": [
+                              "plain",
+                              "plain-html",
+                              "firecrawl-stealth",
+                              "cache",
+                              "semanticscholar",
+                              "openalex",
+                              "arxiv",
+                              "crossref"
+                            ]
+                          },
+                          {
+                            "pattern": "-stealth$"
+                          }
+                        ]
+                      }
                     },
-                    "uniqueItems": true,
-                    "description": "Provider names in the order they are tried; each name once."
+                    "description": "Provider names in the order they are tried; each name once. Built-in providers that cannot fetch: semanticscholar, openalex, arxiv, crossref."
                   }
                 }
               },
@@ -99,12 +216,31 @@
                 "properties": {
                   "fetch": {
                     "type": "array",
+                    "uniqueItems": true,
                     "items": {
                       "type": "string",
-                      "minLength": 1
+                      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$",
+                      "not": {
+                        "anyOf": [
+                          {
+                            "enum": [
+                              "plain",
+                              "plain-html",
+                              "firecrawl-stealth",
+                              "cache",
+                              "semanticscholar",
+                              "openalex",
+                              "arxiv",
+                              "crossref"
+                            ]
+                          },
+                          {
+                            "pattern": "-stealth$"
+                          }
+                        ]
+                      }
                     },
-                    "uniqueItems": true,
-                    "description": "Provider names in the order they are tried; each name once."
+                    "description": "Provider names in the order they are tried; each name once. Built-in providers that cannot fetch: semanticscholar, openalex, arxiv, crossref."
                   }
                 }
               }
