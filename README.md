@@ -1,49 +1,37 @@
-# Deep Research Skill
+# research-skill
 
-Deep research on any topic, fully autonomous. One command, `web`, searches and reads the web through whichever of [Exa](https://exa.ai), [TinyFish](https://tinyfish.ai) or [Firecrawl](https://firecrawl.dev) you have a key for, and [AlphaXiv](https://alphaxiv.org) adds paper analysis. The result is a structured, cited report.
+Web research for any agent harness: a reader per independent angle returns a report in which every finding carries a quote from a page it saved, and `web check` confirms each quote is on that page. One command, `web`, searches and reads through whichever of [Exa](https://exa.ai), [TinyFish](https://tinyfish.ai) or [Firecrawl](https://firecrawl.dev) has a key; [AlphaXiv](https://alphaxiv.org) adds paper overviews.
 
-Uses **subagent delegation** to keep the main context clean: subagents do search/fetch/scrape work and return compact findings, while the main model scopes, verifies, and synthesizes.
+Successor of deep-research-skill (frozen). What changed in v1: one shared reader file (`skills/research/reader.md`) for every harness, one reader per independent angle, one new folder per run, a scope pass before the check, a synthesis that keeps the quotes so it can be checked too, and a shorter default page print (4,000 characters; the whole page is saved and read with `--grep`).
 
-Built on top of the excellent Exa, TinyFish, and Firecrawl superlight skills by [@edxeth](https://github.com/edxeth).
+## Layout
 
-## Key Features
-
-- **Any one key is enough**: `web` uses whichever of Exa, TinyFish or Firecrawl is configured, and TinyFish search and fetch are free. You do not choose a pipeline.
-- **Fallback on blocked pages**: a page that answers 403 or comes back empty is tried through the next route, up to a real browser, before it is reported as blocked.
-- **Every search result visible**: results come back as title, URL, date and a short snippet, so five results cost about 2 KB of context.
-- **No repeat fetches**: each page is saved to a file and reused for an hour; `--grep` reads the saved copy.
-- **Agent-agnostic**: works across Claude Code, Pi Agent, Codex, OpenCode, Cursor and other agents that load skills.
-- **Any kind of question**: nine short pages (code, companies, registers, law, papers, health, products, news, what people say online) hold the sources, routes and traps of one kind of research each. A subagent reads only the pages that fit its angle.
-- **Checked quotes**: every claim carries words copied from its source, and `web check` confirms they are in the saved page. A number the page does not contain, or a source nobody opened, is listed as open work.
-- **A run ends at `open=0`**: a subagent lists what its angle must answer before it searches, and works until `web check` finds nothing open. An item it cannot answer by two routes goes into a gap pass table with both routes.
-- **Optional extras**: similar-page trails (Exa), site maps, batch scrape and structured extraction (Firecrawl), arXiv overviews (AlphaXiv), public X posts without login (bird).
-
-## Supported Harnesses
-
-| Harness | Subagent Tool | Status |
-|---------|--------------|--------|
-| **Claude Code** | `Agent` tool | Full support |
-| **Pi Agent** | `subagent` tool | Full support |
-| **OpenCode** | `Task` tool | Full support |
-| **Others** | Direct execution fallback | Works, no context isolation |
+- `skills/research/SKILL.md`: what the calling agent does (run folder, briefs, launch, accept, synthesis).
+- `skills/research/reader.md`: what the reader does (steps and report layout). Read by the pi `researcher` agent, by another harness's subagent, or inline by the caller.
+- `skills/research/kinds/`: one page per kind of question; `skills/research/scripts/alphaxiv.sh`.
+- `skills/web/`: the `web` command (`scripts/web`, built from `src/web/`); spec in `docs/web-command.md`.
 
 ## Install
 
-```bash
-npx skills add FasalZein/deep-research-skill
-```
-
-This installs two skills: `research` (the protocol) and `web` (one search and fetch command that picks the provider). After restarting your session, the `/research` command is available.
-
-`web` needs Node 22 or later, or Bun. Nothing else to install.
-
-### Manual Install
+Both folders must sit side by side, because the research skill finds `web` at `../web/scripts/web` from its own folder. `web` needs Node 22 or later, or Bun.
 
 ```bash
-git clone https://github.com/FasalZein/deep-research-skill.git
-ln -s "$PWD/deep-research-skill/skills/research" ~/.claude/skills/research
-ln -s "$PWD/deep-research-skill/skills/web" ~/.claude/skills/web
+git clone <this repo> ~/src/research-skill   # local only for now: no public remote yet
+R=~/src/research-skill/skills
 ```
+
+Per harness: link both folders into its skills directory. The directories below are the usual ones; each row says whether it was confirmed against the harness's current docs in this build (it was not, for lack of time: confirm before publishing).
+
+| Harness | Command | Subagent branch of SKILL.md | Confirmed |
+|---|---|---|---|
+| Claude Code | `ln -s $R/research $R/web ~/.claude/skills/` (or `.claude/skills/` in a project) | the `Task`/`Agent` tool with reader.md | no |
+| Codex | `ln -s $R/research $R/web ~/.agents/skills/` | its subagent tool if present, else inline | no |
+| Cursor | `ln -s $R/research $R/web ~/.cursor/skills/` | its background agent if present, else inline | no |
+| OpenCode | `ln -s $R/research $R/web ~/.config/opencode/skills/` | the `task` tool with reader.md | no |
+| Gemini CLI | `ln -s $R/research $R/web ~/.gemini/skills/` | its subagent if present, else inline | no |
+| pi | `ln -s $R/research $R/web ~/.pi/agent/skills/` plus an agent file whose body reads reader.md (see `researcher-v1.md` in BUILD notes) | the `researcher` agent | no (the agent file pattern is in use on the author's machine) |
+
+`npx skills add` may also work once the repo is public; not tested.
 
 ## Environment Variables
 
