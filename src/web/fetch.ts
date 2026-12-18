@@ -1,6 +1,7 @@
 // web fetch: route planning, the route runner, cache and output.
 import { createHash, randomBytes } from "node:crypto";
 import { chmodSync, closeSync, fstatSync, linkSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { hostname } from "node:os";
 import { basename, join } from "node:path";
 import { createActor } from "xstate";
 import { fetchMachine, isStealth } from "./fetch-machine.ts";
@@ -323,6 +324,24 @@ export function usableCacheDir(env: Record<string, string | undefined>): string 
   return dir !== null && privateDir(dir) ? dir : null;
 }
 
+/**
+ * The cache folder for a read that must change nothing (web check): an existing real directory owned by this
+ * user that no other user can write, else null (a miss). Never creates the folder or changes its mode.
+ */
+export function readableCacheDir(env: Record<string, string | undefined>): string | null {
+  const dir = cacheDir(env);
+  if (dir === null) return null;
+  try {
+    const st = lstatSync(dir);
+    if (!st.isDirectory()) return null;
+    const uid = typeof process.getuid === "function" ? process.getuid() : null;
+    if (uid !== null && (st.uid !== uid || (st.mode & 0o022) !== 0)) return null;
+    return dir;
+  } catch {
+    return null;
+  }
+}
+
 export function cachePath(env: Record<string, string | undefined>, url: string): string | null {
   const dir = cacheDir(env);
   return dir === null ? null : join(dir, `${createHash("sha1").update(url).digest("hex")}.md`);
@@ -398,11 +417,24 @@ function readCache(deps: Deps, file: string, url: string): (CacheHit & { raw: st
   return { via: c.header.via.replace(/^cache\((.*)\)$/, "$1"), wait: c.header.wait, title: c.header.title, text: c.text, raw };
 }
 
+/** A saved copy as opened: the page text and the opened file's device and inode (identity checks use the descriptor, not the name). */
+export interface OpenedCopy {
+  text: string;
+  dev: number;
+  ino: number;
+}
+
 /** The page text of a saved copy, only when its header names the URL wanted (urlKey); null otherwise. */
-function readPage(file: string, url: string): string | null {
+function readPage(file: string, url: string): OpenedCopy | null {
   try {
-    const c = parseCacheFile(readFileSync(file, "utf8"));
-    return c !== null && urlKey(c.header.url) === urlKey(url) ? c.text : null;
+    const fd = openSync(file, "r");
+    try {
+      const st = fstatSync(fd);
+      const c = parseCacheFile(readFileSync(fd, "utf8"));
+      return c !== null && urlKey(c.header.url) === urlKey(url) ? { text: c.text, dev: st.dev, ino: st.ino } : null;
+    } finally {
+      closeSync(fd);
+    }
   } catch {
     return null;
   }
@@ -422,9 +454,12 @@ function firstLine(file: string): string {
   }
 }
 
-/** The newest file in dir per header URL (urlKey): what saved-copy lookups index. A missing folder holds nothing. */
-function headerIndex(dir: string | null): Map<string, string> {
-  const m = new Map<string, { file: string; mtime: number }>();
+/**
+ * The files in dir per header URL, newest first: under the full URL as written (fragment kept) and under its
+ * urlKey, so a lookup prefers the copy of its own #fragment route. A missing folder holds nothing.
+ */
+function headerIndex(dir: string | null): Map<string, string[]> {
+  const m = new Map<string, Array<{ file: string; mtime: number }>>();
   let names: string[] = [];
   try {
     names = dir === null ? [] : readdirSync(dir).filter((n) => n.endsWith(".md"));
@@ -437,15 +472,26 @@ function headerIndex(dir: string | null): Map<string, string> {
       const h = parseCacheHeader(firstLine(file));
       if (h === null) continue;
       const mtime = statSync(file).mtimeMs;
-      const k = urlKey(h.url);
-      const had = m.get(k);
-      if (!had || had.mtime < mtime) m.set(k, { file, mtime });
+      for (const k of new Set([`=${h.url}`, urlKey(h.url)])) m.set(k, [...(m.get(k) ?? []), { file, mtime }]);
     } catch {
       // a file that went away or cannot be read is no saved copy
     }
   }
-  return new Map([...m].map(([k, v]) => [k, v.file]));
+  return new Map([...m].map(([k, v]) => [k, v.sort((a, b) => b.mtime - a.mtime).map((x) => x.file)]));
 }
+
+/** The newest indexed copy of url (its own #fragment route first) that skip does not refuse. */
+function fromIndex(index: Map<string, string[]>, url: string, skip: (c: OpenedCopy) => boolean): OpenedCopy | null {
+  for (const file of [...(index.get(`=${url}`) ?? []), ...(index.get(urlKey(url)) ?? [])]) {
+    const c = readPage(file, url);
+    if (c !== null && !skip(c)) return c;
+  }
+  return null;
+}
+
+/** Which opened copies a lookup may not answer with (web check: the report itself, by device and inode). */
+export type SkipCopy = (c: OpenedCopy) => boolean;
+const NO_SKIP: SkipCopy = () => false;
 
 /**
  * Saved copies of pages, whatever their age (spec "check", rule g): for a URL, the cache file of the URL
@@ -453,18 +499,19 @@ function headerIndex(dir: string | null): Map<string, string> {
  * URL. Every copy is used only when its own header names the URL (urlKey: fragment dropped). Gives the page
  * text, or null. The header index is read once per lookup function.
  */
-export function makeSavedCopy(env: Record<string, string | undefined>): (url: string) => string | null {
-  let index: Map<string, string> | null = null;
+export function makeSavedCopy(env: Record<string, string | undefined>, skip: SkipCopy = NO_SKIP): (url: string) => OpenedCopy | null {
+  let index: Map<string, string[]> | null = null;
   return (url) => {
-    if (usableCacheDir(env) === null) return null;
+    // Read-only: a missing or unsuitable cache folder is a miss, never created or changed (web check writes nothing).
+    const dir = readableCacheDir(env);
+    if (dir === null) return null;
     for (const u of [url, url.replace(/#.*$/, "")]) {
       const p = cachePath(env, u);
       const t = p === null ? null : readPage(p, url);
-      if (t !== null) return t;
+      if (t !== null && !skip(t)) return t;
     }
-    index ??= headerIndex(cacheDir(env));
-    const file = index.get(urlKey(url));
-    return file === undefined ? null : readPage(file, url);
+    index ??= headerIndex(dir);
+    return fromIndex(index, url, skip);
   };
 }
 
@@ -473,17 +520,21 @@ export function makeSavedCopy(env: Record<string, string | undefined>): (url: st
  * names the URL (urlKey: with or without its #fragment). A file whose header names another URL is never the
  * URL's copy, whatever its name. Gives the page text, or null. The folder is listed once per lookup function.
  */
-export function makePinnedCopy(dir: string): (url: string) => string | null {
-  let index: Map<string, string> | null = null;
+export function makePinnedLookup(dir: string, skip: SkipCopy = NO_SKIP): (url: string) => OpenedCopy | null {
+  let index: Map<string, string[]> | null = null;
   return (url) => {
     index ??= headerIndex(dir);
-    const file = index.get(urlKey(url));
-    return file === undefined ? null : readPage(file, url);
+    return fromIndex(index, url, skip);
   };
 }
 
+export function makePinnedCopy(dir: string): (url: string) => string | null {
+  const look = makePinnedLookup(dir);
+  return (url) => look(url)?.text ?? null;
+}
+
 export function savedCopy(env: Record<string, string | undefined>, url: string): string | null {
-  return makeSavedCopy(env)(url);
+  return makeSavedCopy(env)(url)?.text ?? null;
 }
 
 // ---------- one URL ----------
@@ -542,7 +593,6 @@ export function pinName(url: string): string {
 
 const PIN_LOCK = ".web-pin.lock";
 const PIN_LOCK_WAIT_MS = 5_000;
-const PIN_LOCK_STALE_MS = 30_000;
 
 function sleepSync(ms: number): void {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
@@ -552,46 +602,113 @@ function codeOf(e: unknown): string | undefined {
   return (e as { code?: string } | null)?.code;
 }
 
-/** Takes the evidence folder's pin lock (exclusive create); a lock older than PIN_LOCK_STALE_MS is a crashed writer's and is broken. */
-function takePinLock(dir: string): string | null {
-  const lock = join(dir, PIN_LOCK);
-  const until = Date.now() + PIN_LOCK_WAIT_MS;
+/** A held pin lock: its path and the line this writer wrote into it (who owns it). */
+export interface PinLock {
+  path: string;
+  token: string;
+}
+
+function lockText(path: string): string | null {
+  try {
+    return readFileSync(path, "utf8");
+  } catch {
+    return null;
+  }
+}
+
+/** True for a lock line this tool wrote on this host for a process that no longer runs. Anything else is never broken. */
+function deadOwner(text: string): boolean {
+  const m = /^web-pin (\S+) (\d+) \S+\n$/.exec(text);
+  if (m === null || m[1] !== hostname()) return false;
+  try {
+    process.kill(Number(m[2]), 0);
+    return false; // the writer runs: its lock stands, however old
+  } catch (e) {
+    return codeOf(e) === "ESRCH";
+  }
+}
+
+/**
+ * Takes the evidence folder's pin lock: exclusive create, with a line naming this host, process and a random
+ * token. A lock is broken only when its line names a process of this host that has ended (never on age: a
+ * paused writer keeps its lock), by moving it aside and checking that the moved file is the dead writer's.
+ * A file at the lock name that this tool did not write is never removed: the pin fails as busy.
+ */
+export function takePinLock(dir: string, waitMs = PIN_LOCK_WAIT_MS): PinLock | null {
+  const path = join(dir, PIN_LOCK);
+  const token = `web-pin ${hostname()} ${process.pid} ${randomBytes(9).toString("hex")}\n`;
+  const until = Date.now() + waitMs;
   for (;;) {
     try {
-      closeSync(openSync(lock, "wx"));
-      return lock;
+      writeFileSync(path, token, { flag: "wx", mode: 0o600 });
+      return { path, token };
     } catch (e) {
       if (codeOf(e) !== "EEXIST") throw e;
     }
-    try {
-      if (Date.now() - statSync(lock).mtimeMs > PIN_LOCK_STALE_MS) unlinkSync(lock);
-    } catch {
-      // the holder just let it go
+    const held = lockText(path);
+    if (held !== null && deadOwner(held)) {
+      const aside = `${path}.${randomBytes(6).toString("hex")}.stale`;
+      try {
+        renameSync(path, aside);
+        if (lockText(aside) === held) unlinkSync(aside);
+        else {
+          // Another writer took the lock between the read and the move: give it back (no-replace) and wait.
+          try {
+            linkSync(aside, path);
+          } catch {
+            // the name was taken again meanwhile; that writer holds it
+          }
+          unlinkSync(aside);
+        }
+      } catch {
+        // the lock went away meanwhile
+      }
+      continue;
     }
     if (Date.now() > until) return null;
     sleepSync(20);
   }
 }
 
+/** Lets the lock go only while it still holds this writer's line; a lock another writer holds stays. */
+export function releasePinLock(lock: PinLock): void {
+  if (lockText(lock.path) !== lock.token) return;
+  try {
+    unlinkSync(lock.path);
+  } catch {
+    // already gone
+  }
+}
+
+export interface PinOptions {
+  /** How long to wait for the folder's pin lock. */
+  lockWaitMs?: number;
+  /** The no-replace install (tests replace it to model a folder without hard links). */
+  link?: (from: string, to: string) => void;
+}
+
 /**
  * Saves a page's copy (its cache-file content: header line and page text) into the evidence folder dir, at
- * <pinName>.md, or <pinName>-2.md, -3.md, ... when that name holds a copy of another URL, a file that is
- * no saved copy or a file that cannot be read: a copy is replaced only by a later read of its own URL, and the
- * reader's own files never. The copy is staged in a file of its own (exclusive create), a new name is installed
- * without clobbering (a hard link fails when the name was taken meanwhile), and the folder's pin lock
+ * <pinName>.md, or <pinName>-2.md, -3.md, ... when that name holds a copy of another URL (the full URL as
+ * written, #fragment included: two routes of one page are two copies), a file that is no saved copy or a file
+ * that cannot be read: a copy is replaced only by a later read of its own URL, and the reader's own files never.
+ * A new folder is made 0700 and the copy is 0600 (parents that exist keep their modes). The copy is staged in a
+ * file of its own (exclusive create) and installed without clobbering by a hard link, or replaces its own URL's
+ * copy by rename; a folder without hard links gets pin-error, never a partly written copy. The folder's pin lock
  * serialises the owner checks of concurrent writers. The staged file goes in every case.
  * Gives the path as the evidence file beside dir cites it, ./<dir name>/<name>.md, or the reason it failed.
  */
-export function pinPage(dir: string, headerUrl: string, url: string, content: string, pid = process.pid): { pin: string } | { error: string } {
+export function pinPage(dir: string, headerUrl: string, url: string, content: string, opts: PinOptions = {}): { pin: string } | { error: string } {
   let tmp: string | null = null;
-  let lock: string | null = null;
+  let lock: PinLock | null = null;
+  const link = opts.link ?? linkSync;
   try {
-    mkdirSync(dir, { recursive: true });
-    lock = takePinLock(dir);
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    lock = takePinLock(dir, opts.lockWaitMs);
     if (lock === null) return { error: `evidence folder busy (${PIN_LOCK} held)` };
     const base = pinName(url);
-    tmp = join(dir, `.${base}.${pid}.${randomBytes(6).toString("hex")}.tmp`);
-    writeFileSync(tmp, content, { flag: "wx" });
+    tmp = join(dir, `.${base}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`);
+    writeFileSync(tmp, content, { flag: "wx", mode: 0o600 });
     const cite = (name: string) => ({ pin: `./${basename(dir)}/${name}.md` });
     for (let n = 1; n <= 1000; n++) {
       const name = n === 1 ? base : `${base}-${n}`;
@@ -605,20 +722,14 @@ export function pinPage(dir: string, headerUrl: string, url: string, content: st
       }
       if (owner === undefined) {
         try {
-          linkSync(tmp, target);
+          link(tmp, target);
         } catch (e) {
           if (codeOf(e) === "EEXIST") continue;
-          // A folder without hard links: exclusive create still never replaces a file.
-          try {
-            writeFileSync(target, content, { flag: "wx" });
-          } catch (e2) {
-            if (codeOf(e2) === "EEXIST") continue;
-            throw e2;
-          }
+          return { error: `cannot install the copy without replacing a file (${codeOf(e) ?? "link failed"}: no hard links in this folder)` };
         }
         return cite(name);
       }
-      if (owner === null || urlKey(owner) !== urlKey(headerUrl)) continue;
+      if (owner !== headerUrl) continue;
       renameSync(tmp, target);
       tmp = null;
       return cite(name);
@@ -627,14 +738,14 @@ export function pinPage(dir: string, headerUrl: string, url: string, content: st
   } catch (e) {
     return { error: e instanceof Error ? e.message : String(e) };
   } finally {
-    for (const f of [tmp, lock]) {
-      if (f === null) continue;
+    if (tmp !== null) {
       try {
-        unlinkSync(f);
+        unlinkSync(tmp);
       } catch {
         // already gone
       }
     }
+    if (lock !== null) releasePinLock(lock);
   }
 }
 
@@ -817,7 +928,10 @@ export async function fetchOne(deps: Deps, rawUrl: string, o: FetchOptions): Pro
     const fits = hit !== null && (o.wait === null || (hit.wait !== null && hit.wait >= o.wait));
     if (hit && fits) {
       // The printed page and the pinned copy are the one buffer read (no second read a writer could replace).
-      const r = shape(rawUrl, "ok", `cache(${hit.via})`, hit.wait, [], { text: hit.text, title: hit.title }, file, o);
+      // Masked before grep, title cleaning and cutting: a page saved before a key was configured is cut only
+      // after the key is replaced, so no fragment of it is printed.
+      const redact = makeRedactor(deps);
+      const r = shape(rawUrl, "ok", `cache(${hit.via})`, hit.wait, [], { text: redact(hit.text), title: redact(hit.title) }, file, o);
       return withPin(deps, r, o, hit.raw);
     }
   }

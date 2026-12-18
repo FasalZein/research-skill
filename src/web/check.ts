@@ -67,7 +67,7 @@ export const PAGE_NOT_READ = notTaken(PARTICIPLE_C, BASE_C);
 
 const EMPTY_CELL = /^(?:|-+|—+|–+|none|n\/a)$/i;
 
-function cut(s: string): string {
+function cutText(s: string): string {
   const one = s.replace(/\s+/g, " ").trim();
   return one.length > QUOTE_MAX ? one.slice(0, QUOTE_MAX - 1) + "…" : one;
 }
@@ -280,7 +280,10 @@ function gapRowMatches(item: string, rows: string[]): boolean {
 }
 
 /** today: the day of the check (YYYY-MM-DD); an "on <date>" of that day is an observation date (rule i). */
-export function checkReport(report: string, lookup: Lookup = NO_PAGES, opts: { today?: string } = {}): CheckResult {
+export function checkReport(report: string, lookup: Lookup = NO_PAGES, opts: { today?: string; mask?: (s: string) => string } = {}): CheckResult {
+  // Diagnostics are masked before they are cut (output masking cannot recognise part of a key); evidence is compared unmasked.
+  const mask = opts.mask ?? ((s: string) => s);
+  const cut = (s: string) => cutText(mask(s));
   const lines = report.split(/\r?\n/);
   const fenced = fencedLines(lines);
   const hs = headings(lines, fenced);
@@ -375,7 +378,7 @@ export function checkReport(report: string, lookup: Lookup = NO_PAGES, opts: { t
       if (PAGE_NOT_READ.test(x.text)) open.push({ kind: "gaps-line", line: x.i + 1, text: cut(x.text) });
     }
   });
-  const q = checkQuotes(lines, fenced, headMap, lookup, opts.today ?? null);
+  const q = checkQuotes(lines, fenced, headMap, lookup, opts.today ?? null, mask);
   open.push(...q.items);
   open.sort((a, b) => (a.line ?? 0) - (b.line ?? 0));
   return { open, brief: briefIdx.length === 0 ? null : { ticked, total }, rows, quotes: { found: q.found, total: q.total } };

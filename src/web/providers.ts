@@ -558,29 +558,56 @@ export async function fetchPlainHtml(deps: Deps, url: string, fresh = false): Pr
 }
 
 export const BROWSER_TITLE_TIMEOUT_MS = 10_000;
-/** The session close after the route, the one step allowed past the route's deadline. */
+/** The session close after the route: it runs after the answer is given, and the next queued call waits for it. */
 export const BROWSER_CLOSE_TIMEOUT_MS = 5_000;
 
 let browserQueue: Promise<unknown> = Promise.resolve();
 
 /** agent-browser with one session per process; calls are serialised so parallel URLs do not share a tab. */
 export function fetchBrowser(deps: Deps, url: string, wait: number | null): Promise<RouteAnswer> {
-  const run = async (): Promise<RouteAnswer> => {
+  // One deadline from dispatch: the wait in the queue, probe, open, wait, title and body share fetchTimeoutMs,
+  // and no step starts once it has passed (a call whose time ran out in the queue runs nothing).
+  const deadline = deps.now() + deps.fetchTimeoutMs;
+  const left = () => deadline - deps.now();
+  const over = () => left() <= 0 || deps.signal?.aborted === true;
+  let answered!: (a: RouteAnswer) => void;
+  let failed!: (e: unknown) => void;
+  const answer = new Promise<RouteAnswer>((res, rej) => {
+    answered = res;
+    failed = rej;
+  });
+  // The session close is no part of the answer: the caller gets the page (or timeout) at once, and the queue
+  // holds the next call until the close ends (bounded by BROWSER_CLOSE_TIMEOUT_MS), so tabs are never shared.
+  const close = async (session: string) => {
+    await deps.exec("agent-browser", ["--session", session, "close"], BROWSER_CLOSE_TIMEOUT_MS);
+  };
+  const run = async (): Promise<void> => {
     const session = `web-${deps.pid}`;
-    // One deadline for the whole route: probe, open, wait, title and body share fetchTimeoutMs, and no step
-    // starts once it has passed. Only the session close runs after it, bounded by BROWSER_CLOSE_TIMEOUT_MS.
-    const deadline = deps.now() + deps.fetchTimeoutMs;
-    const left = () => deadline - deps.now();
-    const over = () => left() <= 0 || deps.signal?.aborted === true;
+    if (over()) {
+      answered({ kind: "timeout" });
+      return;
+    }
+    let opened = false;
+    try {
+      const r = await steps(session, () => {
+        opened = true;
+      });
+      answered(r);
+    } catch (e) {
+      failed(e);
+    } finally {
+      if (opened) await close(session).catch(() => undefined);
+    }
+  };
+  const steps = async (session: string, markOpened: () => void): Promise<RouteAnswer> => {
     // The browser reports no HTTP status: probe it by plain HTTP first, so a 404 or 410 ends as missing.
     const probe = await httpCall(deps, url, { headers: { Accept: "text/html, */*;q=0.5", "User-Agent": UA }, redirect: "follow" }, left());
     if (probe.kind === "response" && (probe.status === 404 || probe.status === 410)) {
       return { kind: "page", status: probe.status, text: "", title: "" };
     }
     if (over()) return { kind: "timeout" };
-    let opened = false;
-    try {
-      opened = true;
+    {
+      markOpened();
       const open = await deps.exec("agent-browser", ["--session", session, "open", url], left(), deps.signal);
       if (open.timedOut || over()) return { kind: "timeout" };
       if (open.code !== 0) return { kind: "error", detail: "browser-open" };
@@ -596,13 +623,11 @@ export function fetchBrowser(deps: Deps, url: string, wait: number | null): Prom
       if (body.timedOut || over()) return { kind: "timeout" };
       if (body.code !== 0) return { kind: "error", detail: "browser-text" };
       return { kind: "page", status: 200, text: body.stdout.trim(), title: title.code === 0 ? title.stdout.trim() : "" };
-    } finally {
-      if (opened) await deps.exec("agent-browser", ["--session", session, "close"], BROWSER_CLOSE_TIMEOUT_MS);
     }
   };
   const p = browserQueue.then(run, run);
   browserQueue = p.catch(() => undefined);
-  return p;
+  return answer;
 }
 
 /**

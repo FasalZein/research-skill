@@ -134,7 +134,7 @@ describe("pin names (property)", () => {
 
   test("pinning any sequence of URLs: one file per URL, the same file each time, each file holding its own URL", () =>
     hegel.test((tc) => {
-      const pool = ["https://example.org/guide", "https://example.org/guide/", "https://example.org/Guide", "https://example.org/guide?x", "https://example.org/guide-x", "https://www.example.org/guide"];
+      const pool = ["https://example.org/guide", "https://example.org/guide/", "https://example.org/Guide", "https://example.org/guide?x", "https://example.org/guide-x", "https://www.example.org/guide", "https://example.org/guide#/one", "https://example.org/guide#/two"];
       const seq = tc.draw(gs.arrays(gs.sampledFrom(pool), { minSize: 1, maxSize: 12 }), "seq");
       const ev = join(scratch("pin-prop-"), "evidence");
       const seen = new Map<string, string>();

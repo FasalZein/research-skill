@@ -70,7 +70,7 @@ test("search with a --provider whose key is not set exits 1 and names the variab
 test("fetch refuses a string that is no URL at all", async () => {
   const r = await web(fakeDeps(), "fetch", "not a url");
   expect(r.code).toBe(2);
-  expect(r.err).toContain('not an http(s) URL: "not a url"');
+  expect(r.err).toContain("URL 1 is not an http(s) URL");
 });
 
 test("check reads a percent-escaped local source by its decoded path, and an unreadable one counts as not saved", async () => {
