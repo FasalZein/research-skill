@@ -1,0 +1,14 @@
+{
+ "recorded": "2026-12-18T19:19:28Z",
+ "argv": [
+  "bird",
+  "--backend",
+  "fxtwitter",
+  "read",
+  "https://x.com/example_user/status/1",
+  "--plain"
+ ],
+ "code": 0,
+ "stdout": "@example_user (Example User):\nan example post text\ndate: Tue Mar 21 20:50:14 +0000 2006\nurl: https://x.com/example_user/status/1\nlikes: 1  retweets: 1  replies: 1  quotes: 1\n",
+ "stderr": ""
+}

@@ -1,0 +1,8 @@
+{
+ "recorded": "2026-12-18T19:19:14Z",
+ "url": "https://api.crossref.org/v1/works?filter=updates:10.1038%2Fnature12373&rows=100&cursor=*",
+ "status": 200,
+ "contentType": "application/json",
+ "retryAfter": null,
+ "body": "{\"status\": \"ok\", \"message\": {\"total-results\": 0, \"items\": [], \"next-cursor\": null}}"
+}

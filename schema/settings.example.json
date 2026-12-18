@@ -1,0 +1,131 @@
+{
+  "$schema": "./settings.schema.json",
+  "profile": "research",
+  "profiles": {
+    "research": {
+      "search": [
+        "exa",
+        "monid",
+        "tinyfish"
+      ],
+      "fetch": [
+        "tinyfish",
+        "scrapling",
+        "firecrawl",
+        "exa",
+        "monid",
+        "browser"
+      ],
+      "kinds": {
+        "papers": {
+          "search": [
+            "openalex",
+            "arxiv",
+            "semanticscholar",
+            "exa"
+          ],
+          "fetch": [
+            "alphaxiv",
+            "tinyfish",
+            "scrapling",
+            "firecrawl",
+            "exa",
+            "monid",
+            "browser"
+          ]
+        },
+        "x": {
+          "search": [
+            "bird",
+            "browse-x"
+          ],
+          "fetch": [
+            "bird",
+            "browse-x",
+            "tinyfish",
+            "scrapling",
+            "monid"
+          ]
+        },
+        "pdf": {
+          "fetch": [
+            "tinyfish",
+            "exa",
+            "firecrawl",
+            "monid"
+          ]
+        }
+      }
+    },
+    "free": {
+      "search": [
+        "tinyfish"
+      ],
+      "fetch": [
+        "tinyfish",
+        "scrapling",
+        "browser"
+      ],
+      "kinds": {
+        "papers": {
+          "search": [
+            "openalex",
+            "arxiv",
+            "semanticscholar"
+          ],
+          "fetch": [
+            "alphaxiv",
+            "tinyfish",
+            "scrapling",
+            "browser"
+          ]
+        },
+        "x": {
+          "search": [
+            "browse-x"
+          ],
+          "fetch": [
+            "bird",
+            "browse-x",
+            "tinyfish",
+            "scrapling"
+          ]
+        },
+        "pdf": {
+          "fetch": [
+            "tinyfish",
+            "scrapling"
+          ]
+        }
+      }
+    }
+  },
+  "providers": {
+    "exa": {
+      "keys": [
+        "$EXA_API_KEY"
+      ]
+    },
+    "tinyfish": {
+      "keys": [
+        "$TINYFISH_API_KEY",
+        "$TINYFISH_API_KEY_2"
+      ]
+    },
+    "firecrawl": {
+      "keys": [
+        "$FIRECRAWL_API_KEY"
+      ]
+    },
+    "my-scraper": {
+      "type": "command",
+      "fetch": [
+        "my-scraper",
+        "--url",
+        "{url}",
+        "--out",
+        "{out}"
+      ]
+    }
+  }
+}

@@ -1,0 +1,10 @@
+{
+ "recorded": "2026-12-18T19:19:28Z",
+ "argv": [
+  "bird",
+  "check"
+ ],
+ "code": 1,
+ "stdout": "\u2139\ufe0f Credential check\n\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\n\u274c auth_token: not found\n\u274c ct0: not found\n\n\u26a0\ufe0f Warnings:\n   - No Twitter cookies found in Safari. Make sure you are logged into x.com in Safari.\n   - No Twitter cookies found in Chrome. Make sure you are logged into x.com in Chrome.\n   - Firefox cookies database not found.\n   - No Twitter cookies found in Firefox. Make sure you are logged into x.com in Firefox and the profile exists.\n   - Missing auth_token - provide via --auth-token, AUTH_TOKEN env var, or login to x.com in Safari/Chrome/Firefox\n   - Missing ct0 - provide via --ct0, CT0 env var, or login to x.com in Safari/Chrome/Firefox\n\n\u274c Missing credentials. Options:\n   1. Login to x.com in Safari/Chrome/Firefox\n   2. Set AUTH_TOKEN and CT0 environment variables\n   3. Use --auth-token and --ct0 flags\n",
+ "stderr": ""
+}

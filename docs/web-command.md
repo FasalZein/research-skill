@@ -2,7 +2,7 @@
 
 Status: approved by the owner on 2026-12-02. Target repository: `deep-research-skill`. No push, no GitHub issue: both need the owner's word.
 
-Release scope (research-skill v1, 2026-12-18): this contract describes the v1 baseline as built. The owner's later provider release (research-skill-v1-decisions.md, the revised per-command decision at line 19, which supersedes line 12) replaces the provider parts below, "Never call `monid`" included, when it lands; spec, code and tests change together then. This contract states no order for that release.
+Provider round (2026-12-18): the provider parts below follow the owner's provider decisions and the provider replay of that day: one JSON settings file, job profiles, keys taken in turn, Monid built in, Scrapling and command providers, papers and X providers, a Windows launcher, and the default order measured by the replay (search Exa, Monid context.dev, TinyFish; fetch TinyFish, Scrapling, Firecrawl, Exa, Monid, browser; X posts bird first).
 
 ## Why
 
@@ -17,12 +17,13 @@ The published research skill also stops when any one of three provider keys is m
 
 ## What it is
 
-One command with four subcommands. It hides which provider answers. It ships as a second skill in the repository, `skills/web/`, with a launcher `skills/web/scripts/web` and one bundled file `skills/web/scripts/web.mjs` that runs on Node 22 or later and on Bun, with nothing to install. The source is TypeScript under `src/`; the bundle is committed.
+One command with five subcommands. It hides which provider answers. It ships as a second skill in the repository, `skills/web/`, with a launcher `skills/web/scripts/web` and one bundled file `skills/web/scripts/web.mjs` that runs on Node 22 or later and on Bun, with nothing to install. The source is TypeScript under `src/`; the bundle is committed.
 
 ```
-web search "<query>" [-n N] [--domain D]... [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--provider NAME] [--json]
-web fetch <url>... [--max-chars N] [--grep PATTERN] [--full] [--no-cache] [--wait MS] [--json]
-web providers [--json]
+web search "<query>" [-n N] [--domain D]... [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--kind papers|x] [--provider NAME] [--profile P] [--json]
+web fetch <url>... [--max-chars N] [--grep PATTERN] [--full] [--no-cache] [--wait MS] [--profile P] [--json]
+web retraction <doi>... [--json]
+web providers [--profile P] [--json]
 web check <report.md>... [--json]
 ```
 
@@ -30,31 +31,81 @@ An unknown subcommand, option or option value exits 2 and prints the accepted li
 
 ## Providers
 
-A provider is **configured** when its condition holds. Detection makes no network call.
+A provider is **set up** when its condition holds. Detection makes no network call (bird search runs `bird check`, which reads local cookies only). A provider that is not set up is not run: the header counts it as `skipped=N` (after `tried=`), and `web providers` names it with the reason. `tried=` lists only routes that ran.
 
-| Provider | Configured when | Search | Fetch |
+| Provider (type) | Set up when | Search | Fetch |
 |---|---|---|---|
-| exa | `EXA_API_KEY` set | POST `https://api.exa.ai/search` | POST `/contents` |
-| tinyfish | `TINYFISH_API_KEY` set | GET `https://api.search.tinyfish.ai?query=` | POST `https://api.fetch.tinyfish.ai` |
-| firecrawl | `FIRECRAWL_API_KEY` set | POST `https://api.firecrawl.dev/v2/search` | POST `/v2/scrape`, and again with `"proxy":"stealth"` |
-| plain | always | no | HTTP GET |
+| exa | a key (default `$EXA_API_KEY`) | POST `https://api.exa.ai/search` | POST `/contents` |
+| tinyfish | a key (default `$TINYFISH_API_KEY`) | GET `https://api.search.tinyfish.ai?query=` | POST `https://api.fetch.tinyfish.ai` |
+| firecrawl | a key (default `$FIRECRAWL_API_KEY`) | POST `/v2/search` (off by default: not in the default search order) | POST `/v2/scrape`, and again with `"proxy":"stealth"` |
+| monid | `monid` CLI on PATH, logged in with `monid keys` (the CLI's stored login; Monid 0.1.7 reads no key variable, so the settings take no keys for Monid and `web providers` says "CLI present; active account not checked") | `monid run -p context.dev -e /web/search` ($0.002 a call in the replay) | `monid run -p context.dev -e /web/scrape/markdown` ($0.002) |
+| monid-tinyfish | `monid` CLI on PATH | no | `monid run -p tinyfish -e /free/fetch` ($0; the replay found it adds nothing to TinyFish direct, so it is in no default order) |
+| scrapling | the program of its fetch line on PATH (default `scrapling extract get {url} {out}`) | no | the command, page read from `{out}` |
+| command (any name) | the program of its line on PATH | argv with `{query}` (`{n}`, `{out}` optional), prints JSON hits | argv with `{url}` (`{out}` optional; else stdout) |
+| plain | always (built-in step) | no | HTTP GET |
 | browser | `agent-browser` on PATH | no | a plain HTTP status probe first (404 or 410 there ends the URL as `missing`), then `agent-browser --session web-<pid> open <url>`, `get title` (own 10 s timeout), `get text body`, `close` |
-| bird | `bird` on PATH | no | x.com and twitter.com status links (`bird read`) and profile links (`bird user-tweets <handle>`, the recent posts) only (a t.co link takes the normal routes), always with `--backend fxtwitter` |
+| bird | `bird` on PATH | only when `bird check` finds the owner's X cookies (else `no-login` and browse-x is tried): `bird search --all --max-pages 1 --json -- <q>`, read only, exactly one page, cut to N | x.com and twitter.com status links (`bird read`) and profile links (`bird user-tweets <handle>`) only, always with `--backend fxtwitter` (no login) |
+| browse-x | `bun` on PATH and the browse-x script (`$BROWSE_X_SCRIPT`, else `~/.pi/agent/skills/browse-x/scripts/browse-x.ts`) | `browse-x search <q> --json --limit N` (public, no login, through mdfromx.com) | X status and profile links, markdown |
+| semanticscholar | always (a key in `$SEMANTIC_SCHOLAR_API_KEY` raises the rate limit; keyless it answered 429 on 9 of 10 calls on 2026-12-18) | `/graph/v1/paper/search`; the hit links the DOI; a year without a day is shown as `year N`, not a date; honours --since/--until | no |
+| arxiv | always | arXiv API `export.arxiv.org/api/query` (all words ANDed, by relevance); each hit names `overview: https://alphaxiv.org/overview/<id>`; documented limit one request every 3 s | no |
+| alphaxiv | `bash` and the research skill's `scripts/alphaxiv.sh` (`$ALPHAXIV_SCRIPT` overrides) | no | `alphaxiv.org/overview/<id>` and `alphaxiv.org/abs/<id>` links: AlphaXiv's overview of the paper (a pointer to the paper, not the paper) |
+| openalex | always (`$RESEARCH_SKILL_MAILTO` puts calls in the polite pool) | `/works?search=`; honours --since/--until; a retracted work says RETRACTED | no |
+| crossref | always | no (used by `web retraction`) | no |
 
-bird and agent-browser run without `EXA_API_KEY`, `TINYFISH_API_KEY` and `FIRECRAWL_API_KEY` in their environment.
+Programs are started with their arguments passed straight to them, never through a shell, on every OS; on Windows only `.exe` and `.com` programs are started (a `.cmd` or `.bat` shim, such as an npm-installed CLI, would need cmd.exe, which re-splits arguments, so it is refused with a reason). Programs run without any variable that a key reference names (and without the five built-in key variables) in their environment; on Windows names compare case-insensitively.
 
-Request shapes, headers and answer shapes: copy them from the working scripts `~/.agents/skills/exa/scripts/exa.sh`, `~/.agents/skills/tinyfish/scripts/tinyfish.sh` and `~/.agents/skills/firecrawl/scripts/firecrawl.sh`. Verified live on 2026-12-02: Exa `/search` bills the same $0.007 with or without contents, and `highlights.numSentences` does not bound a highlight (one came back with 6,627 characters). The search request sends `contents: { highlights: { maxCharacters: 300 } }` and no text; the snippet is built from the highlight and cut at 300 characters.
+Request shapes for exa, tinyfish and firecrawl: copy them from the working scripts `~/.agents/skills/exa/scripts/exa.sh`, `~/.agents/skills/tinyfish/scripts/tinyfish.sh` and `~/.agents/skills/firecrawl/scripts/firecrawl.sh`. Verified live on 2026-12-02: Exa `/search` bills the same $0.007 with or without contents, and `highlights.numSentences` does not bound a highlight (one came back with 6,627 characters). The search request sends `contents: { highlights: { maxCharacters: 300 } }` and no text; the snippet is built from the highlight and cut at 300 characters. Monid endpoints and inputs: `monid inspect -p context.dev -e /web/search` and the provider replay of 2026-12-18. Monid spend comes from the Monid workspace balance.
 
-A key variable may hold several keys separated by commas. Pick one at random for each call; no state file and no lock. On 401 or 402, try one other key, then treat the provider as failed for this call.
+Never print a key, also not in an error, a cache header or `--json`. Masking works on values: a key is replaced as written, JSON-escaped and percent-encoded inside each string before `--json` is serialised, so field names and JSON syntax stay intact. Every key in use is at least 8 characters (shorter variable values are not used). Errors before the settings are read are masked with the built-in key variables, and a settings error never repeats a profile value. Programs the command runs get the environment without every variable the command's one settings snapshot names as a key, and without the five built-in key variables.
 
-Never call `monid`. Never run bird without `--backend fxtwitter`: its default uses the owner's X login. Never print a key, also not in an error or in `--json`.
+## Settings file
+
+One JSON file, a public interface (schema: `schema/settings.schema.json`; starter: `schema/settings.example.json`). Where: `$RESEARCH_SKILL_SETTINGS`; else on Windows `%APPDATA%\research-skill\settings.json`; else `$XDG_CONFIG_HOME/research-skill/settings.json`; else `~/.config/research-skill/settings.json`. No file: the defaults below. `web providers` prints the path, whether it was found, the profile, the orders and what is missing.
+
+```json
+{
+  "profile": "research",
+  "profiles": {
+    "research": {
+      "search": ["exa", "monid", "tinyfish"],
+      "fetch": ["tinyfish", "scrapling", "firecrawl", "exa", "monid", "browser"],
+      "kinds": {
+        "papers": { "search": ["openalex", "arxiv", "semanticscholar", "exa"], "fetch": ["alphaxiv", "tinyfish", "scrapling", "firecrawl", "exa", "monid", "browser"] },
+        "x": { "search": ["bird", "browse-x"], "fetch": ["bird", "browse-x", "tinyfish", "scrapling", "monid"] },
+        "pdf": { "fetch": ["tinyfish", "exa", "firecrawl", "monid"] }
+      }
+    }
+  },
+  "providers": {
+    "exa": { "keys": ["$EXA_API_KEY"] },
+    "my-scraper": { "type": "command", "fetch": ["my-scraper", "{url}", "{out}"] }
+  }
+}
+```
+
+- **One snapshot.** The file is read once per run, with `--profile` when given; `--profile` beats `RESEARCH_SKILL_PROFILE`, and an invalid environment value is an error only when no flag is given. `web check` reads no provider: with a broken file it prints a warning and runs.
+- **Schema.** `schema/settings.schema.json` is generated from the parser's definitions (`bun run schema`); a test checks the file matches.
+- **By type.** Behaviour follows a provider's type, not its name: a renamed Firecrawl gets its own stealth step (`<name>-stealth`), a renamed bird or browse-x keeps the short-post rule, and a command provider is ready for a job when that job's program is on PATH.
+- **Profiles.** A job profile holds the search order, the fetch order and per-kind overrides. `--profile NAME` picks one, else `$RESEARCH_SKILL_PROFILE`, else the file's `profile`, else `research`. A profile the file defines starts from the default research profile and replaces only the lists it names.
+- **Kinds.** `papers` and `x` are picked by `web search --kind`; in fetch, an X status or profile link takes `x` and a URL ending `.pdf` takes `pdf`. A kind without its own list uses the profile's.
+- **Providers.** A built-in name changes that provider (its keys, `enabled`, `retryAfterDefault`) and keeps its type; a new name needs a `type` and may not be a built-in step (`plain`, `plain-html`, `firecrawl-stealth`, `cache`). `keys` only for exa, tinyfish, firecrawl and semanticscholar. A name may appear once per list. The file is read once; a file that exists but cannot be read (a folder, no permission) or is not valid JSON is exit 2 naming the path only.
+- **Validation.** An unknown field, a wrong type, a name in an order that is no provider or cannot do that job, a command line without `{url}` / `{query}`: exit 2, one line naming the field (`settings: profiles.research.fetch[0]: "openalex" (type openalex) cannot fetch`).
+- **Built-in steps** stay outside the lists: plain first for a text-like URL, firecrawl-stealth right after firecrawl (only after a block), plain-html last (not for a PDF).
+
+## Keys
+
+- One key: used as is. A key is at least 8 characters with no control character (a literal in the file, or each comma-separated part of a `$VAR`); a shorter value is not used. Only a variable's own string value counts.
+- Several keys: they take turns per call. A turn is a number claimed by creating `<n>.turn` with O_EXCL in the provider's folder under `$WEB_STATE_DIR`, else `research-skill-state-<uid>` in the first non-empty absolute TMPDIR, TEMP or TMP, else the OS temp folder when it is absolute (no absolute folder: no turn file, keys picked at random). A number is never handed out twice: cleanup retires whole blocks of 1,000 (it first creates the marker `retired-<b>`, kept for good, then removes that block's claims), and a claimer whose create lands in a retired block lists again. A listing taken while others create files can miss the newest, so after 16 taken numbers the folder is listed again (at most 32 times).
+- One place decides: the call machine (`src/web/call-machine.ts`, XState) takes the turn's key order, moves to the next key on 401/402, ends the call when its time budget is used up, and turns a 429 into the wait before the next service; the search loop, the fetch route runner and `web retraction` only carry out its wait.
+- 401 or 402: the next key, until every key was tried; then the provider counts as failed for this call. One absolute deadline per call, set before the key turn is taken (30 s search, 60 s fetch): taking the turn, every retry and the answer itself must fit; an answer after it is a timeout.
+- 429: no other key, and no other provider of the same service for this search or URL: the service is the provider type plus its keys (an alias of Exa with the same key is the same service; Monid types share one login), so after a 401/402, a 429 or a timeout an alias is skipped as `same-service` in search and not run in fetch (stealth steps included). The command waits what the service asks in `Retry-After` (seconds or an HTTP date), at most 30 s, then goes to the next service; without `Retry-After` it goes on at once, except arXiv: 3 s, its documented limit, or the provider's `retryAfterDefault`. Every adapter carries the wait under the name it was called by: HTTP providers, Monid, bird and browse-x (their 429s with the whole Retry-After line). A wait that uses up the URL's time ends the URL without sending the next route.
 
 ## search
 
-- Order: exa, then tinyfish, then firecrawl, each only when configured. `--provider` forces one and turns the fallback off. Evidence for the order: in a replay of 15 real queries Exa found more first-party sources on 8, equal on 7 (unpublished author notes: research/search-replay-2026-12-02/README.md).
-- A provider that answers 429, 402, 401 (after the second key), 5xx or nothing within 30 s is skipped, with one line on stdout: `WARN provider=exa http=429 trying=tinyfish`.
+- Order: the profile's search order (default exa, then monid context.dev, then tinyfish; firecrawl search is off unless the settings file lists it). `--kind papers` (default openalex, arxiv, semanticscholar, then exa, which runs only when the three found nothing or failed: the search stops at the first provider with results; on 10 AI-paper queries OpenAlex found the primary paper first on 9, see PROVIDERS.md) and `--kind x` (bird, browse-x) take the kind's order. `--provider NAME` forces one search provider and turns the fallback off. Evidence for the order: the provider replay of 2026-12-18 (unpublished author notes: research/provider-replay-2026-12-18/README.md: Exa hit@10 52%, context.dev 37%, TinyFish 24%, Firecrawl 9%).
+- A provider that is not set up is not run and adds to `skipped=N` on the last line, with no WARN line. A provider that answers 429 (after the wait in "Keys"), 402, 401 (after every key), 5xx, malformed rows (dropped; a list with none left counts as zero) or nothing within 30 s is skipped, with one line on stdout: `WARN provider=exa http=429 trying=tinyfish` (`trying=` names the next provider that is set up). With `--domain`, providers that cannot filter by site themselves (papers, X, commands) keep only hits on the asked hosts.
 - Default `-n 5`, at most 20.
-- `--since` and `--until` (YYYY-MM-DD, both days included) go to Exa as `startPublishedDate` and `endPublishedDate`. TinyFish and Firecrawl ignore them, and the last line says `since=ignored` or `until=ignored`. `--until` earlier than `--since` is a usage error.
+- `--since` and `--until` (YYYY-MM-DD, both days included) go to Exa as `startPublishedDate` and `endPublishedDate`, to Semantic Scholar and OpenAlex as publication-date filters. The other providers ignore them, and the last line says `since=ignored` or `until=ignored`. `--until` earlier than `--since` is a usage error.
 - Output, one block per result, and nothing else from the page:
 
 ```
@@ -65,9 +116,9 @@ Never call `monid`. Never run bird without `--backend fxtwitter`: its default us
 ```
 
 - Last line: `# web search provider=exa results=5/5 tried=-` (`tried=exa:429` after a fallback).
-- No provider configured: exit 1 with one line that names the three key variables and says that TinyFish search is free.
+- No search provider set up: exit 1 with one line that names EXA_API_KEY and TINYFISH_API_KEY, says that TinyFish search is free, and points to the settings file.
 - A provider that answers with zero results is skipped too, unless `--provider` was given: `WARN provider=exa results=0 trying=tinyfish`, and `tried=exa:0` in the last line (one provider's index can miss a site another has: Exa answered 0 for `--domain reddit.com` where TinyFish found five threads). A provider with results ends the search; no other provider is called.
-- Zero results from every provider is exit 0 with `results=0/5`: the last provider that answered names `provider=`, the others are in `tried=` (`provider=firecrawl results=0/5 tried=exa:0,tinyfish:0`). With `--provider`, zero results end the search there. With `--since` or `--until`, only Exa filters by date: when a later provider answers after Exa's zero, the last line still ends `since=ignored` / `until=ignored`.
+- Zero results from every provider is exit 0 with `results=0/5`: the last provider that answered names `provider=`, the others are in `tried=` (`provider=firecrawl results=0/5 tried=exa:0,tinyfish:0`). With `--provider`, zero results end the search there. With `--since` or `--until`, only Exa, Semantic Scholar and OpenAlex filter by date: when a later provider answers after Exa's zero, the last line still ends `since=ignored` / `until=ignored`.
 
 ## fetch
 
@@ -76,16 +127,11 @@ Each URL is handled alone; several URLs run in parallel, at most 5 at a time, an
 ### Route order for one URL
 
 1. **Cache.** A page read less than 60 minutes ago is served from the cache file. `--no-cache` skips this step.
-2. **bird**, only for an X status link or an X profile link, when configured. A profile link is `x.com/<handle>` or `twitter.com/<handle>` (one path segment of 1 to 15 letters, digits or `_`, any query), except first segments that are pages, not profiles: bird's own list (`home`, `explore`, `search`, `notifications`, `messages`, `settings`, `i`, `compose`) and `tos`, `privacy`, `login`, `logout`, `signup`, `about`, `jobs`, `download`, `bookmarks`, `lists`, `communities`, `premium`, `hashtag`, `intent`. bird failing on a profile is `failed` (FxTwitter sometimes says 'no profile' for an account that exists), so the other routes still run.
-3. **plain**, first, when the URL looks like text already (path ends in `.md`, `.txt`, `.json`, `.xml`, `.csv`, `.yaml`, `.yml`, or the host is `raw.githubusercontent.com`). The request sends `Accept: text/markdown, text/plain;q=0.9, */*;q=0.5`. When the answer's content type is markdown, plain text or JSON, it is the page and no other route runs.
-4. **tinyfish** fetch.
-5. **exa** contents.
-6. **firecrawl** scrape as markdown.
-7. **firecrawl** scrape with the stealth proxy, only when an earlier route was **blocked**.
-8. **browser**.
-9. **plain** with the HTML reduced to text (drop script, style, nav, header and footer elements, then tags; keep link targets), last, so a person with no key and no browser still gets something.
+2. **plain**, first, when the URL looks like text already (path ends in `.md`, `.txt`, `.json`, `.xml`, `.csv`, `.yaml`, `.yml`, or the host is `raw.githubusercontent.com`). The request sends `Accept: text/markdown, text/plain;q=0.9, */*;q=0.5`. When the answer's content type is markdown, plain text or JSON, it is the page and no other route runs.
+3. **The profile's fetch order** for the URL's kind. Default for a page: tinyfish, scrapling, firecrawl (then firecrawl with the stealth proxy, only when an earlier route was **blocked**), exa, monid, browser. An X status or profile link: bird, browse-x, tinyfish, scrapling, monid (bird and browse-x serve X links only; a profile link is `x.com/<handle>` or `twitter.com/<handle>`, one path segment of 1 to 15 letters, digits or `_`, except the page names bird lists — `home`, `explore`, `search`, `notifications`, `messages`, `settings`, `i`, `compose` — and `tos`, `privacy`, `login`, `logout`, `signup`, `about`, `jobs`, `download`, `bookmarks`, `lists`, `communities`, `premium`, `hashtag`, `intent`; bird failing on a profile is `failed`, so the other routes still run). A PDF: tinyfish, exa, firecrawl, monid. Why this order: in the replay TinyFish read 70% of 40 URLs, and Scrapling (free, 1 s) rescued 9 of the 12 TinyFish failures; bird and every non-browser route read X posts, Exa read none.
+4. **plain** with the HTML reduced to text (drop script, style, nav, header and footer elements, then tags; keep link targets), last, so a person with no key and no browser still gets something. Not for a PDF.
 
-A route that is not configured is left out of the list.
+A provider that is not set up is not run: `skipped=N` after `tried=` counts the providers of the plan left out, and `web providers` names them.
 
 ### Route order with --wait MS
 
@@ -96,7 +142,7 @@ A route that is not configured is left out of the list.
 3. **firecrawl** scrape with `waitFor: MS` and the stealth proxy, only when an earlier route was **blocked**.
 4. **browser**: open, `agent-browser wait MS`, then read the text.
 
-bird, plain, tinyfish, exa and plain-html are left out. When neither firecrawl nor browser is configured, the status is `failed` with `reason=wait-needs-firecrawl-or-browser` and no route is tried. The wait counts inside the route's 60 s; the 150 s per URL stay.
+Every other route is left out; the order is the profile's general fetch order (not a kind's). When neither firecrawl nor browser is set up, the status is `failed` with `reason=wait-needs-firecrawl-or-browser` and no route is tried. The wait counts inside the route's 60 s; the 150 s per URL stay.
 
 Cache with --wait: a saved page answers a `--wait MS` call only when it was read with a wait of at least MS. A page read with a wait answers a call without `--wait`. A page read with `--wait` replaces a saved copy that had a shorter wait or none.
 
@@ -104,8 +150,8 @@ Cache with --wait: a saved page answers a `--wait MS` call only when it was read
 
 | Outcome | When | Next |
 |---|---|---|
-| ok | 2xx and at least 500 characters of text, or at least 1 character for a text-like URL from step 3 or for bird; never for plain (step 9) on x.com or twitter.com, which serves plain HTTP only a script shell: that answer is `blocked` with detail `x-shell` | stop, print |
-| blocked | 401, 403, 429, a challenge page (the text holds "Just a moment", "cf-chl", "Enable JavaScript and cookies", "Access denied" or "captcha" and is under 3,000 characters), or 2xx with under 500 characters of text | next route |
+| ok | 2xx and at least 500 characters of text, or at least 1 character for a text-like URL from step 3 or for a bird- or browse-x-type provider (one post); never for plain (step 9) on x.com or twitter.com, which serves plain HTTP only a script shell: that answer is `blocked` with detail `x-shell` | stop, print |
+| blocked | 401, 403, 429, a challenge page (the text holds "Just a moment", "cf-chl", "Enable JavaScript and cookies", "Access denied" or "captcha" and is under 3,000 characters; or, at any length, a title or first line that is the interstitial heading itself: "Just a moment...", "Attention required! \| Cloudflare", "Verify you are human"), or 2xx with under 500 characters of text | next route |
 | missing | 404 or 410 | stop: the page does not exist. Print status `missing`. No other route runs |
 | failed | 5xx, 402, a timeout, a network error, a provider error, an error thrown inside the route (`route-exception`), a 2xx answer whose content type is not text, markdown, JSON, XML or HTML (`not-text`; a PDF keeps its own route) | next route |
 
@@ -129,7 +175,7 @@ This is the one lifecycle of the command. Write it as an XState 5 machine: one t
 - `--grep PATTERN` (a JavaScript regular expression, case-insensitive) prints only matching lines with 2 lines of context, and the header gains `matches=<k>`. When no line matches, the pattern is tried once more across line breaks: on each run of 3 adjacent non-empty lines (blank lines skipped) with every run of whitespace made one space, a match starting in the first of them, so a phrase split by a hard wrap (SEC filings are saved that way) is found. Each such match prints with 100 characters of context on both sides (about 2 non-empty lines: the median non-empty line in 194 cached pages is 51 characters), groups split by `--` as for lines, after the line `[no line matched; these matches cross line breaks (whitespace joined to one space)]`; `matches=` counts the matches shown. When any line matches, the output is the line form alone. When the pattern as a regular expression matches nothing in either form, or is not a valid regular expression (not a usage error), it is read once more as plain text, case-insensitive, by line and then across line breaks, and the output starts with `[no regular-expression match; the pattern was read as plain text]`, so `--grep 'between $70'` finds "between $70.00"; `matches=0` means the plain text is not in the page either. Output past `--max-chars` is cut with a line that gives the match count and says to narrow the pattern. Zero matches is exit 0 with `matches=0` and the page's size in the header, so "no match" and "no page" look different.
 - A cache hit prints `via=cache(<provider that first read it>)`.
 - Status `blocked`, `missing` or `failed`: the header line alone, with `tried=` listing every route and its outcome. For `blocked` add one line: `Every route was tried. Record this source as blocked, with the tried list.`
-- The whole page is always written to `<cache dir>/<sha1 of the URL>.md`, with the header line as its first line. Cache dir: `$WEB_CACHE_DIR`, else `$TMPDIR/web-cache`, else `/tmp/web-cache`. A page that was not ok is not cached. The file is written to a temp file in the same folder and renamed over the target, so a reader never sees half a page. When the cache cannot be written the page is still printed, and the header has no `file=`.
+- The whole page is always written to `<cache dir>/<sha1 of the URL>.md`, with the header line as its first line. Cache dir: `$WEB_CACHE_DIR`, else `web-cache` in `$TMPDIR` (or `%TEMP%`, `%TMP%`), else in the OS temp folder. A page that was not ok is not cached. The file is written to a temp file in the same folder and renamed over the target, so a reader never sees half a page. When the cache cannot be written the page is still printed, and the header has no `file=`.
 
 ### Exit code
 
@@ -137,7 +183,11 @@ This is the one lifecycle of the command. Write it as an XState 5 machine: one t
 
 ## providers
 
-Prints one line per provider: name, configured or not and why not (the variable or the program that is missing), and what it serves. Then the search order and the fetch order that result. Key values are never printed, only the count of keys.
+`web providers [--profile P] [--json]` prints the settings path (and whether it was found), the profile, one line per provider (ready or not set up and why: the variable or the program that is missing; how many keys and whether they take turns; a warning for a literal key), the search order, the fetch order, the order per kind (names not set up in brackets with the reason), and a `missing:` line. Key values are never printed, only the count of keys.
+
+## retraction
+
+`web retraction <doi>... [--json]` asks Crossref for the notices that update each DOI (`/works?filter=updates:<doi>`, which covers the Retraction Watch data Crossref holds since 2023) and prints `# web retraction doi=<doi> status=retracted|notice|none|not-found|error <notice type, notice DOI, date; ...>`. `retracted` when a notice is a retraction, withdrawal or removal; `notice` for corrections and expressions of concern. A subcommand, not a search flag: its input is a DOI list, not a query, its answer is a status per DOI, and a reader runs it on the papers it cites, after the search. Every notice page is read to the end (cursor, 100 a page, at most 10 pages); a failed, throttled or malformed answer on any page or on the work lookup is `status=error`, never `none`, and exits 1. Conclusive only on positive evidence: the notices read must reach Crossref's `total-results` (a full page without a new cursor, or a short page below the total, is an error), every notice must name this DOI in `update-to` with a type and its own DOI (and a well-formed date when it has one), and `none` needs a work record whose DOI is this DOI. With crossref turned off in the settings the command sends nothing and exits 1.
 
 ## check
 
@@ -206,7 +256,7 @@ One JSON document on stdout with the same facts as the text form (for search: pr
 
 ## Out of scope
 
-Crawl, map, structured extract, Exa similar and answer, key health stored between calls, PDF text extraction (send a `.pdf` URL to firecrawl first, then tinyfish; when neither is configured the status is `failed` with `reason=pdf-needs-firecrawl-or-tinyfish`).
+Crawl, map, structured extract, Exa similar and answer, key health stored between calls, PDF text extraction of our own (a `.pdf` URL goes to the profile's pdf order, default tinyfish, exa, firecrawl, monid; when none of them is set up the status is `failed` with `reason=pdf-needs-firecrawl-or-tinyfish`). X search beyond one page per call.
 
 ## Known limits
 
@@ -221,6 +271,9 @@ Crawl, map, structured extract, Exa similar and answer, key health stored betwee
 - check rule c treats "not read end to end" as open work; a report that read a page in part by grep must say what it read, not that it did not read the page.
 - The cross-line --grep pass runs on 3 adjacent non-empty lines at a time, so `^` and `$` mean the start and end of that stretch, a match must start in its first line and end within it (a phrase longer than about two lines is not found), and a pattern that needs a line break (`\n`) never matches. A page whose single lines are huge (minified text) still costs as much as the line pass does on those lines.
 - A page that formats dates in the browser can show a date one day early through Firecrawl (`--wait`, stealth): the renderer runs in another time zone. Seen 2026-12-02 on the ADGM register entry of eToro (ME) Ltd: five "Effective Date" cells read 15 Oct 2023 through Firecrawl and 16 Oct 2023 through TinyFish and in the page's own HTML. Take a date from a read without `--wait` when that read shows the field.
+- bird search needs an X login in a browser on this machine (it reads the cookies); without one it answers `no-login` and browse-x is tried. browse-x search depends on mdfromx.com, which answered 503 (search unavailable upstream) on 2026-12-18.
+- After a 429 without Retry-After there is no built-in wait except arXiv's documented 3 s; `retryAfterDefault` in the settings sets one.
+- Windows: `web.cmd` and the paths (OS temp and config folders, `path.join`) are built for it; no test ran on Windows.
 - Exa's `highlights.maxCharacters` is not a hard bound either (a 403-character highlight came back with `maxCharacters: 300`); the snippet is cut at 300 characters locally.
 
 ## Proof

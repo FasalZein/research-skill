@@ -110,7 +110,7 @@ test("saved copy: any fragment form fetched answers any fragment form cited; the
     const fetched = tc.draw(gs.arrays(gs.sampledFrom(frags), { minSize: 1, maxSize: 3, unique: true }), "fetched");
     const cited = tc.draw(gs.sampledFrom(frags), "cited");
     fetched.forEach((fr, i) => {
-      const f = cp(env, base + fr);
+      const f = cp(env, base + fr)!;
       writeFileSync(f, "# web fetch status=ok url=" + base + fr + " via=plain chars=1/1 truncated=no title=\"x\"\npage " + i + "\n");
       utimesSync(f, new Date(1e12 + i * 1000), new Date(1e12 + i * 1000));
     });

@@ -18,7 +18,7 @@ async function run(f: ReturnType<typeof fakeDeps>, args: string[]) {
 
 describe("route order", () => {
   test("step 1: a page read less than 60 minutes ago comes from the cache; --no-cache skips it", async () => {
-    const f = fakeDeps({ env: { TINYFISH_API_KEY: "k1" }, on: (c) => (host(c.url) === "api.fetch.tinyfish.ai" ? fixture("tinyfish-fetch") : "network") });
+    const f = fakeDeps({ env: { TINYFISH_API_KEY: "k1-test-key" }, on: (c) => (host(c.url) === "api.fetch.tinyfish.ai" ? fixture("tinyfish-fetch") : "network") });
     const first = await run(f, [PAGE]);
     expect(first.header).toContain("via=tinyfish");
     f.deps.now = () => Date.now() + 59 * 60 * 1000;
@@ -29,7 +29,7 @@ describe("route order", () => {
     expect(f.calls.length).toBe(2);
   });
   test("step 1: a cache file older than 60 minutes is not used", async () => {
-    const f = fakeDeps({ env: { TINYFISH_API_KEY: "k1" }, on: () => fixture("tinyfish-fetch") });
+    const f = fakeDeps({ env: { TINYFISH_API_KEY: "k1-test-key" }, on: () => fixture("tinyfish-fetch") });
     const first = await run(f, [PAGE]);
     expect(first.header).toContain("via=tinyfish");
     f.deps.now = () => Date.now() + 61 * 60 * 1000;
@@ -68,7 +68,7 @@ describe("route order", () => {
       const f = fakeDeps({ on: () => text(shell) });
       const r = await run(f, ["https://x.com/jarredsumner"]);
       expect(f.execs).toEqual([]);
-      expect(r.header).toMatch(/^# web fetch status=blocked url=https:\/\/x\.com\/jarredsumner tried=plain-html:x-shell$/);
+      expect(r.header).toMatch(/^# web fetch status=blocked url=https:\/\/x\.com\/jarredsumner tried=plain-html:x-shell skipped=5$/);
       expect(r.code).toBe(1);
       // The same page on another host is still judged by length.
       const g = fakeDeps({ on: () => text(shell) });
@@ -91,29 +91,29 @@ describe("route order", () => {
     expect(f.calls[0]!.headers.accept).toBe("text/markdown, text/plain;q=0.9, */*;q=0.5");
   });
   test("step 3: an HTML answer to a .md URL is not the page; the next route runs", async () => {
-    const f = fakeDeps({ env: { TINYFISH_API_KEY: "k" }, on: (c) => (host(c.url) === "api.fetch.tinyfish.ai" ? fixture("tinyfish-fetch") : text(LONG_HTML)) });
+    const f = fakeDeps({ env: { TINYFISH_API_KEY: "k-test-key" }, on: (c) => (host(c.url) === "api.fetch.tinyfish.ai" ? fixture("tinyfish-fetch") : text(LONG_HTML)) });
     const r = await run(f, ["https://example.com/doc.md"]);
     expect(r.header).toContain("via=tinyfish tried=plain:not-text");
   });
-  test("steps 4-6: tinyfish, then exa, then firecrawl, each from its recorded answer", async () => {
+  test("default order: tinyfish, then firecrawl (scrapling not set up), then exa, each from its recorded answer", async () => {
     const order: string[] = [];
     const f = fakeDeps({
       env: KEYS,
       on: (c) => {
         order.push(host(c.url));
         if (host(c.url) === "api.fetch.tinyfish.ai") return new Response("", { status: 500 });
-        if (host(c.url) === "api.exa.ai") return new Response("", { status: 503 });
-        if (host(c.url) === "api.firecrawl.dev") return fixture("firecrawl-scrape");
+        if (host(c.url) === "api.firecrawl.dev") return new Response("", { status: 503 });
+        if (host(c.url) === "api.exa.ai") return fixture("exa-contents");
         return "network";
       },
     });
     const r = await run(f, [PAGE]);
-    expect(order).toEqual(["api.fetch.tinyfish.ai", "api.exa.ai", "api.firecrawl.dev"]);
-    expect(r.header).toContain("via=firecrawl tried=tinyfish:provider-http500,exa:provider-http503");
-    expect(r.header).toContain('title="Setup | Stately"');
+    expect(order).toEqual(["api.fetch.tinyfish.ai", "api.firecrawl.dev", "api.exa.ai"]);
+    expect(r.header).toContain("via=exa tried=tinyfish:provider-http500,firecrawl:provider-http503 skipped=3");
+    expect(r.header).toContain('title="Setup (/docs/xstate/v5/setup)"');
   });
   test("step 5: exa contents answer is the page", async () => {
-    const f = fakeDeps({ env: { EXA_API_KEY: "e" }, on: (c) => (host(c.url) === "api.exa.ai" ? fixture("exa-contents") : "network") });
+    const f = fakeDeps({ env: { EXA_API_KEY: "e-test-key" }, on: (c) => (host(c.url) === "api.exa.ai" ? fixture("exa-contents") : "network") });
     const r = await run(f, [PAGE]);
     expect(r.header).toContain("via=exa");
     expect(f.calls[0]!.body).toEqual({ urls: [PAGE], text: true });
@@ -121,7 +121,7 @@ describe("route order", () => {
   test("step 7: stealth runs only after a blocked route, and sends proxy stealth", async () => {
     const bodies: unknown[] = [];
     const f = fakeDeps({
-      env: { FIRECRAWL_API_KEY: "f" },
+      env: { FIRECRAWL_API_KEY: "f-test-key" },
       on: (c) => {
         if (host(c.url) !== "api.firecrawl.dev") return "network";
         bodies.push(c.body);
@@ -133,7 +133,7 @@ describe("route order", () => {
     expect((bodies[1] as { proxy: string }).proxy).toBe("stealth");
   });
   test("step 7: no stealth when the earlier route failed rather than blocked", async () => {
-    const f = fakeDeps({ env: { FIRECRAWL_API_KEY: "f" }, on: (c) => (host(c.url) === "api.firecrawl.dev" ? new Response("", { status: 500 }) : text(LONG_HTML)) });
+    const f = fakeDeps({ env: { FIRECRAWL_API_KEY: "f-test-key" }, on: (c) => (host(c.url) === "api.firecrawl.dev" ? new Response("", { status: 500 }) : text(LONG_HTML)) });
     const r = await run(f, [PAGE]);
     expect(r.header).toContain("tried=firecrawl:provider-http500 ");
     expect(f.calls.filter((c) => host(c.url) === "api.firecrawl.dev").length).toBe(1);
@@ -156,7 +156,7 @@ describe("route order", () => {
   test("step 9: with no key and no browser, plain GET reduces HTML to text and keeps link targets", async () => {
     const f = fakeDeps({ on: () => text(LONG_HTML) });
     const r = await run(f, [PAGE]);
-    expect(r.header).toContain('via=plain-html tried=- chars=');
+    expect(r.header).toContain('via=plain-html tried=- skipped=6 chars=');
     expect(r.header).toContain('title="Long page"');
     expect(r.all()).toContain("a link (https://example.org/x)");
     expect(r.all()).not.toContain("menu");
@@ -168,41 +168,40 @@ describe("outcomes end to end", () => {
     const f = fakeDeps({ env: KEYS, programs: ["agent-browser"], on: (c) => (host(c.url) === "api.fetch.tinyfish.ai" ? fixture("tinyfish-fetch-404") : fixture("exa-contents")) });
     const r = await run(f, [PAGE]);
     expect(r.code).toBe(1);
-    expect(r.out.join("\n")).toBe(`# web fetch status=missing url=${PAGE} tried=tinyfish:404`);
+    expect(r.out.join("\n")).toBe(`# web fetch status=missing url=${PAGE} tried=tinyfish:404 skipped=2`);
     expect(f.calls.length).toBe(1);
   });
   test("recorded exa and firecrawl 404 answers are missing", async () => {
-    const e = fakeDeps({ env: { EXA_API_KEY: "e" }, on: (c) => (host(c.url) === "api.exa.ai" ? fixture("exa-contents-404") : "network") });
-    expect((await run(e, [PAGE])).header).toBe(`# web fetch status=missing url=${PAGE} tried=exa:404`);
-    const fc = fakeDeps({ env: { FIRECRAWL_API_KEY: "f" }, on: (c) => (host(c.url) === "api.firecrawl.dev" ? fixture("firecrawl-scrape-404") : "network") });
-    expect((await run(fc, [PAGE])).header).toBe(`# web fetch status=missing url=${PAGE} tried=firecrawl:404`);
+    const e = fakeDeps({ env: { EXA_API_KEY: "e-test-key" }, on: (c) => (host(c.url) === "api.exa.ai" ? fixture("exa-contents-404") : "network") });
+    expect((await run(e, [PAGE])).header).toBe(`# web fetch status=missing url=${PAGE} tried=exa:404 skipped=5`);
+    const fc = fakeDeps({ env: { FIRECRAWL_API_KEY: "f-test-key" }, on: (c) => (host(c.url) === "api.firecrawl.dev" ? fixture("firecrawl-scrape-404") : "network") });
+    expect((await run(fc, [PAGE])).header).toBe(`# web fetch status=missing url=${PAGE} tried=firecrawl:404 skipped=5`);
   });
   test("every route blocked: status blocked, full tried list, the record-as-blocked line, nothing cached", async () => {
     const f = fakeDeps({ env: KEYS, on: (c) => (c.url.startsWith(PAGE) ? text("", 403) : new Response("", { status: 429 })) });
     const r = await run(f, [PAGE]);
     expect(r.code).toBe(1);
     expect(r.out).toEqual([
-      `# web fetch status=blocked url=${PAGE} tried=tinyfish:provider-http429,exa:provider-http429,firecrawl:provider-http429,plain-html:403\nEvery route was tried. Record this source as blocked, with the tried list.`,
+      `# web fetch status=blocked url=${PAGE} tried=tinyfish:provider-http429,firecrawl:provider-http429,exa:provider-http429,plain-html:403 skipped=3\nEvery route was tried. Record this source as blocked, with the tried list.`,
     ]);
   });
   test("all routes failed: status failed", async () => {
     const f = fakeDeps({ on: () => "network" });
     const r = await run(f, [PAGE]);
-    expect(r.header).toBe(`# web fetch status=failed url=${PAGE} tried=plain-html:network`);
+    expect(r.header).toBe(`# web fetch status=failed url=${PAGE} tried=plain-html:network skipped=6`);
   });
-  test("a PDF goes to firecrawl then tinyfish; with neither, failed with the reason", async () => {
+  test("a PDF goes to tinyfish, exa, then firecrawl (default pdf order); with none set up, failed with the reason", async () => {
     const f = fakeDeps({ programs: ["agent-browser"], on: () => text("%PDF", 200, "application/pdf") });
     const r = await run(f, ["https://example.com/paper.pdf"]);
-    expect(r.header).toBe("# web fetch status=failed url=https://example.com/paper.pdf tried=- reason=pdf-needs-firecrawl-or-tinyfish");
-    const g = fakeDeps({ env: KEYS, on: (c) => (host(c.url) === "api.firecrawl.dev" ? new Response("", { status: 500 }) : fixture("tinyfish-fetch")) });
-    expect((await run(g, ["https://example.com/paper.pdf"])).header).toContain("via=tinyfish tried=firecrawl:provider-http500");
+    expect(r.header).toBe("# web fetch status=failed url=https://example.com/paper.pdf tried=- skipped=4 reason=pdf-needs-firecrawl-or-tinyfish");
+    const g = fakeDeps({ env: KEYS, on: (c) => (host(c.url) === "api.firecrawl.dev" ? fixture("firecrawl-scrape") : new Response("", { status: 500 })) });
+    expect((await run(g, ["https://example.com/paper.pdf"])).header).toContain("via=firecrawl tried=tinyfish:provider-http500,exa:provider-http500 skipped=1");
   });
-  test("401 on the first key retries once with another key, then the provider counts as failed", async () => {
+  test("401 on the first key goes on to the next key until every key was tried, then the provider counts as failed", async () => {
     const seen: string[] = [];
-    const f = fakeDeps({ env: { EXA_API_KEY: "kA,kB,kC" }, on: (c) => { if (host(c.url) === "api.exa.ai") { seen.push(c.headers["x-api-key"]!); return new Response("", { status: 401 }); } return text(LONG_HTML); } });
+    const f = fakeDeps({ env: { EXA_API_KEY: "kA-test-key,kB-test-key,kC-test-key" }, on: (c) => { if (host(c.url) === "api.exa.ai") { seen.push(c.headers["x-api-key"]!); return new Response("", { status: 401 }); } return text(LONG_HTML); } });
     const r = await run(f, [PAGE]);
-    expect(seen.length).toBe(2);
-    expect(new Set(seen).size).toBe(2);
+    expect(seen).toEqual(["kA-test-key", "kB-test-key", "kC-test-key"]);
     expect(r.header).toContain("tried=exa:provider-http401");
   });
 });
@@ -253,7 +252,7 @@ describe("output", () => {
     const SEC = "https://www.sec.gov/Archives/edgar/data/2130357/000162828026072484/anthropicpbc-sx1ax2.htm";
     const f = fakeDeps(); // no network: the page comes from the cache, as in the runs
     mkdirSync(f.cache, { recursive: true });
-    writeFileSync(cachePath(f.deps.env, SEC), `# web fetch status=ok url=${SEC} via=firecrawl tried=- chars=1/1 truncated=no title="S-1/A"\n${fixtureText("sec-sx1ax2-wrapped.txt")}`);
+    writeFileSync(cachePath(f.deps.env, SEC)!, `# web fetch status=ok url=${SEC} via=firecrawl tried=- chars=1/1 truncated=no title="S-1/A"\n${fixtureText("sec-sx1ax2-wrapped.txt")}`);
     const r = await run(f, [SEC, "--grep", "will be between"]);
     expect(r.code).toBe(0);
     expect(r.header).toContain("via=cache(firecrawl)");
@@ -273,7 +272,7 @@ describe("output", () => {
     const sec = () => {
       const f = fakeDeps();
       mkdirSync(f.cache, { recursive: true });
-      writeFileSync(cachePath(f.deps.env, SEC), `# web fetch status=ok url=${SEC} via=firecrawl tried=- chars=1/1 truncated=no title="S-1/A"\n${fixtureText("sec-sx1ax2-wrapped.txt")}`);
+      writeFileSync(cachePath(f.deps.env, SEC)!, `# web fetch status=ok url=${SEC} via=firecrawl tried=- chars=1/1 truncated=no title="S-1/A"\n${fixtureText("sec-sx1ax2-wrapped.txt")}`);
       return f;
     };
     const body = (r: { out: string[] }) => r.out[0]!.split("\n").slice(1);
@@ -366,7 +365,9 @@ describe("output", () => {
     const r = await run(f, [PAGE, "--json"]);
     expect(r.out.length).toBe(1);
     const doc = JSON.parse(r.out[0]!);
-    expect(doc.results[0]).toMatchObject({ url: PAGE, status: "ok", via: "plain-html", tried: [], truncated: false, matches: null });
+    expect(doc.results[0]).toMatchObject({ url: PAGE, status: "ok", via: "plain-html", truncated: false, matches: null });
+    // Providers not set up are in tried with no-key / no-tool; nothing that ran failed.
+    expect(doc.results[0].tried.every((t: { detail: string }) => ["no-key", "no-tool"].includes(t.detail))).toBe(true);
   });
   test("no key is printed, also not in errors or --json", async () => {
     const f = fakeDeps({ env: KEYS, on: (c) => json({ echo: JSON.stringify(c.headers) }) });

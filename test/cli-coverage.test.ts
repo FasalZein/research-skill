@@ -2,6 +2,7 @@
 // providers output, unreadable inputs, entity decoding, odd provider and bird answers.
 import { expect, test } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { main } from "../src/web/cli.ts";
 import { cacheDir, grepWrapped } from "../src/web/fetch.ts";
@@ -37,30 +38,32 @@ test("providers takes no arguments", async () => {
 });
 
 test("providers names keys, tools and both orders, as text and as JSON", async () => {
-  const f = fakeDeps({ env: { ...KEYS, EXA_API_KEY: "a,b" }, programs: ["agent-browser", "bird"] });
+  const f = fakeDeps({ env: { ...KEYS, EXA_API_KEY: "a-test-key,b-test-key" }, programs: ["agent-browser", "bird"] });
   const t = await web(f, "providers");
   expect(t.code).toBe(0);
-  expect(t.out).toContain("exa        configured      2 keys in EXA_API_KEY");
-  expect(t.out).toContain("tinyfish   configured      1 key in TINYFISH_API_KEY");
-  expect(t.out).toContain("browser    configured      agent-browser on PATH");
-  expect(t.out).toContain("search order: exa > tinyfish > firecrawl");
-  expect(t.out).toContain("bird(X status or profile link)");
-  expect(t.out).toContain("firecrawl-stealth(after a block)");
+  expect(t.out).toContain("exa              ready       search, fetch   2 keys (taken in turn)");
+  expect(t.out).toContain("tinyfish         ready       search, fetch   1 key");
+  expect(t.out).toContain("browser          ready       fetch           ready");
+  expect(t.out).toContain("search order: exa > (monid: no-tool) > tinyfish");
+  expect(t.out).toContain("kind x: search bird > (browse-x: no-tool); fetch bird > (browse-x: no-tool) > tinyfish");
+  expect(t.out).toContain("kind papers: search openalex > arxiv > semanticscholar > exa");
+  expect(t.out).toContain("firecrawl > firecrawl-stealth > exa > (monid: no-tool) > browser");
+  expect(t.out).toContain("missing: monid, monid-tinyfish, scrapling, browse-x, alphaxiv");
   expect(t.out).not.toContain("a,b");
   const j = await web(f, "providers", "--json");
   const parsed = JSON.parse(j.out) as { providers: Array<{ name: string; configured: boolean }>; searchOrder: string[]; fetchOrder: string[] };
-  expect(parsed.providers.map((p) => p.name)).toEqual(["exa", "tinyfish", "firecrawl", "plain", "browser", "bird"]);
-  expect(parsed.providers.every((p) => p.configured)).toBe(true);
+  expect(parsed.providers.map((p) => p.name)).toEqual(["exa", "tinyfish", "firecrawl", "monid", "monid-tinyfish", "scrapling", "browser", "bird", "browse-x", "semanticscholar", "openalex", "arxiv", "alphaxiv", "crossref"]);
+  expect(parsed.providers.filter((p) => p.configured).map((p) => p.name)).toEqual(["exa", "tinyfish", "firecrawl", "browser", "bird", "semanticscholar", "openalex", "arxiv", "crossref"]);
   expect(parsed.fetchOrder[0]).toBe("cache");
   const none = await web(fakeDeps(), "providers");
-  expect(none.out).toContain("search order: none (no search key set)");
-  expect(none.out).toContain("bird       not configured  bird not on PATH");
+  expect(none.out).toContain("search order: (exa: no-key) > (monid: no-tool) > (tinyfish: no-key)");
+  expect(none.out).toContain("bird             not set up  search, fetch   bird not on PATH");
 });
 
 test("search with a --provider whose key is not set exits 1 and names the variable", async () => {
-  const r = await web(fakeDeps({ env: { TINYFISH_API_KEY: "t" } }), "search", "q", "--provider", "exa");
+  const r = await web(fakeDeps({ env: { TINYFISH_API_KEY: "t-test-key" } }), "search", "q", "--provider", "exa");
   expect(r.code).toBe(1);
-  expect(r.err).toContain("--provider exa is not configured (EXA_API_KEY not set)");
+  expect(r.err).toContain("--provider exa is not configured (no key: $EXA_API_KEY not set)");
 });
 
 test("fetch refuses a string that is no URL at all", async () => {
@@ -97,10 +100,13 @@ test("check reads a percent-escaped local source by its decoded path, and an unr
   expect(r.code).toBe(1);
 });
 
-test("cache folder: WEB_CACHE_DIR, else TMPDIR/web-cache, else /tmp/web-cache", () => {
+test("cache folder: WEB_CACHE_DIR, else TMPDIR (TEMP, TMP)/web-cache, else the OS temp folder", () => {
   expect(cacheDir({ WEB_CACHE_DIR: "/x" })).toBe("/x");
   expect(cacheDir({ TMPDIR: "/t" })).toBe("/t/web-cache");
-  expect(cacheDir({})).toBe("/tmp/web-cache");
+  expect(cacheDir({ TEMP: "/abs/temp" })).toBe(join("/abs/temp", "web-cache"));
+  // A relative variable is no temp folder: the next one (or the OS folder) is used, never the working directory.
+  expect(cacheDir({ TMPDIR: "relative", TEMP: "/abs/temp" })).toBe(join("/abs/temp", "web-cache"));
+  expect(cacheDir({})).toBe(join(tmpdir(), "web-cache"));
 });
 
 test("entities: numeric ones become characters, unknown named ones stay as written", () => {
@@ -120,7 +126,7 @@ test("a provider answer that is not JSON is an error, not a page", async () => {
 test("bird: a status bird reports as not found is missing; any other failure is an error", async () => {
   const nf = fakeDeps({ exec: () => ({ code: 1, stdout: "", stderr: "Tweet not found", timedOut: false }) });
   expect(await fetchBird(nf.deps, "https://x.com/a/status/1")).toEqual({ kind: "page", status: 404, text: "", title: "" });
-  const other = fakeDeps({ exec: () => ({ code: 1, stdout: "", stderr: "rate limited", timedOut: false }) });
+  const other = fakeDeps({ exec: () => ({ code: 1, stdout: "", stderr: "boom", timedOut: false }) });
   expect(await fetchBird(other.deps, "https://x.com/a/status/1")).toEqual({ kind: "error", detail: "bird-error" });
 });
 

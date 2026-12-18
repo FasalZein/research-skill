@@ -50,17 +50,19 @@ async function webIn(bin: string, extra: Record<string, string>, ...args: string
 test("web providers lists every provider and the orders", async () => {
   const r = await web("providers");
   expect(r.code).toBe(0);
-  expect(r.out).toContain("exa        not configured  EXA_API_KEY not set");
-  expect(r.out).toContain("browser    not configured  agent-browser not on PATH");
-  expect(r.out).toContain("search order: none");
-  expect(r.out).toContain("fetch order: cache > plain(text-like URL) > plain-html");
+  expect(r.out).toContain(`settings: ${join(tmpdir(), ".config", "research-skill", "settings.json")} (not found: defaults apply), profile research`);
+  expect(r.out).toContain("exa              not set up  search, fetch   no key: $EXA_API_KEY not set");
+  expect(r.out).toContain("browser          not set up  fetch           agent-browser not on PATH");
+  expect(r.out).toContain("search order: (exa: no-key) > (monid: no-tool) > (tinyfish: no-key)");
+  expect(r.out).toContain("fetch order: cache > (tinyfish: no-key) > (scrapling: no-tool) > (firecrawl: no-key) > (exa: no-key) > (monid: no-tool) > (browser: no-tool) > plain-html");
+  expect(r.out).toContain("missing: exa, tinyfish, firecrawl, monid, monid-tinyfish, scrapling, browser, bird, browse-x");
 });
 
 test("fetch: a 403 on the first route, the page from the second; then a cache hit; then --grep on a cut page", async () => {
   const url = `http://127.0.0.1:${server.port}/doc.md`;
   const a = await web("fetch", url, "--max-chars", "200");
   expect(a.code).toBe(0);
-  expect(a.out.split("\n")[0]).toMatch(/^# web fetch status=ok url=\S+ via=plain-html tried=plain:403 chars=200\/\d+ truncated=yes title="Local" file=/);
+  expect(a.out.split("\n")[0]).toMatch(/^# web fetch status=ok url=\S+ via=plain-html tried=plain:403 skipped=6 chars=200\/\d+ truncated=yes title="Local" file=/);
   const b = await web("fetch", url);
   expect(b.out.split("\n")[0]).toContain("via=cache(plain-html)");
   expect(hits["/doc.md"]).toBe(2);
@@ -113,7 +115,7 @@ test("check: open items and the closing text, exit 1; a closed report, exit 0", 
 test("an unknown option exits 2 and prints the accepted list", async () => {
   const r = await web("fetch", "http://127.0.0.1/", "--max");
   expect(r.code).toBe(2);
-  expect(r.err).toContain("Accepted: --max-chars --grep --full --no-cache --wait --json");
+  expect(r.err).toContain("Accepted: --max-chars --grep --full --no-cache --wait --profile --json");
 });
 
 // Review of ddcf3df, items 1-4 and 7, through the launcher.
@@ -147,7 +149,7 @@ test("1: a page with an entity above U+10FFFF does not stop the call; every URL 
 test("2: with a browser on PATH, a 404 page ends as missing, not ok via=browser", async () => {
   const url = `http://127.0.0.1:${server.port}/notfound`;
   const r = await webIn(stubBin, {}, "fetch", "--no-cache", url);
-  expect(r.out.trim()).toBe(`# web fetch status=missing url=${url} tried=browser:404`);
+  expect(r.out.trim()).toBe(`# web fetch status=missing url=${url} tried=browser:404 skipped=5`);
   expect(r.code).toBe(1);
 });
 
@@ -166,7 +168,7 @@ test("3: a read-only cache file is replaced by rename, not written in place", as
 test("4: an image answer is failed with reason not-text", async () => {
   const url = `http://127.0.0.1:${server.port}/png`;
   const r = await web("fetch", "--no-cache", url);
-  expect(r.out.trim()).toBe(`# web fetch status=failed url=${url} tried=plain-html:not-text`);
+  expect(r.out.trim()).toBe(`# web fetch status=failed url=${url} tried=plain-html:not-text skipped=6`);
   expect(r.code).toBe(1);
 });
 

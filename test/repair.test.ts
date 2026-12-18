@@ -40,7 +40,7 @@ describe("2: the browser route does not turn a 404 into ok", () => {
         exec: (_p, a) => ({ code: 0, stdout: a.includes("body") ? "Page not found ".repeat(200) : "404 Not Found", stderr: "", timedOut: false }) });
       const r = await run(f, [PAGE]);
       expect(r.code).toBe(1);
-      expect(r.header).toBe(`# web fetch status=missing url=${PAGE} tried=browser:${status}`);
+      expect(r.header).toBe(`# web fetch status=missing url=${PAGE} tried=browser:${status} skipped=5`);
       expect(f.execs.length).toBe(0);
     }
   });
@@ -70,7 +70,7 @@ describe("4: a non-text answer is not a page", () => {
     const f = fakeDeps({ on: () => png });
     const r = await run(f, ["https://example.com/picture"]);
     expect(r.code).toBe(1);
-    expect(r.header).toBe("# web fetch status=failed url=https://example.com/picture tried=plain-html:not-text");
+    expect(r.header).toBe("# web fetch status=failed url=https://example.com/picture tried=plain-html:not-text skipped=6");
     expect(readdirSync(f.cache)).toEqual([]);
   });
 });
@@ -78,13 +78,13 @@ describe("4: a non-text answer is not a page", () => {
 describe("5: a paid route that timed out is not tried again", () => {
   test("blocked first, then a firecrawl timeout: firecrawl-stealth never runs", async () => {
     const fc: unknown[] = [];
-    const f = fakeDeps({ env: { FIRECRAWL_API_KEY: "f" }, on: (c) => {
+    const f = fakeDeps({ env: { FIRECRAWL_API_KEY: "f-test-key" }, on: (c) => {
       if (host(c.url) === "api.firecrawl.dev") { fc.push(c.body); return "timeout"; }
       return text("", 403);
     } });
     const r = await run(f, ["https://example.com/doc.md"]);
     expect(fc.length).toBe(1);
-    expect(r.header).toBe("# web fetch status=blocked url=https://example.com/doc.md tried=plain:403,firecrawl:timeout,plain-html:403");
+    expect(r.header).toBe("# web fetch status=blocked url=https://example.com/doc.md tried=plain:403,firecrawl:timeout,plain-html:403 skipped=5");
   });
 });
 
@@ -102,10 +102,10 @@ describe("6: no key is printed", () => {
   });
   test("an internal error is one redacted line on stderr, not a stack trace", async () => {
     const f = fakeDeps({ env: KEYS, on: () => text(LONG_HTML) });
-    f.deps.which = () => { throw new Error(`which failed ${KEYS.EXA_API_KEY}`); };
+    f.deps.now = () => { throw new Error(`now failed ${KEYS.EXA_API_KEY}`); };
     const r = await run(f, [PAGE]);
     expect(r.code).toBe(1);
-    expect(r.err).toEqual(["web: internal error: which failed ***"]);
+    expect(r.err).toEqual(["web: internal error: now failed ***"]);
   });
 });
 
@@ -122,7 +122,7 @@ describe("8: only x.com and twitter.com status links go to bird", () => {
 
 describe("9: time limits", () => {
   test("the URL ends at its time limit with the outcomes so far; the cut route says timeout", async () => {
-    const f = fakeDeps({ env: { TINYFISH_API_KEY: "t", EXA_API_KEY: "e" }, urlTimeoutMs: 100, on: (c) => {
+    const f = fakeDeps({ env: { TINYFISH_API_KEY: "t-test-key", EXA_API_KEY: "e-test-key" }, urlTimeoutMs: 100, on: (c) => {
       if (host(c.url) === "api.fetch.tinyfish.ai") return fixture("tinyfish-fetch-404").status === 200
         ? new Response(JSON.stringify({ results: [], errors: [{ status: 403 }] }), { status: 200 }) : "network";
       return new Promise<Response>(() => {});
@@ -130,7 +130,7 @@ describe("9: time limits", () => {
     const t0 = Date.now();
     const r = await run(f, [PAGE]);
     expect(Date.now() - t0).toBeLessThan(2000);
-    expect(r.header).toBe(`# web fetch status=blocked url=${PAGE} tried=tinyfish:403,exa:timeout`);
+    expect(r.header).toBe(`# web fetch status=blocked url=${PAGE} tried=tinyfish:403,exa:timeout skipped=4`);
   });
   test("the browser's title call has a timeout of its own (10 s), and a title timeout ends the route", async () => {
     const f = fakeDeps({ programs: ["agent-browser"], on: (c) => text("", 403),
@@ -154,7 +154,7 @@ describe("10: url= is the second field of every fetch header", () => {
 
 describe("11: exa search snippets come from a bounded highlight", () => {
   test("the request asks for highlights of at most 300 characters and no text", async () => {
-    const f = fakeDeps({ env: { EXA_API_KEY: "e" }, on: () => fixture("exa-search") });
+    const f = fakeDeps({ env: { EXA_API_KEY: "e-test-key" }, on: () => fixture("exa-search") });
     const r = await run(f, ["xstate setup", "-n", "3"], "search");
     expect((f.calls[0]!.body as { contents: unknown }).contents).toEqual({ highlights: { maxCharacters: 300 } });
     const fx = JSON.parse(readFileSync(new URL("./fixtures/exa-search.json", import.meta.url), "utf8")).body.results[0];

@@ -1,0 +1,8 @@
+{
+ "recorded": "2026-12-18T19:19:12Z",
+ "url": "https://api.semanticscholar.org/graph/v1/paper/search?query=reasoning+acting+language+models&limit=3&fields=title,url,year,publicationDate,externalIds,abstract,venue,citationCount",
+ "status": 429,
+ "contentType": "application/json",
+ "retryAfter": null,
+ "body": "{\"message\": \"Too Many Requests. Please wait and try again or apply for a key for higher rate limits. https://www.semanticscholar.org/product/api#api-key-form\", \"code\": \"429\"}"
+}

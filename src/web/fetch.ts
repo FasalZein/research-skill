@@ -3,19 +3,29 @@ import { createHash } from "node:crypto";
 import { closeSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createActor } from "xstate";
-import { fetchMachine } from "./fetch-machine.ts";
+import { fetchMachine, isStealth } from "./fetch-machine.ts";
+import { tempBase } from "./keys.ts";
 import { judge, MIN_PAGE_CHARS } from "./judge.ts";
 import {
-  type Config,
+  entryOf,
   fetchBird,
   fetchBrowser,
+  fetchBrowseX,
+  fetchCommand,
   fetchExa,
   fetchFirecrawl,
+  fetchMonid,
+  fetchAlphaxiv,
   fetchPlainHtml,
   fetchPlainText,
   fetchTinyfish,
+  loaded,
   makeRedactor,
+  missing,
+  serviceId,
+  arxivId,
 } from "./providers.ts";
+import { type Kind, orderFor } from "./settings.ts";
 import type { Deps, FinalStatus, Judged, RouteAnswer, RouteName, TriedEntry } from "./types.ts";
 
 const TEXT_EXT = /\.(md|txt|json|xml|csv|yaml|yml)$/i;
@@ -56,50 +66,84 @@ export function xProfileHandle(url: URL): string | null {
   return m[1]!;
 }
 
+/** The kind of a URL for the settings' per-kind fetch order: x (post or profile), pdf, or none. */
+export function fetchKind(url: URL): Kind | null {
+  if (isXStatus(url) || xProfileHandle(url) !== null) return "x";
+  if (url.hostname.replace(/^www\./, "") === "alphaxiv.org" && arxivId(url.href) !== null) return "papers";
+  if (isPdf(url)) return "pdf";
+  return null;
+}
+
 /**
- * Configured routes for one URL in route order (spec steps 2-9; PDF per "Out of scope").
- * With --wait (wait not null) only routes that can wait may answer: firecrawl, firecrawl-stealth, browser.
+ * The routes for one URL in the order of the settings (profile, kind), docs "Route order for one URL".
+ * Providers that cannot run here stay in the list: their route answers no-key, no-tool or off at once, so
+ * the header's tried list names them. The built-in steps: plain first for a text-like URL, firecrawl-stealth
+ * after firecrawl (it runs only after a block), plain-html last (not for a PDF).
+ * With --wait only routes that can wait may answer: firecrawl, firecrawl-stealth, browser.
  */
-export function planRoutes(url: URL, cfg: Config, wait: number | null): RouteName[] {
-  if (wait !== null) {
-    const r: RouteName[] = [];
-    if (cfg.firecrawl) r.push("firecrawl", "firecrawl-stealth");
-    if (cfg.browser) r.push("browser");
-    return r;
-  }
-  if (isPdf(url)) {
-    const r: RouteName[] = [];
-    if (cfg.firecrawl) r.push("firecrawl");
-    if (cfg.tinyfish) r.push("tinyfish");
-    return r;
-  }
+export function planRoutes(deps: Deps, url: URL, wait: number | null): RouteName[] {
+  const kind = fetchKind(url);
+  // --wait: only the waiting routes count, in the profile's general order (a kind's order holds none of them for PDFs).
+  const order = orderFor(loaded(deps), "fetch", wait !== null ? null : kind);
+  const xUrl = kind === "x";
   const r: RouteName[] = [];
-  if (cfg.bird && (isXStatus(url) || xProfileHandle(url) !== null)) r.push("bird");
-  if (isTextLike(url)) r.push("plain");
-  if (cfg.tinyfish) r.push("tinyfish");
-  if (cfg.exa) r.push("exa");
-  if (cfg.firecrawl) r.push("firecrawl", "firecrawl-stealth");
-  if (cfg.browser) r.push("browser");
-  r.push("plain-html");
+  for (const name of order) {
+    const type = entryOf(deps, name)?.type;
+    if (wait !== null && type !== "firecrawl" && type !== "browser") continue;
+    if ((type === "bird" || type === "browse-x") && !xUrl) continue;
+    r.push(name);
+    // Stealth only when that Firecrawl-type provider can run (by type, so a renamed Firecrawl keeps it).
+    if (type === "firecrawl" && missing(deps, name) === null) r.push(`${name}-stealth`);
+  }
+  if (wait !== null) return r;
+  if (isTextLike(url)) r.unshift("plain");
+  if (kind !== "pdf") r.push("plain-html");
   return r;
 }
 
+/** The routes of the plan that can run here, and the names of the providers skipped because they are not set up. */
+export function planRun(deps: Deps, url: URL, wait: number | null): { routes: RouteName[]; skipped: string[] } {
+  const all = planRoutes(deps, url, wait);
+  const builtin = (r: RouteName) => r === "plain" || r === "plain-html" || isStealth(r);
+  return { routes: all.filter((r) => builtin(r) || missing(deps, r, "fetch") === null), skipped: all.filter((r) => !builtin(r) && missing(deps, r, "fetch") !== null) };
+}
+
+/** True when some route of the plan can run here. */
+export function anyRunnable(deps: Deps, routes: RouteName[]): boolean {
+  return routes.some((r) => r === "plain" || r === "plain-html" || missing(deps, baseOf(r), "fetch") === null);
+}
+
 function runRoute(deps: Deps, route: RouteName, url: string, wait: number | null): Promise<RouteAnswer> {
-  switch (route) {
-    case "bird": return fetchBird(deps, url, xProfileHandle(new URL(url)));
-    case "plain": return fetchPlainText(deps, url);
-    case "tinyfish": return fetchTinyfish(deps, url);
-    case "exa": return fetchExa(deps, url);
-    case "firecrawl": return fetchFirecrawl(deps, url, false, wait);
-    case "firecrawl-stealth": return fetchFirecrawl(deps, url, true, wait);
+  if (route === "plain") return fetchPlainText(deps, url);
+  if (route === "plain-html") return fetchPlainHtml(deps, url);
+  const name = baseOf(route);
+  const why = missing(deps, name, "fetch");
+  if (why !== null) return Promise.resolve({ kind: "error", detail: why });
+  const type = entryOf(deps, name)!.type;
+  switch (type) {
+    case "bird": return fetchBird(deps, url, xProfileHandle(new URL(url)), name);
+    case "browse-x": return fetchBrowseX(deps, url, name);
+    case "tinyfish": return fetchTinyfish(deps, url, name);
+    case "exa": return fetchExa(deps, url, name);
+    case "firecrawl": return fetchFirecrawl(deps, url, isStealth(route), wait, name);
     case "browser": return fetchBrowser(deps, url, wait);
-    case "plain-html": return fetchPlainHtml(deps, url);
+    case "monid": return fetchMonid(deps, url, false, name);
+    case "alphaxiv": return fetchAlphaxiv(deps, url);
+    case "monid-tinyfish": return fetchMonid(deps, url, true, name);
+    case "scrapling": case "command": return fetchCommand(deps, name, url);
+    default: return Promise.resolve({ kind: "error", detail: "cannot-fetch" });
   }
 }
 
-/** bird answers a single post, and step 3 a text file: both may be short. */
-function minCharsFor(route: RouteName): number {
-  return route === "plain" || route === "bird" ? 1 : MIN_PAGE_CHARS;
+/** bird and browse-x answer a single post, and step 3 a text file: all may be short. */
+/** The provider of a route: a stealth step belongs to the provider it follows. */
+export function baseOf(route: RouteName): string {
+  return isStealth(route) ? route.slice(0, -"-stealth".length) : route;
+}
+
+function minCharsFor(route: RouteName, type?: string): number {
+  if (type === "bird" || type === "browse-x") return 1;
+  return route === "plain" || route === "bird" || route === "browse-x" ? 1 : MIN_PAGE_CHARS;
 }
 
 /**
@@ -108,8 +152,8 @@ function minCharsFor(route: RouteName): number {
  * judged ok), so an answer that would be ok there is blocked with detail x-shell. Other routes render
  * the page (or are bird) and keep the plain judge.
  */
-export function judgeRoute(answer: RouteAnswer, route: RouteName, url: string): Judged {
-  const j = judge(answer, minCharsFor(route));
+export function judgeRoute(answer: RouteAnswer, route: RouteName, url: string, type?: string): Judged {
+  const j = judge(answer, minCharsFor(route, type));
   if (route === "plain-html" && j.outcome === "ok" && isXHost(new URL(url))) return { outcome: "blocked", detail: "x-shell", timedOut: false };
   return j;
 }
@@ -149,7 +193,14 @@ function beforeDeadline(p: Promise<RouteAnswer>, ms: number): Promise<RouteAnswe
 
 /** The route runner: sends outcomes to the machine and runs what it says. */
 export async function runRoutes(deps: Deps, url: string, routes: RouteName[], wait: number | null = null): Promise<RouteRun> {
-  const actor = createActor(fetchMachine, { input: { routes } });
+  const services: Record<string, string> = {};
+  for (const r of routes) {
+    const t = entryOf(deps, baseOf(r))?.type;
+    // Every provider route is tracked by its service (not its name): after a 401/402, a 429 or a paid
+    // timeout no other route of that service runs for this URL (aliases and stealth steps included).
+    if (t !== undefined) services[r] = serviceId(deps, baseOf(r));
+  }
+  const actor = createActor(fetchMachine, { input: { routes, services } });
   actor.start();
   const deadline = deps.now() + deps.urlTimeoutMs;
   const cut = new AbortController();
@@ -161,13 +212,24 @@ export async function runRoutes(deps: Deps, url: string, routes: RouteName[], wa
     if (snap.status === "error") throw snap.error;
     const route = snap.context.current;
     if (route === null) throw new Error(`runRoutes: machine in state ${String(snap.value)} without a route`);
+    // No route starts after the URL's time is used up (a 429 wait can use it); that route was never sent.
+    if (deadline - deps.now() <= 0) {
+      cut.abort();
+      actor.send({ type: "EXPIRED" });
+      continue;
+    }
     const answer = await beforeDeadline(safeRunRoute(routeDeps, route, url, wait), deadline - deps.now());
     if (answer === "deadline") {
       cut.abort();
       actor.send({ type: "DEADLINE" });
       continue;
     }
-    const j = judgeRoute(answer, route, url);
+    if (answer.kind === "error" && answer.waitMs !== undefined) {
+      // A 429: the call machine decided the wait; wait it (within the URL's time), then the next route.
+      const ms = Math.min(answer.waitMs, Math.max(0, deadline - deps.now()));
+      if (ms > 0) await (deps.sleep ? deps.sleep(ms) : new Promise((res) => setTimeout(res, ms)));
+    }
+    const j = judgeRoute(answer, route, url, entryOf(deps, baseOf(route))?.type);
     if (j.outcome === "ok" && answer.kind === "page") page = { text: answer.text, title: answer.title };
     actor.send({ type: "OUTCOME", outcome: j.outcome, detail: j.detail, timedOut: j.timedOut });
   }
@@ -180,14 +242,20 @@ export async function runRoutes(deps: Deps, url: string, routes: RouteName[], wa
 
 // ---------- cache ----------
 
-export function cacheDir(env: Record<string, string | undefined>): string {
+/**
+ * The cache folder: WEB_CACHE_DIR as given, else web-cache in the first non-empty absolute TMPDIR, TEMP or
+ * TMP, else in the OS temp folder. Null when no absolute temp folder exists: then nothing is cached (never a
+ * folder relative to the working directory).
+ */
+export function cacheDir(env: Record<string, string | undefined>): string | null {
   if (env.WEB_CACHE_DIR) return env.WEB_CACHE_DIR;
-  if (env.TMPDIR) return join(env.TMPDIR, "web-cache");
-  return "/tmp/web-cache";
+  const base = tempBase(env);
+  return base === null ? null : join(base, "web-cache");
 }
 
-export function cachePath(env: Record<string, string | undefined>, url: string): string {
-  return join(cacheDir(env), `${createHash("sha1").update(url).digest("hex")}.md`);
+export function cachePath(env: Record<string, string | undefined>, url: string): string | null {
+  const dir = cacheDir(env);
+  return dir === null ? null : join(dir, `${createHash("sha1").update(url).digest("hex")}.md`);
 }
 
 export const CACHE_TTL_MS = 60 * 60 * 1000;
@@ -274,13 +342,14 @@ export function makeSavedCopy(env: Record<string, string | undefined>): (url: st
     if (index === null) {
       index = new Map();
       let names: string[] = [];
+      const dir = cacheDir(env);
       try {
-        names = readdirSync(cacheDir(env)).filter((n) => n.endsWith(".md"));
+        names = dir === null ? [] : readdirSync(dir).filter((n) => n.endsWith(".md"));
       } catch {
         names = [];
       }
       for (const n of names) {
-        const file = join(cacheDir(env), n);
+        const file = join(dir!, n);
         try {
           const h = parseCacheHeader(firstLine(file));
           if (h === null) continue;
@@ -297,7 +366,8 @@ export function makeSavedCopy(env: Record<string, string | undefined>): (url: st
   };
   return (url) => {
     for (const u of [url, noFrag(url)]) {
-      const t = readPage(cachePath(env, u));
+      const p = cachePath(env, u);
+      const t = p === null ? null : readPage(p);
       if (t !== null) return t;
     }
     const file = fromIndex(noFrag(url));
@@ -322,6 +392,8 @@ export interface FetchOptions {
 }
 
 export interface FetchResult {
+  /** Providers of the plan that are not set up here (not run; the count goes in the header). */
+  skipped?: string[];
   url: string;
   status: FinalStatus;
   via: string | null;
@@ -455,10 +527,12 @@ export function grepPage(text: string, g: { text: string; re: RegExp | null }): 
 }
 
 /** Writes to a temp file in the cache folder, then renames it over the target. False when the cache cannot be written. */
-function writeCache(deps: Deps, file: string, content: string): boolean {
+function writeCache(deps: Deps, file: string | null, content: string): boolean {
+  const dir = cacheDir(deps.env);
+  if (file === null || dir === null) return false;
   const tmp = `${file}.${deps.pid}.${Math.floor(deps.random() * 1e9)}.tmp`;
   try {
-    mkdirSync(cacheDir(deps.env), { recursive: true });
+    mkdirSync(dir, { recursive: true });
     writeFileSync(tmp, content);
     renameSync(tmp, file);
     return true;
@@ -485,42 +559,50 @@ function shape(url: string, status: FinalStatus, via: string, wait: number | nul
   return { url, status, via, tried, chars: text.length, total, truncated: cut, title: cleanTitle(page.title), file, wait, matches: null, text, reason: null };
 }
 
-export async function fetchOne(deps: Deps, cfg: Config, rawUrl: string, o: FetchOptions): Promise<FetchResult> {
+export async function fetchOne(deps: Deps, rawUrl: string, o: FetchOptions): Promise<FetchResult> {
   const url = new URL(rawUrl);
   const file = cachePath(deps.env, rawUrl);
   if (!o.noCache) {
-    const hit = readCache(deps, file);
+    const hit = file === null ? null : readCache(deps, file);
     // A saved page answers a --wait call only when it was read with a wait of at least MS.
     const fits = hit !== null && (o.wait === null || (hit.wait !== null && hit.wait >= o.wait));
     if (hit && fits) return shape(rawUrl, "ok", `cache(${hit.via})`, hit.wait, [], { text: hit.text, title: hit.title }, file, o);
   }
-  const routes = planRoutes(url, cfg, o.wait);
+  const plan = planRun(deps, url, o.wait);
+  const routes = plan.routes;
   const run = await runRoutes(deps, rawUrl, routes, o.wait);
   if (run.status !== "ok" || run.page === null || run.via === null) {
-    const reason = routes.length > 0 ? null
+    const reason = anyRunnable(deps, routes) ? null
       : o.wait !== null ? "wait-needs-firecrawl-or-browser"
       : isPdf(url) ? "pdf-needs-firecrawl-or-tinyfish" : null;
-    return { url: rawUrl, status: run.status, via: null, tried: run.tried, chars: 0, total: 0, truncated: false, title: "", file: null, wait: o.wait, matches: null, text: "", reason };
+    return { url: rawUrl, status: run.status, via: null, tried: run.tried, skipped: plan.skipped, chars: 0, total: 0, truncated: false, title: "", file: null, wait: o.wait, matches: null, text: "", reason };
   }
   const redact = makeRedactor(deps);
   const page: Page = { text: redact(run.page.text), title: redact(run.page.title) };
   const total = page.text.length;
-  const header = `# web fetch status=ok url=${rawUrl} via=${run.via}${waitField(o.wait)} tried=${triedText(run.tried)} chars=${total}/${total} truncated=no title="${cleanTitle(page.title)}" file=${file}`;
+  // The whole header line is masked (URL, via, tried, title and the file path, which WEB_CACHE_DIR can hold).
+  const header = redact(`# web fetch status=ok url=${rawUrl} via=${run.via}${waitField(o.wait)} tried=${triedText(run.tried)} chars=${total}/${total} truncated=no title="${cleanTitle(page.title)}" file=${file}`);
   const written = writeCache(deps, file, `${header}\n${page.text}`);
-  return shape(rawUrl, "ok", run.via, o.wait, run.tried, page, written ? file : null, o);
+  return { ...shape(rawUrl, "ok", run.via, o.wait, run.tried, page, written ? file : null, o), skipped: plan.skipped };
 }
 
 function waitField(wait: number | null): string {
   return wait === null ? "" : ` wait=${wait}`;
 }
 
+/** skipped=N: providers of the plan not set up here; their names are in web providers. Not shown for a cache hit. */
+function skippedField(r: FetchResult): string {
+  const n = r.skipped?.length ?? 0;
+  return n > 0 ? ` skipped=${n}` : "";
+}
+
 export function headerLine(r: FetchResult): string {
   if (r.status !== "ok") {
-    return `# web fetch status=${r.status} url=${r.url}${waitField(r.wait)} tried=${triedText(r.tried)}${r.reason ? ` reason=${r.reason}` : ""}`;
+    return `# web fetch status=${r.status} url=${r.url}${waitField(r.wait)} tried=${triedText(r.tried)}${skippedField(r)}${r.reason ? ` reason=${r.reason}` : ""}`;
   }
   const matches = r.matches === null ? "" : ` matches=${r.matches}`;
   const file = r.file === null ? "" : ` file=${r.file}`;
-  return `# web fetch status=ok url=${r.url} via=${r.via}${waitField(r.wait)} tried=${triedText(r.tried)} chars=${r.chars}/${r.total} truncated=${r.truncated ? "yes" : "no"}${matches} title="${r.title}"${file}`;
+  return `# web fetch status=ok url=${r.url} via=${r.via}${waitField(r.wait)} tried=${triedText(r.tried)}${skippedField(r)} chars=${r.chars}/${r.total} truncated=${r.truncated ? "yes" : "no"}${matches} title="${r.title}"${file}`;
 }
 
 export function renderText(r: FetchResult): string {
@@ -542,7 +624,6 @@ export function renderText(r: FetchResult): string {
 /** Runs the URLs at most 5 at a time and prints each in the order given as soon as its turn comes. */
 export async function fetchAll(
   deps: Deps,
-  cfg: Config,
   urls: string[],
   o: FetchOptions,
   onResult: (r: FetchResult, index: number) => void,
@@ -559,7 +640,7 @@ export async function fetchAll(
   const worker = async () => {
     while (next < urls.length) {
       const i = next++;
-      results[i] = await fetchOne(deps, cfg, urls[i]!, o);
+      results[i] = await fetchOne(deps, urls[i]!, o);
       flush();
     }
   };

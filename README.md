@@ -1,6 +1,6 @@
 # research-skill
 
-Web research for any agent harness: a reader per independent angle returns a report in which every finding carries a quote from a page it saved, and `web check` confirms each quote is on that page. One command, `web`, searches and reads through whichever of [Exa](https://exa.ai), [TinyFish](https://tinyfish.ai) or [Firecrawl](https://firecrawl.dev) has a key; [AlphaXiv](https://alphaxiv.org) adds paper overviews.
+Web research for any agent harness: a reader per independent angle returns a report in which every finding carries a quote from a page it saved, and `web check` confirms each quote is on that page. One command, `web`, searches and reads through the providers you set up ([Exa](https://exa.ai), [TinyFish](https://tinyfish.ai), [Firecrawl](https://firecrawl.dev), Monid, Scrapling, a browser, and keyless OpenAlex, arXiv and Crossref for papers), in an order a settings file can change; [AlphaXiv](https://alphaxiv.org) adds paper overviews.
 
 Successor of deep-research-skill (frozen). What changed in v1: one shared reader file (`skills/research/reader.md`) for every harness, one reader per independent angle, one new folder per run, a scope pass before the check, a synthesis that keeps the quotes so it can be checked too, and a shorter default page print (4,000 characters; the whole page is saved and read with `--grep`).
 
@@ -35,20 +35,48 @@ One link in `~/.agents/skills/` serves Codex, Cursor, OpenCode and Gemini CLI by
 
 `npx skills add` may also work once the repo is public; not tested.
 
-## Environment Variables
+## Providers and settings
 
-Set **any one** of these. `web` uses whichever it finds and falls back across them by itself.
+With no setup at all, `web fetch` works through plain HTTP and papers search works (OpenAlex, arXiv, Semantic Scholar); general search needs one search provider (TinyFish is free). Each provider below adds coverage; `web` uses whichever it finds and falls back across them by itself. `skills/web/scripts/web providers` (Windows: `skills\web\scripts\web.cmd providers`) prints the settings path, what is set up, what is missing and the order that results.
+
+Default order (from the provider replay of 2026-12-18): search Exa, then Monid context.dev, then TinyFish (Firecrawl search only when your settings list it); fetch TinyFish, Scrapling, Firecrawl, Exa, Monid, browser; X posts bird first; papers OpenAlex, arXiv, Semantic Scholar, then Exa only when those found nothing, and AlphaXiv overviews for `alphaxiv.org/overview/<id>` links. A provider that is not set up is skipped: the header says `skipped=N` and `web providers` names them.
+
+| Provider | Setup | Cost |
+|---|---|---|
+| TinyFish | `TINYFISH_API_KEY` (https://agent.tinyfish.ai/api-keys) | search and fetch free |
+| Exa | `EXA_API_KEY` (https://dashboard.exa.ai/api-keys) | about $0.007 a search, $0.001 a page |
+| Firecrawl | `FIRECRAWL_API_KEY` (https://firecrawl.dev) | credits (1 a page, more for PDFs and X posts) |
+| Monid | `npm i -g @monid-ai/cli`, then log in with `monid keys` (Monid bills the CLI's stored login; there is no key in the settings) | $0.002 a context.dev search or page, from your Monid balance |
+| Scrapling | `pip install "scrapling[fetchers,rag]"` (`[rag]` is needed for markdown output), `scrapling` on PATH | free, local |
+| browser | [agent-browser](https://github.com/vercel-labs/agent-browser) on PATH | free, local |
+| bird | [bird](https://github.com/edxeth/bird) on PATH; X search runs only when `bird check` finds an X login in Safari, Chrome or Firefox (read commands only, one page per search) | free |
+| browse-x | `bun` plus the browse-x script (`BROWSE_X_SCRIPT=/path/to/browse-x.ts`) | free, public X, no login |
+| OpenAlex, arXiv, Semantic Scholar, Crossref, AlphaXiv (bash + the research skill's alphaxiv.sh) | nothing (optional: `SEMANTIC_SCHOLAR_API_KEY`, `RESEARCH_SKILL_MAILTO=you@example.org` for the polite pools) | free |
+
+### Settings file
+
+Optional. Without it the defaults apply. Location:
+
+| OS | Path |
+|---|---|
+| macOS, Linux | `$XDG_CONFIG_HOME/research-skill/settings.json`, else `~/.config/research-skill/settings.json` |
+| Windows | `%APPDATA%\research-skill\settings.json` |
+| any | `RESEARCH_SKILL_SETTINGS=/path/to/settings.json` overrides |
+
+Start from `schema/settings.example.json` (schema: `schema/settings.schema.json`). It holds job profiles (pick one with `--profile` or `RESEARCH_SKILL_PROFILE`), the search and fetch order per profile, per-kind orders (`papers`, `x`, `pdf`), and providers with their keys as `"$ENV_VAR"` references. A literal key in the file works but is discouraged: the file then holds a secret. Several keys for one provider take turns per call across runs; 401 and 402 move to the next key; a 429 waits what the service asks (at most 30 s) and goes to the next service. A command provider runs any scraper you have: `{"type": "command", "fetch": ["my-scraper", "{url}", "{out}"]}` (`{query}` and `{n}` for search, which prints JSON hits). Full contract: docs/web-command.md, "Settings file" and "Keys".
+
+### Environment Variables
 
 ```bash
 export TINYFISH_API_KEY="your-key"         # https://agent.tinyfish.ai/api-keys  (search and fetch are free)
 export EXA_API_KEY="your-key"              # https://dashboard.exa.ai/api-keys   (tried first for search when set)
 export FIRECRAWL_API_KEY="fc-your-key"     # https://firecrawl.dev               (also reads pages that block other routes)
 
-# Each accepts several keys separated by commas; one is picked per call:
+# Each accepts several keys separated by commas; they take turns per call:
 export EXA_API_KEY="key1,key2,key3"
 ```
 
-Run `skills/web/scripts/web providers` to see what is configured and the order that results. With no key at all, page fetch still works through plain HTTP and, when installed, [agent-browser](https://github.com/vercel-labs/agent-browser); search needs one key. AlphaXiv's paper overview needs no key; its search needs `EXA_API_KEY` and an installed Exa skill.
+Run `skills/web/scripts/web providers` to see what is configured and the order that results. With no key at all, page fetch still works through plain HTTP and, when installed, Scrapling and [agent-browser](https://github.com/vercel-labs/agent-browser); papers search works without a key; general search needs one search provider (a key, or the Monid CLI). AlphaXiv's paper overview needs no key.
 
 Optional: [bird](https://github.com/edxeth/bird) on PATH lets `web fetch` read public X posts and a profile's recent posts without a login.
 
@@ -71,18 +99,19 @@ Each run gets a new folder, `research-<date-time>-<topic>`: under the place you 
 
 ### Tool Chain
 
-Every search and page read goes through one command, `web`:
+Every search and page read goes through one command, `web`. The orders below are the defaults (measured in the provider replay of 2026-12-18); the settings file changes them per profile and per kind.
 
 | Call | What it does |
 |------|--------------|
-| `web search` | Exa, then TinyFish, then Firecrawl, whichever is configured; a provider that fails or finds nothing hands over to the next. Prints title, URL, date and a short snippet for every result. |
-| `web fetch` | Tries routes in order until one returns the page: cache, bird (X posts), plain HTTP for text files, TinyFish, Exa, Firecrawl, Firecrawl's stealth proxy after a block, a browser, plain HTTP. Saves the whole page to a file and prints the first 4,000 characters. |
-| `web providers` | Shows what is configured. |
-| `web check` | Reads a finished report and lists what it still leaves open: a missing Brief check section, unticked Brief check lines, ticked lines whose answer names no existing numbered finding and no gap, gap ticks with no Gap pass row, gap pass rows with no second route or a route cell that says not run or not tried, Gaps lines that say a page was not read, findings without a quote, quotes that are not in the saved copy of their source, and numbers or dates in a finding that its quote does not hold. No network. Exit 0 when it prints open=0. |
+| `web search` | Exa, then Monid context.dev, then TinyFish, each when set up (Firecrawl search only when the settings list it); a provider that fails or finds nothing hands over to the next. `--kind papers`: OpenAlex, arXiv, Semantic Scholar, then Exa only when those found nothing. `--kind x`: bird (when `bird check` finds an X login), then browse-x. Prints title, URL, date and a short snippet for every result. |
+| `web fetch` | Tries routes in order until one returns the page: cache, plain HTTP for text files, then TinyFish, Scrapling, Firecrawl (its stealth proxy after a block), Exa, Monid, a browser, and plain HTTP last. X posts: bird, browse-x first. PDFs: TinyFish, Exa, Firecrawl, Monid. `alphaxiv.org/overview/<id>` links: AlphaXiv's overview. Saves the whole page to a file and prints the first 4,000 characters. |
+| `web retraction` | Crossref notices for each DOI: retracted, a correction or concern, none, or error when the check was incomplete. |
+| `web providers` | Shows the settings file path, what is set up and what is missing, and the order that results. |
+| `web check` | Reads a finished report and lists what it still leaves open: a missing Brief check section, unticked Brief check lines, ticked lines whose answer names no existing numbered finding and no gap, gap ticks with no Gap pass row, gap pass rows with no second route or a route cell that says not run or not tried, Gaps lines that say a page was not read, findings without a quote, quotes that are not in the saved copy of their source, and numbers or dates in a finding that its quote does not hold. No network; a broken settings file is a warning here. Exit 0 when it prints open=0. |
 
-Each result starts with a line that names the provider that answered and the routes that failed before it, so a blocked source is reported as blocked and not silently dropped. The contract is in [docs/web-command.md](docs/web-command.md).
+Each result starts with a line that names the provider that answered, the routes that failed before it, and `skipped=N` for providers not set up, so a blocked source is reported as blocked and not silently dropped. The contract is in [docs/web-command.md](docs/web-command.md).
 
-Optional extras, used when installed: the Exa skill (similar-page trails, category search), the Firecrawl skill (site map, batch scrape, structured extract) and AlphaXiv (arXiv paper overviews).
+Optional extras, used when installed: the Exa skill (similar-page trails, category search) and the Firecrawl skill (site map, batch scrape, structured extract).
 
 ## File Structure
 
@@ -108,11 +137,11 @@ Build and test: `bun install && bun run build && bun test test/`.
 
 ## Release scope
 
-This is the v1 baseline: the research skill, `reader.md`, and the `web` command with the providers above (keys from environment variables, built-in order). The owner's provider release is a separate, later change and is not in this repo yet (one JSON settings file, keys as `$ENV_VAR` references, command providers, Monid, papers search, X routes, a Windows launcher); its provider order is the per-command decision recorded with the owner's decisions, not stated here. Until then, docs/web-command.md describes what is built, not that release.
+v1: the research skill, `reader.md`, and the `web` command with the settings file, the providers above and the default order measured by the provider replay of 2026-12-18 (the owner's provider round).
 
 ## OS Compatibility
 
-The research skill finds its files from its own folder, so any install location works as long as `research/` and `web/` are siblings. macOS and Linux; Windows through WSL (not tested in v1).
+The research skill finds its files from its own folder, so any install location works as long as `research/` and `web/` are siblings. macOS and Linux. Windows: `skills\web\scripts\web.cmd` runs `web.mjs` with bun or node 22+, and settings, cache and key-turn files use `%APPDATA%` and the OS temp folder; not tested on a Windows machine yet. WSL works like Linux.
 
 ## Optional Skills
 

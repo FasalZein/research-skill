@@ -1,0 +1,1005 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "research-skill web settings",
+  "description": "Provider order and keys for the web command. Location: $RESEARCH_SKILL_SETTINGS, else %APPDATA%\\research-skill\\settings.json on Windows, else $XDG_CONFIG_HOME/research-skill/settings.json, else ~/.config/research-skill/settings.json. Generated from src/web/settings.ts by bun run schema; do not edit by hand.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "profile": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$",
+      "description": "Profile used when neither --profile nor RESEARCH_SKILL_PROFILE is given. Default: research."
+    },
+    "profiles": {
+      "type": "object",
+      "description": "Job profiles by name. 'research' exists by default; a profile you define starts from it.",
+      "propertyNames": {
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "search": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "uniqueItems": true,
+            "description": "Provider names in the order they are tried; each name once."
+          },
+          "fetch": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "uniqueItems": true,
+            "description": "Provider names in the order they are tried; each name once."
+          },
+          "kinds": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "papers": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "search": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "uniqueItems": true,
+                    "description": "Provider names in the order they are tried; each name once."
+                  },
+                  "fetch": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "uniqueItems": true,
+                    "description": "Provider names in the order they are tried; each name once."
+                  }
+                }
+              },
+              "x": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "search": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "uniqueItems": true,
+                    "description": "Provider names in the order they are tried; each name once."
+                  },
+                  "fetch": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "uniqueItems": true,
+                    "description": "Provider names in the order they are tried; each name once."
+                  }
+                }
+              },
+              "pdf": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "fetch": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "uniqueItems": true,
+                    "description": "Provider names in the order they are tried; each name once."
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "providers": {
+      "type": "object",
+      "description": "Providers by name. A built-in name changes that provider; a new name needs a type.",
+      "propertyNames": {
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$",
+        "not": {
+          "anyOf": [
+            {
+              "enum": [
+                "plain",
+                "plain-html",
+                "firecrawl-stealth",
+                "cache"
+              ]
+            },
+            {
+              "pattern": "-stealth$"
+            }
+          ]
+        }
+      },
+      "properties": {
+        "exa": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "const": "exa",
+              "description": "A built-in provider keeps its type."
+            },
+            "enabled": {
+              "type": "boolean",
+              "description": "false turns the provider off (not run; counted in skipped=)."
+            },
+            "retryAfterDefault": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 30,
+              "description": "Seconds to wait after a 429 that has no Retry-After header. Default: none, the next service at once (arXiv: 3 s, its documented limit)."
+            },
+            "keys": {
+              "oneOf": [
+                {
+                  "type": "string",
+                  "pattern": "^(\\$[A-Za-z_][A-Za-z0-9_]*|[^$\\u0000-\\u001f\\u007f][^\\u0000-\\u001f\\u007f]{7,})$"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "pattern": "^(\\$[A-Za-z_][A-Za-z0-9_]*|[^$\\u0000-\\u001f\\u007f][^\\u0000-\\u001f\\u007f]{7,})$"
+                  }
+                }
+              ],
+              "description": "Only for exa, tinyfish, firecrawl, semanticscholar. \"$ENV_VAR\" references (a variable may hold several keys split by commas) or a literal key of at least 8 characters, used as written (discouraged). Several keys take turns per call; 401 and 402 move to the next key."
+            }
+          }
+        },
+        "tinyfish": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "const": "tinyfish",
+              "description": "A built-in provider keeps its type."
+            },
+            "enabled": {
+              "type": "boolean",
+              "description": "false turns the provider off (not run; counted in skipped=)."
+            },
+            "retryAfterDefault": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 30,
+              "description": "Seconds to wait after a 429 that has no Retry-After header. Default: none, the next service at once (arXiv: 3 s, its documented limit)."
+            },
+            "keys": {
+              "oneOf": [
+                {
+                  "type": "string",
+                  "pattern": "^(\\$[A-Za-z_][A-Za-z0-9_]*|[^$\\u0000-\\u001f\\u007f][^\\u0000-\\u001f\\u007f]{7,})$"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "pattern": "^(\\$[A-Za-z_][A-Za-z0-9_]*|[^$\\u0000-\\u001f\\u007f][^\\u0000-\\u001f\\u007f]{7,})$"
+                  }
+                }
+              ],
+              "description": "Only for exa, tinyfish, firecrawl, semanticscholar. \"$ENV_VAR\" references (a variable may hold several keys split by commas) or a literal key of at least 8 characters, used as written (discouraged). Several keys take turns per call; 401 and 402 move to the next key."
+            }
+          }
+        },
+        "firecrawl": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "const": "firecrawl",
+              "description": "A built-in provider keeps its type."
+            },
+            "enabled": {
+              "type": "boolean",
+              "description": "false turns the provider off (not run; counted in skipped=)."
+            },
+            "retryAfterDefault": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 30,
+              "description": "Seconds to wait after a 429 that has no Retry-After header. Default: none, the next service at once (arXiv: 3 s, its documented limit)."
+            },
+            "keys": {
+              "oneOf": [
+                {
+                  "type": "string",
+                  "pattern": "^(\\$[A-Za-z_][A-Za-z0-9_]*|[^$\\u0000-\\u001f\\u007f][^\\u0000-\\u001f\\u007f]{7,})$"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "pattern": "^(\\$[A-Za-z_][A-Za-z0-9_]*|[^$\\u0000-\\u001f\\u007f][^\\u0000-\\u001f\\u007f]{7,})$"
+                  }
+                }
+              ],
+              "description": "Only for exa, tinyfish, firecrawl, semanticscholar. \"$ENV_VAR\" references (a variable may hold several keys split by commas) or a literal key of at least 8 characters, used as written (discouraged). Several keys take turns per call; 401 and 402 move to the next key."
+            }
+          }
+        },
+        "monid": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "const": "monid",
+              "description": "A built-in provider keeps its type."
+            },
+            "enabled": {
+              "type": "boolean",
+              "description": "false turns the provider off (not run; counted in skipped=)."
+            },
+            "retryAfterDefault": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 30,
+              "description": "Seconds to wait after a 429 that has no Retry-After header. Default: none, the next service at once (arXiv: 3 s, its documented limit)."
+            }
+          }
+        },
+        "monid-tinyfish": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "const": "monid-tinyfish",
+              "description": "A built-in provider keeps its type."
+            },
+            "enabled": {
+              "type": "boolean",
+              "description": "false turns the provider off (not run; counted in skipped=)."
+            },
+            "retryAfterDefault": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 30,
+              "description": "Seconds to wait after a 429 that has no Retry-After header. Default: none, the next service at once (arXiv: 3 s, its documented limit)."
+            }
+          }
+        },
+        "scrapling": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "const": "scrapling",
+              "description": "A built-in provider keeps its type."
+            },
+            "enabled": {
+              "type": "boolean",
+              "description": "false turns the provider off (not run; counted in skipped=)."
+            },
+            "fetch": {
+              "type": "array",
+              "prefixItems": [
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "pattern": "^[^{}]+$"
+                }
+              ],
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "minItems": 1,
+              "contains": {
+                "type": "string",
+                "pattern": "\\{url\\}"
+              },
+              "description": "Command line with {url} (required), {out}; the page from {out}, else stdout. The program (first item) is a fixed name or path."
+            }
+          }
+        },
+        "browser": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "const": "browser",
+              "description": "A built-in provider keeps its type."
+            },
+            "enabled": {
+              "type": "boolean",
+              "description": "false turns the provider off (not run; counted in skipped=)."
+            }
+          }
+        },
+        "bird": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "const": "bird",
+              "description": "A built-in provider keeps its type."
+            },
+            "enabled": {
+              "type": "boolean",
+              "description": "false turns the provider off (not run; counted in skipped=)."
+            },
+            "retryAfterDefault": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 30,
+              "description": "Seconds to wait after a 429 that has no Retry-After header. Default: none, the next service at once (arXiv: 3 s, its documented limit)."
+            }
+          }
+        },
+        "browse-x": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "const": "browse-x",
+              "description": "A built-in provider keeps its type."
+            },
+            "enabled": {
+              "type": "boolean",
+              "description": "false turns the provider off (not run; counted in skipped=)."
+            },
+            "retryAfterDefault": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 30,
+              "description": "Seconds to wait after a 429 that has no Retry-After header. Default: none, the next service at once (arXiv: 3 s, its documented limit)."
+            }
+          }
+        },
+        "semanticscholar": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "const": "semanticscholar",
+              "description": "A built-in provider keeps its type."
+            },
+            "enabled": {
+              "type": "boolean",
+              "description": "false turns the provider off (not run; counted in skipped=)."
+            },
+            "retryAfterDefault": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 30,
+              "description": "Seconds to wait after a 429 that has no Retry-After header. Default: none, the next service at once (arXiv: 3 s, its documented limit)."
+            },
+            "keys": {
+              "oneOf": [
+                {
+                  "type": "string",
+                  "pattern": "^(\\$[A-Za-z_][A-Za-z0-9_]*|[^$\\u0000-\\u001f\\u007f][^\\u0000-\\u001f\\u007f]{7,})$"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "pattern": "^(\\$[A-Za-z_][A-Za-z0-9_]*|[^$\\u0000-\\u001f\\u007f][^\\u0000-\\u001f\\u007f]{7,})$"
+                  }
+                }
+              ],
+              "description": "Only for exa, tinyfish, firecrawl, semanticscholar. \"$ENV_VAR\" references (a variable may hold several keys split by commas) or a literal key of at least 8 characters, used as written (discouraged). Several keys take turns per call; 401 and 402 move to the next key."
+            }
+          }
+        },
+        "openalex": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "const": "openalex",
+              "description": "A built-in provider keeps its type."
+            },
+            "enabled": {
+              "type": "boolean",
+              "description": "false turns the provider off (not run; counted in skipped=)."
+            },
+            "retryAfterDefault": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 30,
+              "description": "Seconds to wait after a 429 that has no Retry-After header. Default: none, the next service at once (arXiv: 3 s, its documented limit)."
+            }
+          }
+        },
+        "arxiv": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "const": "arxiv",
+              "description": "A built-in provider keeps its type."
+            },
+            "enabled": {
+              "type": "boolean",
+              "description": "false turns the provider off (not run; counted in skipped=)."
+            },
+            "retryAfterDefault": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 30,
+              "description": "Seconds to wait after a 429 that has no Retry-After header. Default: none, the next service at once (arXiv: 3 s, its documented limit)."
+            }
+          }
+        },
+        "alphaxiv": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "const": "alphaxiv",
+              "description": "A built-in provider keeps its type."
+            },
+            "enabled": {
+              "type": "boolean",
+              "description": "false turns the provider off (not run; counted in skipped=)."
+            }
+          }
+        },
+        "crossref": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "const": "crossref",
+              "description": "A built-in provider keeps its type."
+            },
+            "enabled": {
+              "type": "boolean",
+              "description": "false turns the provider off (not run; counted in skipped=)."
+            },
+            "retryAfterDefault": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 30,
+              "description": "Seconds to wait after a 429 that has no Retry-After header. Default: none, the next service at once (arXiv: 3 s, its documented limit)."
+            }
+          }
+        }
+      },
+      "additionalProperties": {
+        "type": "object",
+        "required": [
+          "type"
+        ],
+        "properties": {
+          "type": {
+            "enum": [
+              "exa",
+              "tinyfish",
+              "firecrawl",
+              "monid",
+              "monid-tinyfish",
+              "scrapling",
+              "browser",
+              "bird",
+              "browse-x",
+              "semanticscholar",
+              "openalex",
+              "arxiv",
+              "alphaxiv",
+              "command"
+            ]
+          }
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "const": "exa"
+                }
+              }
+            },
+            "then": {
+              "additionalProperties": false,
+              "properties": {
+                "type": {
+                  "const": "exa"
+                },
+                "enabled": {
+                  "type": "boolean",
+                  "description": "false turns the provider off (not run; counted in skipped=)."
+                },
+                "retryAfterDefault": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 30,
+                  "description": "Seconds to wait after a 429 that has no Retry-After header. Default: none, the next service at once (arXiv: 3 s, its documented limit)."
+                },
+                "keys": {
+                  "oneOf": [
+                    {
+                      "type": "string",
+                      "pattern": "^(\\$[A-Za-z_][A-Za-z0-9_]*|[^$\\u0000-\\u001f\\u007f][^\\u0000-\\u001f\\u007f]{7,})$"
+                    },
+                    {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "pattern": "^(\\$[A-Za-z_][A-Za-z0-9_]*|[^$\\u0000-\\u001f\\u007f][^\\u0000-\\u001f\\u007f]{7,})$"
+                      }
+                    }
+                  ],
+                  "description": "Only for exa, tinyfish, firecrawl, semanticscholar. \"$ENV_VAR\" references (a variable may hold several keys split by commas) or a literal key of at least 8 characters, used as written (discouraged). Several keys take turns per call; 401 and 402 move to the next key."
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "const": "tinyfish"
+                }
+              }
+            },
+            "then": {
+              "additionalProperties": false,
+              "properties": {
+                "type": {
+                  "const": "tinyfish"
+                },
+                "enabled": {
+                  "type": "boolean",
+                  "description": "false turns the provider off (not run; counted in skipped=)."
+                },
+                "retryAfterDefault": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 30,
+                  "description": "Seconds to wait after a 429 that has no Retry-After header. Default: none, the next service at once (arXiv: 3 s, its documented limit)."
+                },
+                "keys": {
+                  "oneOf": [
+                    {
+                      "type": "string",
+                      "pattern": "^(\\$[A-Za-z_][A-Za-z0-9_]*|[^$\\u0000-\\u001f\\u007f][^\\u0000-\\u001f\\u007f]{7,})$"
+                    },
+                    {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "pattern": "^(\\$[A-Za-z_][A-Za-z0-9_]*|[^$\\u0000-\\u001f\\u007f][^\\u0000-\\u001f\\u007f]{7,})$"
+                      }
+                    }
+                  ],
+                  "description": "Only for exa, tinyfish, firecrawl, semanticscholar. \"$ENV_VAR\" references (a variable may hold several keys split by commas) or a literal key of at least 8 characters, used as written (discouraged). Several keys take turns per call; 401 and 402 move to the next key."
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "const": "firecrawl"
+                }
+              }
+            },
+            "then": {
+              "additionalProperties": false,
+              "properties": {
+                "type": {
+                  "const": "firecrawl"
+                },
+                "enabled": {
+                  "type": "boolean",
+                  "description": "false turns the provider off (not run; counted in skipped=)."
+                },
+                "retryAfterDefault": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 30,
+                  "description": "Seconds to wait after a 429 that has no Retry-After header. Default: none, the next service at once (arXiv: 3 s, its documented limit)."
+                },
+                "keys": {
+                  "oneOf": [
+                    {
+                      "type": "string",
+                      "pattern": "^(\\$[A-Za-z_][A-Za-z0-9_]*|[^$\\u0000-\\u001f\\u007f][^\\u0000-\\u001f\\u007f]{7,})$"
+                    },
+                    {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "pattern": "^(\\$[A-Za-z_][A-Za-z0-9_]*|[^$\\u0000-\\u001f\\u007f][^\\u0000-\\u001f\\u007f]{7,})$"
+                      }
+                    }
+                  ],
+                  "description": "Only for exa, tinyfish, firecrawl, semanticscholar. \"$ENV_VAR\" references (a variable may hold several keys split by commas) or a literal key of at least 8 characters, used as written (discouraged). Several keys take turns per call; 401 and 402 move to the next key."
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "const": "monid"
+                }
+              }
+            },
+            "then": {
+              "additionalProperties": false,
+              "properties": {
+                "type": {
+                  "const": "monid"
+                },
+                "enabled": {
+                  "type": "boolean",
+                  "description": "false turns the provider off (not run; counted in skipped=)."
+                },
+                "retryAfterDefault": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 30,
+                  "description": "Seconds to wait after a 429 that has no Retry-After header. Default: none, the next service at once (arXiv: 3 s, its documented limit)."
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "const": "monid-tinyfish"
+                }
+              }
+            },
+            "then": {
+              "additionalProperties": false,
+              "properties": {
+                "type": {
+                  "const": "monid-tinyfish"
+                },
+                "enabled": {
+                  "type": "boolean",
+                  "description": "false turns the provider off (not run; counted in skipped=)."
+                },
+                "retryAfterDefault": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 30,
+                  "description": "Seconds to wait after a 429 that has no Retry-After header. Default: none, the next service at once (arXiv: 3 s, its documented limit)."
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "const": "scrapling"
+                }
+              }
+            },
+            "then": {
+              "additionalProperties": false,
+              "properties": {
+                "type": {
+                  "const": "scrapling"
+                },
+                "enabled": {
+                  "type": "boolean",
+                  "description": "false turns the provider off (not run; counted in skipped=)."
+                },
+                "fetch": {
+                  "type": "array",
+                  "prefixItems": [
+                    {
+                      "type": "string",
+                      "minLength": 1,
+                      "pattern": "^[^{}]+$"
+                    }
+                  ],
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "minItems": 1,
+                  "contains": {
+                    "type": "string",
+                    "pattern": "\\{url\\}"
+                  },
+                  "description": "Command line with {url} (required), {out}; the page from {out}, else stdout. The program (first item) is a fixed name or path."
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "const": "browser"
+                }
+              }
+            },
+            "then": {
+              "additionalProperties": false,
+              "properties": {
+                "type": {
+                  "const": "browser"
+                },
+                "enabled": {
+                  "type": "boolean",
+                  "description": "false turns the provider off (not run; counted in skipped=)."
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "const": "bird"
+                }
+              }
+            },
+            "then": {
+              "additionalProperties": false,
+              "properties": {
+                "type": {
+                  "const": "bird"
+                },
+                "enabled": {
+                  "type": "boolean",
+                  "description": "false turns the provider off (not run; counted in skipped=)."
+                },
+                "retryAfterDefault": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 30,
+                  "description": "Seconds to wait after a 429 that has no Retry-After header. Default: none, the next service at once (arXiv: 3 s, its documented limit)."
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "const": "browse-x"
+                }
+              }
+            },
+            "then": {
+              "additionalProperties": false,
+              "properties": {
+                "type": {
+                  "const": "browse-x"
+                },
+                "enabled": {
+                  "type": "boolean",
+                  "description": "false turns the provider off (not run; counted in skipped=)."
+                },
+                "retryAfterDefault": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 30,
+                  "description": "Seconds to wait after a 429 that has no Retry-After header. Default: none, the next service at once (arXiv: 3 s, its documented limit)."
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "const": "semanticscholar"
+                }
+              }
+            },
+            "then": {
+              "additionalProperties": false,
+              "properties": {
+                "type": {
+                  "const": "semanticscholar"
+                },
+                "enabled": {
+                  "type": "boolean",
+                  "description": "false turns the provider off (not run; counted in skipped=)."
+                },
+                "retryAfterDefault": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 30,
+                  "description": "Seconds to wait after a 429 that has no Retry-After header. Default: none, the next service at once (arXiv: 3 s, its documented limit)."
+                },
+                "keys": {
+                  "oneOf": [
+                    {
+                      "type": "string",
+                      "pattern": "^(\\$[A-Za-z_][A-Za-z0-9_]*|[^$\\u0000-\\u001f\\u007f][^\\u0000-\\u001f\\u007f]{7,})$"
+                    },
+                    {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "pattern": "^(\\$[A-Za-z_][A-Za-z0-9_]*|[^$\\u0000-\\u001f\\u007f][^\\u0000-\\u001f\\u007f]{7,})$"
+                      }
+                    }
+                  ],
+                  "description": "Only for exa, tinyfish, firecrawl, semanticscholar. \"$ENV_VAR\" references (a variable may hold several keys split by commas) or a literal key of at least 8 characters, used as written (discouraged). Several keys take turns per call; 401 and 402 move to the next key."
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "const": "openalex"
+                }
+              }
+            },
+            "then": {
+              "additionalProperties": false,
+              "properties": {
+                "type": {
+                  "const": "openalex"
+                },
+                "enabled": {
+                  "type": "boolean",
+                  "description": "false turns the provider off (not run; counted in skipped=)."
+                },
+                "retryAfterDefault": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 30,
+                  "description": "Seconds to wait after a 429 that has no Retry-After header. Default: none, the next service at once (arXiv: 3 s, its documented limit)."
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "const": "arxiv"
+                }
+              }
+            },
+            "then": {
+              "additionalProperties": false,
+              "properties": {
+                "type": {
+                  "const": "arxiv"
+                },
+                "enabled": {
+                  "type": "boolean",
+                  "description": "false turns the provider off (not run; counted in skipped=)."
+                },
+                "retryAfterDefault": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 30,
+                  "description": "Seconds to wait after a 429 that has no Retry-After header. Default: none, the next service at once (arXiv: 3 s, its documented limit)."
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "const": "alphaxiv"
+                }
+              }
+            },
+            "then": {
+              "additionalProperties": false,
+              "properties": {
+                "type": {
+                  "const": "alphaxiv"
+                },
+                "enabled": {
+                  "type": "boolean",
+                  "description": "false turns the provider off (not run; counted in skipped=)."
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "const": "command"
+                }
+              }
+            },
+            "then": {
+              "additionalProperties": false,
+              "properties": {
+                "type": {
+                  "const": "command"
+                },
+                "enabled": {
+                  "type": "boolean",
+                  "description": "false turns the provider off (not run; counted in skipped=)."
+                },
+                "search": {
+                  "type": "array",
+                  "prefixItems": [
+                    {
+                      "type": "string",
+                      "minLength": 1,
+                      "pattern": "^[^{}]+$"
+                    }
+                  ],
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "minItems": 1,
+                  "contains": {
+                    "type": "string",
+                    "pattern": "\\{query\\}"
+                  },
+                  "description": "Command line with {query} (required), {n}, {out}; prints or writes JSON hits. The program (first item) is a fixed name or path."
+                },
+                "fetch": {
+                  "type": "array",
+                  "prefixItems": [
+                    {
+                      "type": "string",
+                      "minLength": 1,
+                      "pattern": "^[^{}]+$"
+                    }
+                  ],
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "minItems": 1,
+                  "contains": {
+                    "type": "string",
+                    "pattern": "\\{url\\}"
+                  },
+                  "description": "Command line with {url} (required), {out}; the page from {out}, else stdout. The program (first item) is a fixed name or path."
+                }
+              },
+              "anyOf": [
+                {
+                  "required": [
+                    "search"
+                  ]
+                },
+                {
+                  "required": [
+                    "fetch"
+                  ]
+                }
+              ]
+            }
+          }
+        ]
+      }
+    }
+  }
+}

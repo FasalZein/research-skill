@@ -3998,12 +3998,67 @@ var require_xstate_development_cjs = __commonJS(function(exports) {
 
 // src/web/main.ts
 import { spawn } from "node:child_process";
-import { accessSync, constants } from "node:fs";
-import { delimiter, join as join3 } from "node:path";
+import { dirname as dirname2, join as join7 } from "node:path";
+
+// src/web/spawn.ts
+import { accessSync, constants, statSync } from "node:fs";
+import { delimiter, extname, isAbsolute, join } from "node:path";
+var WIN_DIRECT = [".exe", ".com"];
+function resolveProgram(program, env, platform, exists) {
+  const win = platform === "win32";
+  if (win && extname(program) && !WIN_DIRECT.includes(extname(program).toLowerCase()))
+    return null;
+  const exts = win ? extname(program) ? [""] : WIN_DIRECT : [""];
+  if (isAbsolute(program) || program.includes("/") || win && program.includes("\\")) {
+    for (const e of exts)
+      if (exists(program + e))
+        return program + e;
+    return null;
+  }
+  const sep = win ? ";" : delimiter;
+  for (const dir of (env.PATH ?? env.Path ?? "").split(sep)) {
+    if (!dir)
+      continue;
+    for (const e of exts) {
+      const p = join(dir, program + e);
+      if (exists(p))
+        return p;
+    }
+  }
+  return null;
+}
+function spawnPlan(program, args, env, platform, exists) {
+  if (platform !== "win32")
+    return { file: program, args, shell: false };
+  const file = resolveProgram(program, env, platform, exists);
+  if (file === null)
+    return { refuse: `${program} not found as .exe or .com (a .cmd or .bat shim needs cmd.exe, which would split the arguments)` };
+  if (!WIN_DIRECT.includes(extname(file).toLowerCase()))
+    return { refuse: `${file}: only .exe and .com programs are started on Windows` };
+  return { file, args, shell: false };
+}
+function fileExists(platform) {
+  return (p) => {
+    try {
+      accessSync(p, platform === "win32" ? constants.F_OK : constants.X_OK);
+      return statSync(p).isFile();
+    } catch {
+      return false;
+    }
+  };
+}
+function childEnv(env, secrets, platform) {
+  const norm = (k) => platform === "win32" ? k.toUpperCase() : k;
+  const drop = new Set(secrets.map(norm));
+  return Object.fromEntries(Object.entries(env).filter((e) => e[1] !== undefined && !drop.has(norm(e[0]))));
+}
+
+// src/web/main.ts
+import { fileURLToPath } from "node:url";
 
 // src/web/cli.ts
-import { readFileSync as readFileSync2 } from "node:fs";
-import { dirname, join as join2, resolve } from "node:path";
+import { readFileSync as readFileSync4 } from "node:fs";
+import { dirname, join as join6, resolve } from "node:path";
 
 // src/web/numbers.ts
 var MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
@@ -4844,27 +4899,32 @@ function renderCheck(file, r) {
 }
 
 // src/web/fetch.ts
-import { createHash } from "node:crypto";
-import { closeSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { createHash as createHash3 } from "node:crypto";
+import { closeSync as closeSync2, mkdirSync as mkdirSync2, openSync as openSync2, readdirSync as readdirSync2, readFileSync as readFileSync3, readSync, renameSync, statSync as statSync2, unlinkSync as unlinkSync2, writeFileSync } from "node:fs";
+import { join as join5 } from "node:path";
 
 // node_modules/xstate/dist/xstate.development.cjs.mjs
 var import_xstate_development_cjs = __toESM(require_xstate_development_cjs(), 1);
 
 // src/web/fetch-machine.ts
-function providerOf(route) {
+function providerOf(ctx, route) {
+  if (Object.hasOwn(ctx.services, route))
+    return ctx.services[route];
   if (route === "exa")
     return "exa";
   if (route === "firecrawl" || route === "firecrawl-stealth")
     return "firecrawl";
   return null;
 }
+function isStealth(route) {
+  return route.endsWith("-stealth");
+}
 function nextRouteIndex(ctx) {
   for (let i = ctx.index + 1;i < ctx.routes.length; i++) {
     const route = ctx.routes[i];
-    if (route === "firecrawl-stealth" && !ctx.anyBlocked)
+    if (isStealth(route) && !ctx.anyBlocked)
       continue;
-    const paid = providerOf(route);
+    const paid = providerOf(ctx, route);
     if (paid !== null && ctx.paidTimedOut.includes(paid))
       continue;
     return i;
@@ -4896,11 +4956,11 @@ var fetchMachine = import_xstate_development_cjs.setup({
       if (event.type !== "OUTCOME")
         throw new Error(`fetchMachine: record got ${event.type}`);
       const route = context.current;
-      const paid = providerOf(route);
+      const paid = providerOf(context, route);
       return {
         tried: [...context.tried, { route, outcome: event.outcome, detail: event.detail }],
         anyBlocked: context.anyBlocked || event.outcome === "blocked",
-        paidTimedOut: event.timedOut && paid !== null && !context.paidTimedOut.includes(paid) ? [...context.paidTimedOut, paid] : context.paidTimedOut
+        paidTimedOut: (event.timedOut || /^provider-http(401|402|429)$/.test(event.detail)) && paid !== null && !context.paidTimedOut.includes(paid) ? [...context.paidTimedOut, paid] : context.paidTimedOut
       };
     }),
     clearCurrent: import_xstate_development_cjs.assign({ current: null }),
@@ -4916,6 +4976,7 @@ var fetchMachine = import_xstate_development_cjs.setup({
     tried: [],
     anyBlocked: false,
     paidTimedOut: [],
+    services: input.services ?? {},
     status: null
   }),
   states: {
@@ -4933,7 +4994,8 @@ var fetchMachine = import_xstate_development_cjs.setup({
           { guard: "isMissing", target: "missing", actions: "record" },
           { target: "choosing", actions: ["record", "clearCurrent"] }
         ],
-        DEADLINE: { target: "outOfTime", actions: ["recordDeadline", "clearCurrent"] }
+        DEADLINE: { target: "outOfTime", actions: ["recordDeadline", "clearCurrent"] },
+        EXPIRED: { target: "outOfTime", actions: "clearCurrent" }
       }
     },
     outOfTime: {
@@ -4955,11 +5017,150 @@ var fetchMachine = import_xstate_development_cjs.setup({
   }
 });
 
+// src/web/keys.ts
+import { createHash } from "node:crypto";
+import { closeSync, existsSync, mkdirSync, openSync, readdirSync, unlinkSync } from "node:fs";
+import { tmpdir, userInfo } from "node:os";
+import { isAbsolute as isAbsolute2, join as join2 } from "node:path";
+function nonEmptyAbs(v) {
+  return v !== undefined && v.trim() !== "" && isAbsolute2(v) ? v : null;
+}
+function tempBase(env) {
+  const sys = tmpdir();
+  return nonEmptyAbs(env.TMPDIR) ?? nonEmptyAbs(env.TEMP) ?? nonEmptyAbs(env.TMP) ?? (isAbsolute2(sys) ? sys : null);
+}
+function userTag() {
+  try {
+    const u = userInfo();
+    return String(u.uid >= 0 ? u.uid : u.username).replace(/[^a-z0-9._-]/gi, "_");
+  } catch {
+    return "user";
+  }
+}
+function stateDir(env) {
+  if (env.WEB_STATE_DIR && env.WEB_STATE_DIR.trim() !== "")
+    return env.WEB_STATE_DIR;
+  const base = tempBase(env);
+  return base === null ? null : join2(base, `research-skill-state-${userTag()}`);
+}
+function providerFolder(provider) {
+  const safe = provider.toLowerCase().replace(/[^a-z0-9._-]/g, "_");
+  return `${safe}-${createHash("sha1").update(provider).digest("hex").slice(0, 8)}`;
+}
+function keyOrder(start, n) {
+  if (n <= 0)
+    return [];
+  const s = (start % n + n) % n;
+  return Array.from({ length: n }, (_, i) => (s + i) % n);
+}
+var BLOCK = 1000;
+var TRIES_PER_ROUND = 16;
+var TURN_ROUNDS = 32;
+function topOf(names) {
+  let top = -1;
+  for (const n of names) {
+    const m = /^(\d+)\.turn$/.exec(n);
+    if (m)
+      top = Math.max(top, Number(m[1]));
+    const r = /^retired-(\d+)$/.exec(n);
+    if (r)
+      top = Math.max(top, (Number(r[1]) + 1) * BLOCK - 1);
+  }
+  return top;
+}
+function takeTurn(dir, provider, opts = {}) {
+  const folder = join2(dir, providerFolder(provider));
+  try {
+    mkdirSync(folder, { recursive: true, mode: 448 });
+  } catch (e) {
+    if (e.code !== "EEXIST")
+      return null;
+  }
+  for (let round = 0;round < TURN_ROUNDS; round++) {
+    let top;
+    if (round === 0 && opts.listTop)
+      top = opts.listTop();
+    else {
+      try {
+        top = topOf(readdirSync(folder));
+      } catch {
+        return null;
+      }
+    }
+    for (let i = 1;i <= TRIES_PER_ROUND; i++) {
+      const n = top + i;
+      try {
+        closeSync(openSync(join2(folder, `${n}.turn`), "wx", 384));
+      } catch (e) {
+        if (e.code === "EEXIST")
+          continue;
+        return null;
+      }
+      if (existsSync(join2(folder, `retired-${Math.floor(n / BLOCK)}`))) {
+        try {
+          unlinkSync(join2(folder, `${n}.turn`));
+        } catch {}
+        break;
+      }
+      if (n % BLOCK === 0 && n >= 2 * BLOCK)
+        retire(folder, n / BLOCK - 2);
+      return n;
+    }
+  }
+  return null;
+}
+function retire(folder, block) {
+  try {
+    closeSync(openSync(join2(folder, `retired-${block}`), "wx", 384));
+  } catch {
+    return;
+  }
+  let names = [];
+  try {
+    names = readdirSync(folder);
+  } catch {
+    return;
+  }
+  for (const name of names) {
+    const m = /^(\d+)\.turn$/.exec(name);
+    if (m && Math.floor(Number(m[1]) / BLOCK) === block) {
+      try {
+        unlinkSync(join2(folder, name));
+      } catch {}
+    }
+  }
+}
+var MAX_RETRY_WAIT_MS = 30000;
+function retryWaitMs(retryAfter, defaultSeconds, now) {
+  let ms = defaultSeconds * 1000;
+  if (retryAfter !== null && retryAfter.trim() !== "") {
+    const t = retryAfter.trim();
+    if (/^\d+(\.\d+)?$/.test(t))
+      ms = Number(t) * 1000;
+    else {
+      const d = Date.parse(t);
+      if (!Number.isNaN(d))
+        ms = Math.max(0, d - now);
+    }
+  }
+  if (!Number.isFinite(ms) || ms < 0)
+    return 0;
+  return ms > MAX_RETRY_WAIT_MS ? 0 : Math.round(ms);
+}
+var DEFAULT_RETRY_SECONDS = {
+  arxiv: 3
+};
+
 // src/web/judge.ts
 var CHALLENGE_MARKERS = ["just a moment", "cf-chl", "enable javascript and cookies", "access denied", "captcha"];
 var MIN_PAGE_CHARS = 500;
 var CHALLENGE_MAX_CHARS = 3000;
-function isChallenge(text) {
+var CHALLENGE_TITLES = [/^just a moment\.\.\.?(\s*\|.*)?$/, /^attention required!?\s*\|\s*cloudflare$/, /^verify(ing)? you are human\.?$/];
+function isChallenge(text, title = "") {
+  const firstLine = (text.split(`
+`).find((l) => l.trim() !== "") ?? "").trim().slice(0, 200).toLowerCase();
+  if ([title.trim().toLowerCase(), firstLine].some((h) => CHALLENGE_TITLES.some((re) => re.test(h))))
+    return true;
   if (text.length >= CHALLENGE_MAX_CHARS)
     return false;
   const lower = text.toLowerCase();
@@ -4979,13 +5180,376 @@ function judge(answer, minChars) {
   if (status === 402 || status >= 500)
     return { outcome: "failed", detail: code, timedOut: false };
   if (status >= 200 && status < 300) {
-    if (isChallenge(text))
+    if (isChallenge(text, answer.title))
       return { outcome: "blocked", detail: "challenge", timedOut: false };
     if (text.trim().length < minChars)
       return { outcome: "blocked", detail: "short", timedOut: false };
     return { outcome: "ok", detail: "ok", timedOut: false };
   }
   return { outcome: "failed", detail: code, timedOut: false };
+}
+
+// src/web/providers.ts
+import { existsSync as existsSync2, mkdtempSync, readFileSync as readFileSync2, rmSync } from "node:fs";
+import { createHash as createHash2 } from "node:crypto";
+import { join as join4 } from "node:path";
+
+// src/web/call-machine.ts
+var authRefused = (s) => s === 401 || s === 402;
+var callMachine = import_xstate_development_cjs.setup({
+  types: { context: {}, input: {}, events: {}, output: {} },
+  guards: {
+    nextKey: ({ context, event }) => event.type === "RESULT" && authRefused(event.status) && context.pos + 1 < context.order.length,
+    rateLimited: ({ event }) => event.type === "RESULT" && event.status === 429
+  },
+  actions: {
+    record: import_xstate_development_cjs.assign(({ context }) => ({ tried: [...context.tried, context.order[context.pos]] })),
+    advance: import_xstate_development_cjs.assign(({ context }) => ({ pos: context.pos + 1 })),
+    setWait: import_xstate_development_cjs.assign(({ context, event }) => event.type === "RESULT" ? { kind: "rateLimited", waitMs: retryWaitMs(event.retryAfter, context.retryDefaultS, event.now) } : {}),
+    markTimedOut: import_xstate_development_cjs.assign(() => ({ timedOut: true }))
+  }
+}).createMachine({
+  id: "call",
+  context: ({ input }) => ({ kind: "done", order: keyOrder(input.start, Math.max(1, input.keyCount)), pos: 0, tried: [], retryDefaultS: input.retryDefaultS, waitMs: 0, timedOut: false }),
+  initial: "attempting",
+  states: {
+    attempting: {
+      on: {
+        RESULT: [
+          { guard: "rateLimited", target: "rateLimited", actions: ["record", "setWait"] },
+          { guard: "nextKey", target: "attempting", reenter: true, actions: ["record", "advance"] },
+          { target: "done", actions: "record" }
+        ],
+        OUT_OF_TIME: { target: "done", actions: "markTimedOut" }
+      }
+    },
+    rateLimited: { type: "final" },
+    done: { type: "final" }
+  },
+  output: ({ context }) => ({
+    kind: context.kind,
+    waitMs: context.waitMs,
+    tried: context.tried,
+    timedOut: context.timedOut
+  })
+});
+function currentKey(ctx) {
+  return ctx.order[ctx.pos];
+}
+
+// src/web/settings.ts
+import { readFileSync } from "node:fs";
+import { join as join3 } from "node:path";
+var PROVIDER_TYPES = [
+  "exa",
+  "tinyfish",
+  "firecrawl",
+  "monid",
+  "monid-tinyfish",
+  "scrapling",
+  "browser",
+  "bird",
+  "browse-x",
+  "semanticscholar",
+  "openalex",
+  "arxiv",
+  "alphaxiv",
+  "crossref",
+  "command"
+];
+var KEYED_TYPES = ["exa", "tinyfish", "firecrawl", "semanticscholar"];
+var MIN_KEY_CHARS = 8;
+var CAN = {
+  exa: { search: true, fetch: true },
+  tinyfish: { search: true, fetch: true },
+  firecrawl: { search: true, fetch: true },
+  monid: { search: true, fetch: true },
+  "monid-tinyfish": { search: false, fetch: true },
+  scrapling: { search: false, fetch: true },
+  browser: { search: false, fetch: true },
+  bird: { search: true, fetch: true },
+  "browse-x": { search: true, fetch: true },
+  semanticscholar: { search: true, fetch: false },
+  openalex: { search: true, fetch: false },
+  arxiv: { search: true, fetch: false },
+  alphaxiv: { search: false, fetch: true },
+  crossref: { search: false, fetch: false },
+  command: { search: true, fetch: true }
+};
+var KINDS = ["papers", "x", "pdf"];
+var KIND_JOBS = { papers: ["search", "fetch"], x: ["search", "fetch"], pdf: ["fetch"] };
+var ARGV_JOBS = { command: ["search", "fetch"], scrapling: ["fetch"] };
+var NAME_PATTERN = "^[A-Za-z0-9][A-Za-z0-9._-]*$";
+var MAX_RETRY_AFTER_DEFAULT = 30;
+var SINGLE_TYPES = ["crossref"];
+var RATE_TYPES = ["exa", "tinyfish", "firecrawl", "monid", "monid-tinyfish", "bird", "browse-x", "semanticscholar", "openalex", "arxiv", "crossref"];
+var DEFAULT_PROFILE = {
+  search: ["exa", "monid", "tinyfish"],
+  fetch: ["tinyfish", "scrapling", "firecrawl", "exa", "monid", "browser"],
+  kinds: {
+    papers: { search: ["openalex", "arxiv", "semanticscholar", "exa"], fetch: ["alphaxiv", "tinyfish", "scrapling", "firecrawl", "exa", "monid", "browser"] },
+    x: { search: ["bird", "browse-x"], fetch: ["bird", "browse-x", "tinyfish", "scrapling", "monid"] },
+    pdf: { fetch: ["tinyfish", "exa", "firecrawl", "monid"] }
+  }
+};
+function entry(type, keys = []) {
+  return { type, keys, search: null, fetch: null, enabled: true, retryAfterDefault: null };
+}
+function defaultProviders() {
+  return {
+    exa: entry("exa", ["$EXA_API_KEY"]),
+    tinyfish: entry("tinyfish", ["$TINYFISH_API_KEY"]),
+    firecrawl: entry("firecrawl", ["$FIRECRAWL_API_KEY"]),
+    monid: entry("monid"),
+    "monid-tinyfish": entry("monid-tinyfish"),
+    scrapling: entry("scrapling"),
+    browser: entry("browser"),
+    bird: entry("bird"),
+    "browse-x": entry("browse-x"),
+    semanticscholar: entry("semanticscholar", ["$SEMANTIC_SCHOLAR_API_KEY"]),
+    openalex: entry("openalex"),
+    arxiv: entry("arxiv"),
+    alphaxiv: entry("alphaxiv"),
+    crossref: entry("crossref")
+  };
+}
+function defaultSettings() {
+  return { providers: defaultProviders(), profiles: { research: DEFAULT_PROFILE }, defaultProfile: "research" };
+}
+
+class SettingsError extends Error {
+}
+var RESERVED = ["plain", "plain-html", "firecrawl-stealth", "cache"];
+function settingsPath(env, platform = process.platform) {
+  if (env.RESEARCH_SKILL_SETTINGS)
+    return env.RESEARCH_SKILL_SETTINGS;
+  if (platform === "win32" && env.APPDATA)
+    return join3(env.APPDATA, "research-skill", "settings.json");
+  if (env.XDG_CONFIG_HOME)
+    return join3(env.XDG_CONFIG_HOME, "research-skill", "settings.json");
+  if (env.HOME)
+    return join3(env.HOME, ".config", "research-skill", "settings.json");
+  return null;
+}
+function isObj(v) {
+  return typeof v === "object" && v !== null && !Array.isArray(v);
+}
+function strList(v, field) {
+  if (!Array.isArray(v) || v.some((x) => typeof x !== "string" || x.length === 0)) {
+    throw new SettingsError(`settings: ${field} must be a list of non-empty strings`);
+  }
+  return v;
+}
+function onlyKeys(o, allowed, field) {
+  for (const k of Object.keys(o)) {
+    if (!allowed.includes(k))
+      throw new SettingsError(`settings: ${field}.${shown(k)} is not a known field (known: ${allowed.join(", ")})`);
+  }
+}
+function parseSettings(raw) {
+  if (!isObj(raw))
+    throw new SettingsError("settings: the file must hold one JSON object");
+  onlyKeys(raw, ["$schema", "profile", "profiles", "providers"], "settings");
+  if (raw.$schema !== undefined && typeof raw.$schema !== "string")
+    throw new SettingsError("settings: $schema must be a string");
+  const providers = defaultProviders();
+  if (raw.providers !== undefined) {
+    if (!isObj(raw.providers))
+      throw new SettingsError("settings: providers must be an object of name -> provider");
+    for (const [name, v] of Object.entries(raw.providers)) {
+      if (RESERVED.includes(name))
+        throw new SettingsError(`settings: providers.${shown(name)}: a built-in step name, not a provider name`);
+      const f = `providers.${shown(name)}`;
+      if (!new RegExp(NAME_PATTERN).test(name))
+        throw new SettingsError(`settings: ${f}: a provider name is letters, digits, . _ -`);
+      if (name.endsWith("-stealth"))
+        throw new SettingsError(`settings: ${f}: a name ending in -stealth is kept for the stealth step`);
+      if (!isObj(v))
+        throw new SettingsError(`settings: ${f} must be an object`);
+      onlyKeys(v, ["type", "keys", "search", "fetch", "enabled", "retryAfterDefault"], f);
+      const base = Object.hasOwn(providers, name) ? providers[name] : undefined;
+      if (base && v.type !== undefined && v.type !== base.type)
+        throw new SettingsError(`settings: providers.${shown(name)}.type: a built-in provider keeps its type (${base.type}); give the new provider another name`);
+      const typeRaw = v.type !== undefined ? v.type : base?.type;
+      if (typeof typeRaw !== "string" || !PROVIDER_TYPES.includes(typeRaw)) {
+        throw new SettingsError(`settings: ${f}.type must be one of ${PROVIDER_TYPES.join(", ")}${typeRaw === undefined ? " (a new name needs a type)" : `, got ${typeof typeRaw === "string" ? `"${shown(typeRaw)}"` : `a ${typeRaw === null ? "null" : typeof typeRaw}`}`}`);
+      }
+      const type = typeRaw;
+      if (!base && SINGLE_TYPES.includes(type))
+        throw new SettingsError(`settings: ${f}.type: ${type} is built in once (use the name "${type}")`);
+      const e = base && base.type === type ? { ...base } : entry(type);
+      if (v.keys !== undefined) {
+        if (!KEYED_TYPES.includes(type))
+          throw new SettingsError(`settings: ${f}.keys: type ${type} takes no keys${type.startsWith("monid") ? " (Monid uses the monid CLI's stored login)" : ""}`);
+        e.keys = typeof v.keys === "string" ? [v.keys] : strList(v.keys, `${f}.keys`);
+        e.keys.forEach((k, i) => {
+          if (k.startsWith("$") && !/^\$[A-Za-z_][A-Za-z0-9_]*$/.test(k))
+            throw new SettingsError(`settings: ${f}.keys[${i}]: a reference is $ and a variable name`);
+          if (!k.startsWith("$") && k.length < MIN_KEY_CHARS)
+            throw new SettingsError(`settings: ${f}.keys[${i}]: a literal key is at least ${MIN_KEY_CHARS} characters`);
+          if (!k.startsWith("$") && !usableKey(k))
+            throw new SettingsError(`settings: ${f}.keys[${i}]: a literal key may hold no control character or unpaired surrogate`);
+        });
+      }
+      for (const job of ["search", "fetch"]) {
+        if (v[job] === undefined)
+          continue;
+        if (!(ARGV_JOBS[type] ?? []).includes(job))
+          throw new SettingsError(`settings: ${f}.${job}: type ${type} takes no ${job} command line`);
+        e[job] = strList(v[job], `${f}.${job}`);
+        if (/[{}]/.test(e[job][0]))
+          throw new SettingsError(`settings: ${f}.${job}[0]: the program is a fixed name or path, not a placeholder`);
+      }
+      if (v.enabled !== undefined) {
+        if (typeof v.enabled !== "boolean")
+          throw new SettingsError(`settings: ${f}.enabled must be true or false`);
+        e.enabled = v.enabled;
+      }
+      if (v.retryAfterDefault !== undefined && !RATE_TYPES.includes(type))
+        throw new SettingsError(`settings: ${f}.retryAfterDefault: type ${type} reports no rate limit, so a wait would never apply`);
+      if (v.retryAfterDefault !== undefined) {
+        if (typeof v.retryAfterDefault !== "number" || v.retryAfterDefault < 0 || v.retryAfterDefault > MAX_RETRY_AFTER_DEFAULT)
+          throw new SettingsError(`settings: ${f}.retryAfterDefault must be seconds from 0 to 30`);
+        e.retryAfterDefault = v.retryAfterDefault;
+      }
+      if (type === "command") {
+        if (e.search === null && e.fetch === null)
+          throw new SettingsError(`settings: ${f}: a command provider needs search or fetch (an argv list)`);
+        if (e.fetch !== null && !e.fetch.some((a) => a.includes("{url}")))
+          throw new SettingsError(`settings: ${f}.fetch must contain {url}`);
+        if (e.search !== null && !e.search.some((a) => a.includes("{query}")))
+          throw new SettingsError(`settings: ${f}.search must contain {query}`);
+      } else if (type === "scrapling" && e.fetch !== null && !e.fetch.some((a) => a.includes("{url}"))) {
+        throw new SettingsError(`settings: ${f}.fetch must contain {url}`);
+      }
+      providers[name] = e;
+    }
+  }
+  const profiles = { research: DEFAULT_PROFILE };
+  if (raw.profiles !== undefined) {
+    if (!isObj(raw.profiles))
+      throw new SettingsError("settings: profiles must be an object of name -> profile");
+    for (const [name, v] of Object.entries(raw.profiles)) {
+      const f = `profiles.${shown(name)}`;
+      if (!new RegExp(NAME_PATTERN).test(name))
+        throw new SettingsError(`settings: ${f}: a profile name is letters, digits, . _ -`);
+      if (!isObj(v))
+        throw new SettingsError(`settings: ${f} must be an object`);
+      onlyKeys(v, ["search", "fetch", "kinds"], f);
+      const base = Object.hasOwn(profiles, name) ? profiles[name] : DEFAULT_PROFILE;
+      const prof = { search: base.search, fetch: base.fetch, kinds: { ...base.kinds } };
+      if (v.search !== undefined)
+        prof.search = strList(v.search, `${f}.search`);
+      if (v.fetch !== undefined)
+        prof.fetch = strList(v.fetch, `${f}.fetch`);
+      if (v.kinds !== undefined) {
+        if (!isObj(v.kinds))
+          throw new SettingsError(`settings: ${f}.kinds must be an object`);
+        onlyKeys(v.kinds, [...KINDS], `${f}.kinds`);
+        for (const [k, kv] of Object.entries(v.kinds)) {
+          const kf = `${f}.kinds.${k}`;
+          if (!isObj(kv))
+            throw new SettingsError(`settings: ${kf} must be an object`);
+          onlyKeys(kv, [...KIND_JOBS[k]], kf);
+          const o = { ...prof.kinds[k] ?? {} };
+          if (kv.search !== undefined)
+            o.search = strList(kv.search, `${kf}.search`);
+          if (kv.fetch !== undefined)
+            o.fetch = strList(kv.fetch, `${kf}.fetch`);
+          prof.kinds[k] = o;
+        }
+      }
+      profiles[name] = prof;
+    }
+  }
+  for (const [pname, prof] of Object.entries(profiles)) {
+    const lists = [
+      [`profiles.${pname}.search`, prof.search, "search"],
+      [`profiles.${pname}.fetch`, prof.fetch, "fetch"],
+      ...Object.entries(prof.kinds).flatMap(([k, o]) => [
+        ...o?.search ? [[`profiles.${pname}.kinds.${k}.search`, o.search, "search"]] : [],
+        ...o?.fetch ? [[`profiles.${pname}.kinds.${k}.fetch`, o.fetch, "fetch"]] : []
+      ])
+    ];
+    for (const [f, list, job] of lists) {
+      list.forEach((n, i) => {
+        const e = Object.hasOwn(providers, n) ? providers[n] : undefined;
+        if (list.indexOf(n) !== i)
+          throw new SettingsError(`settings: ${f}[${i}]: "${n}" is listed twice`);
+        if (!e)
+          throw new SettingsError(`settings: ${f}[${i}] names "${shown(n)}", which is not a provider (built in or under providers)`);
+        const can = e.type === "command" ? job === "search" ? e.search !== null : e.fetch !== null : CAN[e.type][job];
+        if (!can)
+          throw new SettingsError(`settings: ${f}[${i}]: "${n}" (type ${e.type}) cannot ${job}`);
+      });
+    }
+  }
+  let defaultProfile = "research";
+  if (raw.profile !== undefined) {
+    if (typeof raw.profile !== "string" || !Object.hasOwn(profiles, raw.profile))
+      throw new SettingsError(`settings: profile must name one of the profiles (${Object.keys(profiles).join(", ")})`);
+    defaultProfile = raw.profile;
+  }
+  return { providers, profiles, defaultProfile };
+}
+function loadSettings(env, profileFlag = null, read = readOrNull) {
+  const path = settingsPath(env);
+  const text = path === null ? null : read(path);
+  let settings = defaultSettings();
+  if (text !== null) {
+    let raw;
+    try {
+      raw = JSON.parse(text);
+    } catch {
+      throw new SettingsError(`settings: ${path} is not valid JSON`);
+    }
+    settings = parseSettings(raw);
+  }
+  const profile = profileFlag ?? env.RESEARCH_SKILL_PROFILE ?? settings.defaultProfile;
+  if (!Object.hasOwn(settings.profiles, profile)) {
+    throw new SettingsError(`settings: the profile asked for (--profile, else RESEARCH_SKILL_PROFILE, else the file's profile) is not defined (defined: ${Object.keys(settings.profiles).map(shown).join(", ")})`);
+  }
+  return { settings, path, found: text !== null, profile };
+}
+function readOrNull(p) {
+  try {
+    return readFileSync(p, "utf8");
+  } catch (e) {
+    if (e.code === "ENOENT")
+      return null;
+    throw new SettingsError(`settings: ${p} cannot be read (${e.code ?? "error"})`);
+  }
+}
+function resolveKeys(keys, env) {
+  return keys.flatMap((k) => {
+    if (!k.startsWith("$"))
+      return usableKey(k) ? [k] : [];
+    const name = k.slice(1);
+    const raw = Object.hasOwn(env, name) ? env[name] : undefined;
+    if (typeof raw !== "string")
+      return [];
+    return raw.split(",").map((x) => x.trim()).filter(usableKey);
+  });
+}
+function usableKey(k) {
+  return k.length >= MIN_KEY_CHARS && !/[\u0000-\u001f\u007f]/.test(k) && wellFormed(k);
+}
+var LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
+function wellFormed(s) {
+  return !new RegExp(LONE_SURROGATE.source).test(s);
+}
+function shown(v) {
+  const s = typeof v === "string" ? v : typeof v;
+  const j = JSON.stringify(s.replace(LONE_SURROGATE, "�")).slice(1, -1);
+  return j.length > 80 ? j.slice(0, 79) + "…" : j;
+}
+function keyVars(s) {
+  return [...new Set(Object.values(s.providers).flatMap((e) => e.keys.filter((k) => k.startsWith("$")).map((k) => k.slice(1))))];
+}
+function orderFor(l, job, kind) {
+  const prof = l.settings.profiles[l.profile];
+  const k = kind === null ? undefined : prof.kinds[kind]?.[job];
+  return k ?? prof[job];
 }
 
 // src/web/html.ts
@@ -5036,32 +5600,119 @@ function htmlToText(html) {
 }
 
 // src/web/providers.ts
-var KEY_VARS = {
-  exa: "EXA_API_KEY",
-  tinyfish: "TINYFISH_API_KEY",
-  firecrawl: "FIRECRAWL_API_KEY"
-};
+var loadedCache = new WeakMap;
+function loaded(deps) {
+  if (deps.settings)
+    return deps.settings;
+  let l = loadedCache.get(deps.env);
+  if (!l) {
+    l = loadSettings(deps.env);
+    loadedCache.set(deps.env, l);
+  }
+  return l;
+}
+function entryOf(deps, provider) {
+  return loaded(deps).settings.providers[provider];
+}
 function keysOf(deps, provider) {
-  return (deps.env[KEY_VARS[provider]] ?? "").split(",").map((k) => k.trim()).filter((k) => k.length > 0);
+  const e = entryOf(deps, provider);
+  return e ? resolveKeys(e.keys, deps.env) : [];
 }
 function allKeys(deps) {
-  return ["exa", "tinyfish", "firecrawl"].flatMap((p) => keysOf(deps, p));
+  return Object.keys(loaded(deps).settings.providers).flatMap((p) => keysOf(deps, p));
+}
+var BUILTIN_KEY_VARS = ["EXA_API_KEY", "TINYFISH_API_KEY", "FIRECRAWL_API_KEY", "MONID_API_KEY", "SEMANTIC_SCHOLAR_API_KEY"];
+function secretVars(deps) {
+  return [...new Set([...BUILTIN_KEY_VARS, ...keyVars(loaded(deps).settings)])];
+}
+function makeEnvRedactor(env) {
+  return redactorFor(BUILTIN_KEY_VARS.flatMap((v) => resolveKeys([`$${v}`], env)));
 }
 function makeRedactor(deps) {
-  const keys = allKeys(deps).filter((k) => k.length >= 4);
-  return (s) => keys.reduce((acc, k) => acc.split(k).join("***"), s);
+  return redactorFor(allKeys(deps));
 }
-function isConfigured(deps, provider) {
-  return keysOf(deps, provider).length > 0;
+function redactorFor(keys) {
+  const forms = new Set;
+  for (const k of keys) {
+    if (k.length === 0)
+      continue;
+    forms.add(k);
+    forms.add(JSON.stringify(k).slice(1, -1));
+    try {
+      forms.add(encodeURIComponent(k));
+    } catch {}
+  }
+  const list = [...forms].sort((a, b) => b.length - a.length);
+  return (s) => list.reduce((acc, k) => acc.split(k).join("***"), s);
 }
-function detect(deps) {
-  return {
-    exa: isConfigured(deps, "exa"),
-    tinyfish: isConfigured(deps, "tinyfish"),
-    firecrawl: isConfigured(deps, "firecrawl"),
-    browser: deps.which("agent-browser"),
-    bird: deps.which("bird")
-  };
+function alphaxivScript(deps) {
+  if (deps.env.ALPHAXIV_SCRIPT)
+    return deps.env.ALPHAXIV_SCRIPT;
+  return deps.alphaxivDefault ?? null;
+}
+function browseXScript(deps) {
+  if (deps.env.BROWSE_X_SCRIPT)
+    return deps.env.BROWSE_X_SCRIPT;
+  return deps.env.HOME ? join4(deps.env.HOME, ".pi", "agent", "skills", "browse-x", "scripts", "browse-x.ts") : null;
+}
+function serviceId(deps, provider) {
+  const e = entryOf(deps, provider);
+  if (!e)
+    return `unknown:${provider}`;
+  if (e.type === "monid" || e.type === "monid-tinyfish")
+    return "monid";
+  if (e.type === "command")
+    return `command:${provider}`;
+  const keys = keysOf(deps, provider);
+  if (keys.length === 0)
+    return e.type;
+  return `${e.type}:${createHash2("sha256").update([...keys].sort().join(`
+`)).digest("hex").slice(0, 16)}`;
+}
+function missing(deps, provider, job) {
+  const e = entryOf(deps, provider);
+  if (!e)
+    return "unknown";
+  if (!e.enabled)
+    return "off";
+  switch (e.type) {
+    case "exa":
+    case "tinyfish":
+    case "firecrawl":
+      return keysOf(deps, provider).length > 0 ? null : "no-key";
+    case "monid":
+    case "monid-tinyfish":
+      return deps.which("monid") ? null : "no-tool";
+    case "scrapling":
+      return deps.which(e.fetch?.[0] ?? "scrapling") ? null : "no-tool";
+    case "command": {
+      const progs = (job === undefined ? [e.search, e.fetch] : [job === "search" ? e.search : e.fetch]).filter((x) => x !== null).map((a) => a[0]);
+      return progs.some((p) => deps.which(p)) ? null : "no-tool";
+    }
+    case "browser":
+      return deps.which("agent-browser") ? null : "no-tool";
+    case "bird":
+      return deps.which("bird") ? null : "no-tool";
+    case "browse-x": {
+      const f = browseXScript(deps);
+      return deps.which("bun") && f !== null && existsSync2(f) ? null : "no-tool";
+    }
+    case "semanticscholar":
+    case "openalex":
+    case "crossref":
+    case "arxiv":
+      return null;
+    case "alphaxiv": {
+      const f = alphaxivScript(deps);
+      return deps.which("bash") && f !== null && existsSync2(f) ? null : "no-tool";
+    }
+  }
+}
+function canDo(deps, provider, job) {
+  const e = entryOf(deps, provider);
+  if (!e)
+    return false;
+  return e.type === "command" ? job === "search" ? e.search !== null : e.fetch !== null : CAN[e.type][job];
 }
 function isTimeout(e) {
   const name = e?.name;
@@ -5073,24 +5724,60 @@ async function httpCall(deps, url, init, timeoutMs) {
     const signal = deps.signal ? AbortSignal.any([timeout, deps.signal]) : timeout;
     const res = await deps.http(url, { ...init, signal });
     const body = await res.text();
-    return { kind: "response", status: res.status, contentType: res.headers.get("content-type") ?? "", body };
+    return { kind: "response", status: res.status, contentType: res.headers.get("content-type") ?? "", body, retryAfter: res.headers.get("retry-after") };
   } catch (e) {
     if (isTimeout(e))
       return { kind: "timeout" };
     return { kind: "error", detail: "network" };
   }
 }
-async function withKey(deps, provider, call) {
+function turnOf(deps, provider, n) {
+  if (n <= 1)
+    return 0;
+  const dir = stateDir(deps.env);
+  const t = deps.turn ? deps.turn(provider) : dir === null ? null : takeTurn(dir, provider);
+  return t ?? Math.floor(deps.random() * n);
+}
+async function withKey(deps, provider, budgetMs, call) {
+  const deadline = deps.now() + budgetMs;
   const keys = keysOf(deps, provider);
-  if (keys.length === 0)
-    throw new Error(`withKey: ${KEY_VARS[provider]} is not set`);
-  const first = Math.floor(deps.random() * keys.length) % keys.length;
-  const r = await call(keys[first]);
-  if (r.kind === "response" && (r.status === 401 || r.status === 402) && keys.length > 1) {
-    const others = keys.filter((_, i) => i !== first);
-    return call(others[Math.floor(deps.random() * others.length) % others.length]);
+  const actor = import_xstate_development_cjs.createActor(callMachine, { input: { keyCount: Math.max(1, keys.length), start: keys.length > 0 ? turnOf(deps, provider, keys.length) : 0, retryDefaultS: retryDefault(deps, provider) } });
+  actor.start();
+  let last = { kind: "timeout" };
+  while (actor.getSnapshot().status !== "done") {
+    const left = deadline - deps.now();
+    if (left <= 0 || deps.signal?.aborted) {
+      actor.send({ type: "OUT_OF_TIME" });
+      continue;
+    }
+    const budget = AbortSignal.timeout(left);
+    const d = { ...deps, signal: deps.signal ? AbortSignal.any([deps.signal, budget]) : budget };
+    const key = keys.length > 0 ? keys[currentKey(actor.getSnapshot().context)] : null;
+    last = await call(key, d);
+    if (deps.now() > deadline || deps.signal?.aborted) {
+      last = { kind: "timeout" };
+      actor.send({ type: "OUT_OF_TIME" });
+      continue;
+    }
+    actor.send({ type: "RESULT", status: last.kind === "response" ? last.status : null, retryAfter: last.kind === "response" ? last.retryAfter ?? null : null, now: Date.now() });
   }
-  return r;
+  const out = actor.getSnapshot().output;
+  actor.stop();
+  if (out.timedOut)
+    return { kind: "timeout" };
+  return out.kind === "rateLimited" && last.kind === "response" ? { ...last, waitMs: out.waitMs } : last;
+}
+function decide429(deps, provider, retryAfter) {
+  const actor = import_xstate_development_cjs.createActor(callMachine, { input: { keyCount: 1, start: 0, retryDefaultS: retryDefault(deps, provider) } });
+  actor.start();
+  actor.send({ type: "RESULT", status: 429, retryAfter, now: Date.now() });
+  const w = actor.getSnapshot().output.waitMs;
+  actor.stop();
+  return w;
+}
+function retryDefault(deps, provider) {
+  const e = entryOf(deps, provider);
+  return e?.retryAfterDefault ?? DEFAULT_RETRY_SECONDS[e?.type ?? provider] ?? 0;
 }
 function parseJson(body) {
   try {
@@ -5105,10 +5792,22 @@ function siteQuery(q) {
   return `${q.query} ${q.domains.map((d) => `site:${d}`).join(" OR ")}`;
 }
 function toDate(v) {
-  if (typeof v !== "string" || v.length < 10)
+  if (typeof v !== "string")
     return null;
-  const m = /^(\d{4}-\d{2}-\d{2})/.exec(v);
-  return m ? m[1] : null;
+  const t = v.trim();
+  const m = /^(\d{4})-(\d{2})-(\d{2})(.*)$/.exec(t);
+  if (!m)
+    return null;
+  const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  const day = new Date(Date.UTC(y, mo - 1, d));
+  if (day.getUTCFullYear() !== y || day.getUTCMonth() !== mo - 1 || day.getUTCDate() !== d)
+    return null;
+  if (m[4] === "")
+    return `${m[1]}-${m[2]}-${m[3]}`;
+  if (!/^[T ]\d{2}:\d{2}/.test(m[4]))
+    return null;
+  const inst = Date.parse(t.replace(" ", "T"));
+  return Number.isNaN(inst) ? null : new Date(inst).toISOString().slice(0, 10);
 }
 function str(v) {
   return typeof v === "string" ? v : "";
@@ -5119,12 +5818,35 @@ function skipOf(r) {
   if (r.kind === "error")
     return { kind: "skip", http: r.detail };
   if (r.status < 200 || r.status >= 300)
-    return { kind: "skip", http: String(r.status) };
+    return { kind: "skip", http: String(r.status), waitMs: r.waitMs };
   return null;
 }
 async function searchWith(deps, provider, q) {
   const t = deps.searchTimeoutMs;
-  if (provider === "exa") {
+  const type = entryOf(deps, provider)?.type ?? provider;
+  switch (type) {
+    case "monid":
+      return searchMonid(deps, provider, q);
+    case "semanticscholar":
+      return searchSemanticScholar(deps, provider, q);
+    case "openalex":
+      return searchOpenAlex(deps, q, provider);
+    case "arxiv":
+      return searchArxiv(deps, q, provider);
+    case "bird":
+      return searchBird(deps, q, provider);
+    case "browse-x":
+      return searchBrowseX(deps, q, provider);
+    case "command":
+      return searchCommand(deps, provider, q);
+    case "exa":
+    case "tinyfish":
+    case "firecrawl":
+      break;
+    default:
+      return { kind: "skip", http: "cannot-search" };
+  }
+  if (type === "exa") {
     const payload = {
       query: q.query,
       numResults: q.n,
@@ -5137,9 +5859,9 @@ async function searchWith(deps, provider, q) {
       payload.startPublishedDate = `${q.since}T00:00:00.000Z`;
     if (q.until)
       payload.endPublishedDate = `${q.until}T23:59:59.999Z`;
-    const r = await withKey(deps, "exa", (key) => httpCall(deps, "https://api.exa.ai/search", {
+    const r = await withKey(deps, provider, t, (key, d) => httpCall(d, "https://api.exa.ai/search", {
       method: "POST",
-      headers: { "x-api-key": key, "Content-Type": "application/json" },
+      headers: { "x-api-key": key ?? "", "Content-Type": "application/json" },
       body: JSON.stringify(payload)
     }, t));
     const skip = skipOf(r);
@@ -5150,7 +5872,7 @@ async function searchWith(deps, provider, q) {
       return { kind: "skip", http: "bad-answer" };
     return {
       kind: "hits",
-      hits: body.results.map((x) => ({
+      hits: validHits(body.results, (x) => ({
         title: str(x.title),
         url: str(x.url),
         date: toDate(x.publishedDate),
@@ -5158,10 +5880,10 @@ async function searchWith(deps, provider, q) {
       }))
     };
   }
-  if (provider === "tinyfish") {
-    const r = await withKey(deps, "tinyfish", (key) => httpCall(deps, `https://api.search.tinyfish.ai?query=${encodeURIComponent(siteQuery(q))}`, {
+  if (type === "tinyfish") {
+    const r = await withKey(deps, provider, t, (key, d) => httpCall(d, `https://api.search.tinyfish.ai?query=${encodeURIComponent(siteQuery(q))}`, {
       method: "GET",
-      headers: { "X-API-Key": key }
+      headers: { "X-API-Key": key ?? "" }
     }, t));
     const skip = skipOf(r);
     if (skip)
@@ -5171,10 +5893,10 @@ async function searchWith(deps, provider, q) {
       return { kind: "skip", http: "bad-answer" };
     return {
       kind: "hits",
-      hits: body.results.map((x) => ({ title: str(x.title), url: str(x.url), date: toDate(x.published_date ?? x.date), snippet: str(x.snippet) }))
+      hits: validHits(body.results, (x) => ({ title: str(x.title), url: str(x.url), date: toDate(x.published_date ?? x.date), snippet: str(x.snippet) }))
     };
   }
-  const r = await withKey(deps, "firecrawl", (key) => httpCall(deps, "https://api.firecrawl.dev/v2/search", {
+  const r = await withKey(deps, provider, t, (key, d) => httpCall(d, "https://api.firecrawl.dev/v2/search", {
     method: "POST",
     headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
     body: JSON.stringify({ query: siteQuery(q), limit: q.n })
@@ -5188,7 +5910,7 @@ async function searchWith(deps, provider, q) {
   const list = Array.isArray(body.data) ? body.data : body.data.web ?? [];
   return {
     kind: "hits",
-    hits: list.map((x) => ({ title: str(x.title), url: str(x.url), date: toDate(x.date ?? x.publishedDate), snippet: str(x.description ?? x.markdown) }))
+    hits: validHits(list, (x) => ({ title: str(x.title), url: str(x.url), date: toDate(x.date ?? x.publishedDate), snippet: str(x.description ?? x.markdown) }))
   };
 }
 function providerError(r) {
@@ -5197,13 +5919,13 @@ function providerError(r) {
   if (r.kind === "error")
     return { kind: "error", detail: r.detail };
   if (r.status < 200 || r.status >= 300)
-    return { kind: "error", detail: `provider-http${r.status}` };
+    return { kind: "error", detail: `provider-http${r.status}`, waitMs: r.status === 429 ? r.waitMs ?? 0 : undefined };
   return null;
 }
-async function fetchTinyfish(deps, url) {
-  const r = await withKey(deps, "tinyfish", (key) => httpCall(deps, "https://api.fetch.tinyfish.ai", {
+async function fetchTinyfish(deps, url, provider = "tinyfish") {
+  const r = await withKey(deps, provider, deps.fetchTimeoutMs, (key, d) => httpCall(d, "https://api.fetch.tinyfish.ai", {
     method: "POST",
-    headers: { "X-API-Key": key, "Content-Type": "application/json" },
+    headers: { "X-API-Key": key ?? "", "Content-Type": "application/json" },
     body: JSON.stringify({ urls: [url], format: "markdown", links: false, image_links: false })
   }, deps.fetchTimeoutMs));
   const err = providerError(r);
@@ -5220,10 +5942,10 @@ async function fetchTinyfish(deps, url) {
     return { kind: "page", status: e.status, text: "", title: "" };
   return { kind: "error", detail: "provider-error" };
 }
-async function fetchExa(deps, url) {
-  const r = await withKey(deps, "exa", (key) => httpCall(deps, "https://api.exa.ai/contents", {
+async function fetchExa(deps, url, provider = "exa") {
+  const r = await withKey(deps, provider, deps.fetchTimeoutMs, (key, d) => httpCall(d, "https://api.exa.ai/contents", {
     method: "POST",
-    headers: { "x-api-key": key, "Content-Type": "application/json" },
+    headers: { "x-api-key": key ?? "", "Content-Type": "application/json" },
     body: JSON.stringify({ urls: [url], text: true })
   }, deps.fetchTimeoutMs));
   const err = providerError(r);
@@ -5238,13 +5960,13 @@ async function fetchExa(deps, url) {
     return { kind: "page", status: code, text: "", title: "" };
   return { kind: "error", detail: "provider-error" };
 }
-async function fetchFirecrawl(deps, url, stealth, wait) {
+async function fetchFirecrawl(deps, url, stealth, wait, provider = "firecrawl") {
   const payload = { url, formats: ["markdown"], onlyMainContent: true };
   if (wait !== null)
     payload.waitFor = wait;
   if (stealth)
     payload.proxy = "stealth";
-  const r = await withKey(deps, "firecrawl", (key) => httpCall(deps, "https://api.firecrawl.dev/v2/scrape", {
+  const r = await withKey(deps, provider, deps.fetchTimeoutMs, (key, d) => httpCall(d, "https://api.firecrawl.dev/v2/scrape", {
     method: "POST",
     headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
     body: JSON.stringify(payload)
@@ -5340,11 +6062,13 @@ function fetchBrowser(deps, url, wait) {
   });
   return p;
 }
-async function fetchBird(deps, url, handle = null) {
+async function fetchBird(deps, url, handle = null, provider = "bird") {
   const args = handle === null ? ["--backend", "fxtwitter", "read", url, "--plain"] : ["--backend", "fxtwitter", "user-tweets", handle, "--plain"];
   const r = await deps.exec("bird", args, deps.fetchTimeoutMs, deps.signal);
   if (r.timedOut)
     return { kind: "timeout" };
+  if (r.code !== 0 && /\b429\b|rate limit/i.test(r.stderr))
+    return { kind: "error", detail: "provider-http429", waitMs: decide429(deps, provider, retryAfterIn(r.stderr)) };
   if (r.code !== 0 && handle !== null)
     return { kind: "error", detail: "bird-error" };
   if (r.code !== 0) {
@@ -5356,6 +6080,436 @@ async function fetchBird(deps, url, handle = null) {
   const firstLine = text.split(`
 `).find((l) => l.trim().length > 0) ?? "";
   return { kind: "page", status: 200, text, title: firstLine.replace(/:$/, "").trim() };
+}
+function parseLooseJson(out) {
+  const i = out.indexOf("{");
+  return i === -1 ? undefined : parseJson(out.slice(i));
+}
+async function monidRun(deps, provider, endpoint, args, timeoutMs) {
+  const a = ["run", "-p", provider, "-e", endpoint, "-w", String(Math.max(5, Math.floor(timeoutMs / 1000) - 2)), "-j"];
+  if (args.input !== undefined)
+    a.push("-i", JSON.stringify(args.input));
+  if (args.query !== undefined)
+    a.push("--query", JSON.stringify(args.query));
+  const r = await deps.exec("monid", a, timeoutMs, deps.signal);
+  if (r.timedOut)
+    return { kind: "timeout" };
+  const j = parseLooseJson(r.stdout);
+  if (!j || typeof j !== "object")
+    return { kind: "error", detail: r.code === 0 ? "monid-bad-answer" : "monid-error" };
+  const status = typeof j.providerResponse?.httpStatus === "number" ? j.providerResponse.httpStatus : 0;
+  if (status !== 0 && (status < 200 || status >= 300))
+    return { kind: "ok", status, output: undefined };
+  if (r.code !== 0 || j.status !== undefined && j.status !== "COMPLETED")
+    return { kind: "error", detail: "monid-run-failed" };
+  return { kind: "ok", status: status || 200, output: j.output };
+}
+async function searchMonid(deps, provider, q) {
+  const r = await monidRun(deps, "context.dev", "/web/search", { input: { query: siteQuery(q), numResults: Math.max(q.n, 5) } }, deps.searchTimeoutMs);
+  if (r.kind === "timeout")
+    return { kind: "skip", http: "timeout" };
+  if (r.kind === "error")
+    return { kind: "skip", http: r.detail };
+  if (r.status < 200 || r.status >= 300)
+    return { kind: "skip", http: String(r.status), waitMs: r.status === 429 ? decide429(deps, provider, null) : undefined };
+  const o = r.output;
+  const list = o?.results ?? o?.data;
+  if (!Array.isArray(list))
+    return { kind: "skip", http: "bad-answer" };
+  return { kind: "hits", hits: validHits(list, (x) => ({ title: str(x.title), url: str(x.url), date: toDate(x.publishedDate ?? x.date ?? x.published_date), snippet: str(x.snippet ?? x.description ?? x.text) })) };
+}
+async function fetchMonid(deps, url, free, provider = free ? "monid-tinyfish" : "monid") {
+  const r = free ? await monidRun(deps, "tinyfish", "/free/fetch", { input: { urls: [url] } }, deps.fetchTimeoutMs) : await monidRun(deps, "context.dev", "/web/scrape/markdown", { query: { url } }, deps.fetchTimeoutMs);
+  if (r.kind !== "ok")
+    return r;
+  if (r.status < 200 || r.status >= 300)
+    return { kind: "error", detail: `provider-http${r.status}`, waitMs: r.status === 429 ? decide429(deps, provider, null) : undefined };
+  const o = r.output;
+  if (free) {
+    const hit = o?.results?.[0];
+    if (!hit)
+      return { kind: "error", detail: "provider-error" };
+    const text = typeof hit.text === "string" ? hit.text : hit.text == null ? "" : JSON.stringify(hit.text);
+    return { kind: "page", status: 200, text, title: str(hit.title) };
+  }
+  const md = o?.markdown;
+  if (typeof md !== "string")
+    return { kind: "error", detail: "provider-error" };
+  const title = /^#\s+(.+)$/m.exec(md)?.[1] ?? "";
+  return { kind: "page", status: 200, text: md, title };
+}
+function fillArgs(argv, vars) {
+  return argv.map((a) => a.replace(/\{(url|out|query|n)\}/g, (m, k) => vars[k] ?? m));
+}
+function scratchFile(deps) {
+  const base = tempBase(deps.env);
+  if (base === null)
+    throw new Error("no absolute temp folder (TMPDIR, TEMP, TMP)");
+  const dir = mkdtempSync(join4(base, "web-cmd-"));
+  return { dir, out: join4(dir, "page.md") };
+}
+var SCRAPLING_FETCH = ["scrapling", "extract", "get", "{url}", "{out}"];
+async function fetchCommand(deps, provider, url) {
+  const e = entryOf(deps, provider);
+  const argv = e?.fetch ?? (e?.type === "scrapling" ? SCRAPLING_FETCH : null);
+  if (!argv)
+    return { kind: "error", detail: "no-command" };
+  const { dir, out } = scratchFile(deps);
+  try {
+    const args = fillArgs(argv, { url, out });
+    const r = await deps.exec(args[0], args.slice(1), deps.fetchTimeoutMs, deps.signal);
+    if (r.timedOut)
+      return { kind: "timeout" };
+    let text = "";
+    if (argv.some((a) => a.includes("{out}"))) {
+      try {
+        text = readFileSync2(out, "utf8");
+      } catch {
+        text = "";
+      }
+    } else
+      text = r.stdout;
+    if (r.code !== 0)
+      return { kind: "error", detail: "command-error" };
+    if (text.trim() === "")
+      return { kind: "error", detail: "command-empty" };
+    const title = /^#\s+(.+)$/m.exec(text)?.[1] ?? "";
+    return { kind: "page", status: 200, text: text.trim(), title };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+async function searchCommand(deps, provider, q) {
+  const e = entryOf(deps, provider);
+  if (!e?.search)
+    return { kind: "skip", http: "no-command" };
+  const { dir, out } = scratchFile(deps);
+  try {
+    const args = fillArgs(e.search, { query: siteQuery(q), out, n: String(q.n) });
+    const r = await deps.exec(args[0], args.slice(1), deps.searchTimeoutMs, deps.signal);
+    if (r.timedOut)
+      return { kind: "skip", http: "timeout" };
+    let raw = r.stdout;
+    if (e.search.some((a) => a.includes("{out}"))) {
+      try {
+        raw = readFileSync2(out, "utf8");
+      } catch {
+        raw = "";
+      }
+    }
+    if (r.code !== 0)
+      return { kind: "skip", http: "command-error" };
+    const j = parseJson(raw.trim());
+    const list = Array.isArray(j) ? j : j?.results;
+    if (!Array.isArray(list))
+      return { kind: "skip", http: "bad-answer" };
+    return { kind: "hits", hits: validHits(list, (x) => ({ title: str(x.title), url: str(x.url), date: toDate(x.date), snippet: str(x.snippet) })) };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+var POLITE = (deps) => deps.env.RESEARCH_SKILL_MAILTO ? { "User-Agent": `research-skill (mailto:${deps.env.RESEARCH_SKILL_MAILTO})` } : { "User-Agent": "research-skill" };
+async function searchSemanticScholar(deps, provider, q) {
+  const params = new URLSearchParams({ query: q.query, limit: String(q.n), fields: "title,url,year,publicationDate,externalIds,abstract,venue,citationCount" });
+  if (q.since || q.until)
+    params.set("publicationDateOrYear", `${q.since ?? ""}:${q.until ?? ""}`);
+  const u = `https://api.semanticscholar.org/graph/v1/paper/search?${params}`;
+  const call = (key, d) => httpCall(d, u, { headers: { ...POLITE(deps), ...key ? { "x-api-key": key } : {} } }, deps.searchTimeoutMs);
+  const r = await withKey(deps, provider, deps.searchTimeoutMs, (k, d) => call(k, d));
+  const skip = skipOf(r);
+  if (skip)
+    return skip;
+  const body = parseJson(r.body);
+  if (!body || !Array.isArray(body.data))
+    return { kind: "skip", http: "bad-answer" };
+  return {
+    kind: "hits",
+    hits: validHits(body.data, (x) => {
+      const doi = str(x.externalIds?.DOI);
+      const meta = [str(x.venue), typeof x.citationCount === "number" ? `${x.citationCount} citations` : "", doi ? `doi:${doi}` : ""].filter(Boolean).join("; ");
+      const year = typeof x.year === "number" ? String(x.year) : "";
+      const date = toDate(x.publicationDate);
+      return { title: str(x.title), url: doi ? `https://doi.org/${doi}` : str(x.url), date, snippet: [date === null && year ? `year ${year}` : "", meta, str(x.abstract)].filter(Boolean).join(" | ") };
+    })
+  };
+}
+async function searchOpenAlex(deps, q, provider = "openalex") {
+  const params = new URLSearchParams({ search: q.query, "per-page": String(q.n) });
+  const filters = [];
+  if (q.since)
+    filters.push(`from_publication_date:${q.since}`);
+  if (q.until)
+    filters.push(`to_publication_date:${q.until}`);
+  if (filters.length > 0)
+    params.set("filter", filters.join(","));
+  if (deps.env.RESEARCH_SKILL_MAILTO)
+    params.set("mailto", deps.env.RESEARCH_SKILL_MAILTO);
+  const r = await withKey(deps, provider, deps.searchTimeoutMs, (_k, d) => httpCall(d, `https://api.openalex.org/works?${params}`, { headers: POLITE(deps) }, deps.searchTimeoutMs));
+  const skip = skipOf(r);
+  if (skip)
+    return skip;
+  const body = parseJson(r.body);
+  if (!body || !Array.isArray(body.results))
+    return { kind: "skip", http: "bad-answer" };
+  return {
+    kind: "hits",
+    hits: validHits(body.results, (x) => {
+      const doi = str(x.doi);
+      const loc = x.primary_location;
+      const meta = [str(loc?.source?.display_name), typeof x.cited_by_count === "number" ? `${x.cited_by_count} citations` : "", x.is_retracted === true ? "RETRACTED" : ""].filter(Boolean).join("; ");
+      return { title: str(x.title ?? x.display_name), url: doi || str(x.id), date: toDate(x.publication_date), snippet: meta };
+    })
+  };
+}
+var CROSSREF_MAX_PAGES = 10;
+async function checkRetraction(deps, rawDoi) {
+  const doi = rawDoi.replace(/^https?:\/\/(dx\.)?doi\.org\//i, "").replace(/^doi:/i, "").trim();
+  const mailto = deps.env.RESEARCH_SKILL_MAILTO ? `&mailto=${encodeURIComponent(deps.env.RESEARCH_SKILL_MAILTO)}` : "";
+  const fail = (detail, waitMs) => ({ doi, status: "error", notices: [], detail, waitMs });
+  const items = [];
+  let cursor = "*";
+  let total = null;
+  for (let page = 0;; page++) {
+    if (page >= CROSSREF_MAX_PAGES)
+      return fail(`more than ${CROSSREF_MAX_PAGES * 100} notices; check incomplete`);
+    const r = await withKey(deps, "crossref", deps.searchTimeoutMs, (_k, d) => httpCall(d, `https://api.crossref.org/v1/works?filter=updates:${encodeURIComponent(doi)}&rows=100&cursor=${encodeURIComponent(cursor)}${mailto}`, { headers: POLITE(deps) }, deps.searchTimeoutMs));
+    if (r.kind !== "response")
+      return fail(r.kind === "timeout" ? "timeout" : r.detail);
+    if (r.status !== 200)
+      return fail(`http${r.status}`, r.waitMs);
+    const body = parseJson(r.body);
+    const got = body?.message?.items;
+    const t = body?.message?.["total-results"];
+    if (!Array.isArray(got) || got.some((x) => !isRec(x)) || typeof t !== "number" || !Number.isInteger(t) || t < 0)
+      return fail("bad-answer");
+    if (total !== null && t !== total)
+      return fail("total changed between pages; check incomplete");
+    total = t;
+    items.push(...got);
+    if (items.length > total)
+      return fail("more notices than Crossref's total; check incomplete");
+    if (items.length === total)
+      break;
+    const next = body?.message?.["next-cursor"];
+    if (got.length === 0 || typeof next !== "string" || next === "" || next === cursor)
+      return fail(`${items.length} of ${total} notices and no next page; check incomplete`);
+    cursor = next;
+  }
+  const notices = [];
+  const target = doi.toLowerCase();
+  for (const it of items) {
+    const ups = it["update-to"];
+    if (!Array.isArray(ups) || ups.some((u) => !isRec(u)))
+      return fail("bad-answer: a notice without update-to");
+    const mine = ups.filter((u) => str(u.DOI).toLowerCase() === target);
+    if (mine.length === 0)
+      return fail("bad-answer: a notice that does not name this DOI");
+    for (const u of mine) {
+      const type = str(u.type).trim();
+      const noticeDoi = str(it.DOI).trim();
+      if (type === "" || noticeDoi === "")
+        return fail("bad-answer: a notice without type or DOI");
+      let date = null;
+      if (u.updated !== undefined) {
+        const parts = u.updated?.["date-parts"];
+        const first = Array.isArray(parts) && Array.isArray(parts[0]) ? parts[0] : null;
+        if (!first || first.length === 0 || first.length > 3 || first.some((n) => typeof n !== "number" || !Number.isInteger(n)))
+          return fail("bad-answer: a notice date");
+        date = first.map((n, i) => i === 0 ? String(n) : String(n).padStart(2, "0")).join("-");
+      }
+      notices.push({ type, doi: noticeDoi, date });
+    }
+  }
+  if (notices.length === 0) {
+    const w = await withKey(deps, "crossref", deps.searchTimeoutMs, (_k, d) => httpCall(d, `https://api.crossref.org/v1/works/${encodeURIComponent(doi)}${mailto ? `?${mailto.slice(1)}` : ""}`, { headers: POLITE(deps) }, deps.searchTimeoutMs));
+    if (w.kind !== "response")
+      return fail(w.kind === "timeout" ? "timeout" : w.detail);
+    if (w.status === 404)
+      return { doi, status: "not-found", notices: [], detail: "crossref has no such DOI" };
+    if (w.status !== 200)
+      return fail(`work http${w.status}`, w.waitMs);
+    const wb = parseJson(w.body);
+    if (!isRec(wb?.message) || str(wb.message.DOI).toLowerCase() !== target)
+      return fail("bad-answer: the work record is not this DOI");
+    return { doi, status: "none", notices: [], detail: "no retraction or correction notice in Crossref" };
+  }
+  const retracted = notices.some((n) => /retract|withdraw|removal/i.test(n.type));
+  return { doi, status: retracted ? "retracted" : "notice", notices, detail: notices.map((n) => `${n.type} ${n.doi}${n.date ? ` ${n.date}` : ""}`).join("; ") };
+}
+function isRec(v) {
+  return typeof v === "object" && v !== null && !Array.isArray(v);
+}
+function webUrl(v) {
+  if (/\s/.test(v.trim()))
+    return null;
+  try {
+    const u = new URL(v.trim());
+    if (u.protocol !== "http:" && u.protocol !== "https:")
+      return null;
+    if (!/^[a-z0-9.-]+\.[a-z0-9-]+$|^\[[0-9a-f:]+\]$/i.test(u.hostname) || u.username || u.password)
+      return null;
+    return u.href;
+  } catch {
+    return null;
+  }
+}
+function validHits(list, map) {
+  return list.filter(isRec).map(map).flatMap((h) => {
+    const url = webUrl(h.url);
+    return url === null ? [] : [{ ...h, url }];
+  });
+}
+var birdLogin = null;
+function birdLoggedIn(deps, timeoutMs = 15000) {
+  if (!birdLogin)
+    birdLogin = deps.exec("bird", ["check"], timeoutMs, deps.signal).then((r) => r.code === 0);
+  return birdLogin;
+}
+async function searchBird(deps, q, provider = "bird") {
+  const deadline = deps.now() + deps.searchTimeoutMs;
+  if (!await birdLoggedIn(deps, Math.min(15000, deps.searchTimeoutMs)))
+    return { kind: "skip", http: "no-login" };
+  const left = deadline - deps.now();
+  if (left <= 0)
+    return { kind: "skip", http: "timeout" };
+  const r = await deps.exec("bird", ["search", "--all", "--max-pages", "1", "--json", "--", q.query], left, deps.signal);
+  if (r.timedOut)
+    return { kind: "skip", http: "timeout" };
+  if (r.code !== 0) {
+    if (/missing required credentials|auth_token/i.test(r.stderr))
+      return { kind: "skip", http: "no-login" };
+    if (/\b429\b|rate limit/i.test(r.stderr))
+      return { kind: "skip", http: "429", waitMs: decide429(deps, provider, retryAfterIn(r.stderr)) };
+    return { kind: "skip", http: "bird-error" };
+  }
+  const j = parseJson(r.stdout.trim());
+  const list = Array.isArray(j) ? j : isRec(j) ? j.tweets ?? j.data : undefined;
+  if (!Array.isArray(list))
+    return { kind: "skip", http: "bad-answer" };
+  return { kind: "hits", hits: validHits(list, xHit).slice(0, q.n) };
+}
+var MONTHS2 = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+function xDate(v) {
+  const iso = toDate(v);
+  if (iso)
+    return iso;
+  if (typeof v !== "string")
+    return null;
+  const m = /^[A-Za-z]{3} ([A-Za-z]{3}) (\d{2}) (\d{2}):(\d{2}):(\d{2}) ([+-]\d{4}) (\d{4})$/.exec(v.trim());
+  if (!m)
+    return null;
+  const mon = MONTHS2.indexOf(m[1].toLowerCase());
+  if (mon === -1)
+    return null;
+  const sign = m[6].startsWith("-") ? -1 : 1;
+  const off = sign * (Number(m[6].slice(1, 3)) * 60 + Number(m[6].slice(3))) * 60000;
+  const t = Date.UTC(Number(m[7]), mon, Number(m[2]), Number(m[3]), Number(m[4]), Number(m[5])) - off;
+  return new Date(t).toISOString().slice(0, 10);
+}
+function xHit(x) {
+  const author = isRec(x.author) ? x.author : {};
+  const user = str(author.username ?? author.screen_name ?? x.username);
+  const id = str(x.id ?? x.id_str);
+  const url = str(x.url) || (user && id ? `https://x.com/${user}/status/${id}` : "");
+  return { title: user ? `@${user}` : "X post", url, date: xDate(x.createdAt ?? x.created_at ?? x.date), snippet: str(x.text ?? x.full_text) };
+}
+function retryAfterIn(text) {
+  return /^retry-after:\s*(.+?)\s*$/im.exec(text)?.[1] ?? null;
+}
+async function searchBrowseX(deps, q, provider = "browse-x") {
+  const f = browseXScript(deps);
+  if (f === null)
+    return { kind: "skip", http: "no-tool" };
+  const r = await deps.exec("bun", [f, "search", q.query, "--json", "--limit", String(Math.min(q.n, 20))], deps.searchTimeoutMs, deps.signal);
+  if (r.timedOut)
+    return { kind: "skip", http: "timeout" };
+  if (r.code !== 0) {
+    const code = /HTTP (\d{3})/.exec(r.stderr)?.[1];
+    return { kind: "skip", http: code ?? "browse-x-error", waitMs: code === "429" ? decide429(deps, provider, retryAfterIn(r.stderr)) : undefined };
+  }
+  const j = parseJson(r.stdout.trim());
+  const list = Array.isArray(j) ? j : isRec(j) ? j.posts ?? j.tweets ?? j.results : undefined;
+  if (!Array.isArray(list))
+    return { kind: "skip", http: "bad-answer" };
+  return { kind: "hits", hits: validHits(list, xHit) };
+}
+async function searchArxiv(deps, q, provider = "arxiv") {
+  const terms = q.query.split(/\s+/).filter(Boolean).map((w) => `all:${w.replace(/[():"]/g, "")}`).join(" AND ");
+  const params = new URLSearchParams({ search_query: terms, start: "0", max_results: String(q.n), sortBy: "relevance" });
+  const r = await withKey(deps, provider, deps.searchTimeoutMs, (_k, d) => httpCall(d, `https://export.arxiv.org/api/query?${params}`, { headers: POLITE(deps) }, deps.searchTimeoutMs));
+  const skip = skipOf(r);
+  if (skip)
+    return skip;
+  const body = r.body;
+  if (!/<feed[\s>]/.test(body))
+    return { kind: "skip", http: "bad-answer" };
+  const entries = body.split("<entry>").slice(1);
+  const tag = (e, t) => (new RegExp(`<${t}[^>]*>([\\s\\S]*?)</${t}>`).exec(e)?.[1] ?? "").replace(/\s+/g, " ").trim();
+  const hits = entries.map((e) => {
+    const id = tag(e, "id").replace(/^http:/, "https:");
+    const absId = /arxiv\.org\/abs\/([^v\s]+)/.exec(id)?.[1] ?? "";
+    const date = toDate(tag(e, "published"));
+    const authors = [...e.matchAll(/<name>([^<]+)<\/name>/g)].map((m) => m[1].trim());
+    const who = authors.length > 2 ? `${authors[0]} et al.` : authors.join(", ");
+    const overview = absId ? `overview: https://alphaxiv.org/overview/${absId}` : "";
+    return { title: tag(e, "title"), url: id, date, snippet: [who, overview, tag(e, "summary")].filter(Boolean).join(" | ") };
+  });
+  return { kind: "hits", hits: hits.flatMap((h) => {
+    const u = webUrl(h.url);
+    return u !== null && arxivId(u) !== null && /^https:\/\/arxiv\.org\/abs\//.test(u) ? [{ ...h, url: u }] : [];
+  }) };
+}
+function arxivId(url) {
+  let u;
+  try {
+    u = new URL(url);
+  } catch {
+    return null;
+  }
+  const host = u.hostname.replace(/^www\./, "");
+  const m = /^\/(abs|pdf|overview)\/(\d{4}\.\d{4,5})(v\d+)?(\.pdf)?\/?$/.exec(u.pathname);
+  if (!m)
+    return null;
+  if (host === "arxiv.org" && (m[1] === "abs" || m[1] === "pdf"))
+    return m[2];
+  if (host === "alphaxiv.org" && (m[1] === "abs" || m[1] === "overview") && !m[4])
+    return m[2];
+  return null;
+}
+async function fetchAlphaxiv(deps, url) {
+  const id = arxivId(url);
+  if (id === null)
+    return { kind: "error", detail: "not-arxiv" };
+  const f = alphaxivScript(deps);
+  if (f === null)
+    return { kind: "error", detail: "no-tool" };
+  const r = await deps.exec("bash", [f, "overview", id], deps.fetchTimeoutMs, deps.signal);
+  if (r.timedOut)
+    return { kind: "timeout" };
+  if (r.code !== 0 || r.stdout.trim() === "")
+    return { kind: "error", detail: "alphaxiv-error" };
+  const text = r.stdout.trim();
+  return { kind: "page", status: 200, text, title: (text.split(`
+`).find((l) => l.trim()) ?? "").replace(/^#+\s*/, "").slice(0, 200) };
+}
+async function fetchBrowseX(deps, url, provider = "browse-x") {
+  const f = browseXScript(deps);
+  if (f === null)
+    return { kind: "error", detail: "no-tool" };
+  const r = await deps.exec("bun", [f, url, "--format", "markdown"], deps.fetchTimeoutMs, deps.signal);
+  if (r.timedOut)
+    return { kind: "timeout" };
+  if (r.code !== 0) {
+    const code = /HTTP (\d{3})/.exec(r.stderr)?.[1];
+    if (code === "404" || code === "410")
+      return { kind: "page", status: Number(code), text: "", title: "" };
+    if (code !== undefined)
+      return { kind: "error", detail: `provider-http${code}`, waitMs: code === "429" ? decide429(deps, provider, retryAfterIn(r.stderr)) : undefined };
+    return { kind: "error", detail: "browse-x-error" };
+  }
+  const text = r.stdout.trim();
+  return { kind: "page", status: 200, text, title: (text.split(`
+`).find((l) => l.trim()) ?? "").replace(/^#+\s*/, "").slice(0, 200) };
 }
 
 // src/web/fetch.ts
@@ -5408,64 +6562,92 @@ function xProfileHandle(url) {
     return null;
   return m[1];
 }
-function planRoutes(url, cfg, wait) {
-  if (wait !== null) {
-    const r = [];
-    if (cfg.firecrawl)
-      r.push("firecrawl", "firecrawl-stealth");
-    if (cfg.browser)
-      r.push("browser");
-    return r;
-  }
-  if (isPdf(url)) {
-    const r = [];
-    if (cfg.firecrawl)
-      r.push("firecrawl");
-    if (cfg.tinyfish)
-      r.push("tinyfish");
-    return r;
-  }
+function fetchKind(url) {
+  if (isXStatus(url) || xProfileHandle(url) !== null)
+    return "x";
+  if (url.hostname.replace(/^www\./, "") === "alphaxiv.org" && arxivId(url.href) !== null)
+    return "papers";
+  if (isPdf(url))
+    return "pdf";
+  return null;
+}
+function planRoutes(deps, url, wait) {
+  const kind = fetchKind(url);
+  const order = orderFor(loaded(deps), "fetch", wait !== null ? null : kind);
+  const xUrl = kind === "x";
   const r = [];
-  if (cfg.bird && (isXStatus(url) || xProfileHandle(url) !== null))
-    r.push("bird");
+  for (const name of order) {
+    const type = entryOf(deps, name)?.type;
+    if (wait !== null && type !== "firecrawl" && type !== "browser")
+      continue;
+    if ((type === "bird" || type === "browse-x") && !xUrl)
+      continue;
+    r.push(name);
+    if (type === "firecrawl" && missing(deps, name) === null)
+      r.push(`${name}-stealth`);
+  }
+  if (wait !== null)
+    return r;
   if (isTextLike(url))
-    r.push("plain");
-  if (cfg.tinyfish)
-    r.push("tinyfish");
-  if (cfg.exa)
-    r.push("exa");
-  if (cfg.firecrawl)
-    r.push("firecrawl", "firecrawl-stealth");
-  if (cfg.browser)
-    r.push("browser");
-  r.push("plain-html");
+    r.unshift("plain");
+  if (kind !== "pdf")
+    r.push("plain-html");
   return r;
 }
+function planRun(deps, url, wait) {
+  const all = planRoutes(deps, url, wait);
+  const builtin = (r) => r === "plain" || r === "plain-html" || isStealth(r);
+  return { routes: all.filter((r) => builtin(r) || missing(deps, r, "fetch") === null), skipped: all.filter((r) => !builtin(r) && missing(deps, r, "fetch") !== null) };
+}
+function anyRunnable(deps, routes) {
+  return routes.some((r) => r === "plain" || r === "plain-html" || missing(deps, baseOf(r), "fetch") === null);
+}
 function runRoute(deps, route, url, wait) {
-  switch (route) {
+  if (route === "plain")
+    return fetchPlainText(deps, url);
+  if (route === "plain-html")
+    return fetchPlainHtml(deps, url);
+  const name = baseOf(route);
+  const why = missing(deps, name, "fetch");
+  if (why !== null)
+    return Promise.resolve({ kind: "error", detail: why });
+  const type = entryOf(deps, name).type;
+  switch (type) {
     case "bird":
-      return fetchBird(deps, url, xProfileHandle(new URL(url)));
-    case "plain":
-      return fetchPlainText(deps, url);
+      return fetchBird(deps, url, xProfileHandle(new URL(url)), name);
+    case "browse-x":
+      return fetchBrowseX(deps, url, name);
     case "tinyfish":
-      return fetchTinyfish(deps, url);
+      return fetchTinyfish(deps, url, name);
     case "exa":
-      return fetchExa(deps, url);
+      return fetchExa(deps, url, name);
     case "firecrawl":
-      return fetchFirecrawl(deps, url, false, wait);
-    case "firecrawl-stealth":
-      return fetchFirecrawl(deps, url, true, wait);
+      return fetchFirecrawl(deps, url, isStealth(route), wait, name);
     case "browser":
       return fetchBrowser(deps, url, wait);
-    case "plain-html":
-      return fetchPlainHtml(deps, url);
+    case "monid":
+      return fetchMonid(deps, url, false, name);
+    case "alphaxiv":
+      return fetchAlphaxiv(deps, url);
+    case "monid-tinyfish":
+      return fetchMonid(deps, url, true, name);
+    case "scrapling":
+    case "command":
+      return fetchCommand(deps, name, url);
+    default:
+      return Promise.resolve({ kind: "error", detail: "cannot-fetch" });
   }
 }
-function minCharsFor(route) {
-  return route === "plain" || route === "bird" ? 1 : MIN_PAGE_CHARS;
+function baseOf(route) {
+  return isStealth(route) ? route.slice(0, -"-stealth".length) : route;
 }
-function judgeRoute(answer, route, url) {
-  const j = judge(answer, minCharsFor(route));
+function minCharsFor(route, type) {
+  if (type === "bird" || type === "browse-x")
+    return 1;
+  return route === "plain" || route === "bird" || route === "browse-x" ? 1 : MIN_PAGE_CHARS;
+}
+function judgeRoute(answer, route, url, type) {
+  const j = judge(answer, minCharsFor(route, type));
   if (route === "plain-html" && j.outcome === "ok" && isXHost(new URL(url)))
     return { outcome: "blocked", detail: "x-shell", timedOut: false };
   return j;
@@ -5489,7 +6671,13 @@ function beforeDeadline(p, ms) {
   });
 }
 async function runRoutes(deps, url, routes, wait = null) {
-  const actor = import_xstate_development_cjs.createActor(fetchMachine, { input: { routes } });
+  const services = {};
+  for (const r of routes) {
+    const t = entryOf(deps, baseOf(r))?.type;
+    if (t !== undefined)
+      services[r] = serviceId(deps, baseOf(r));
+  }
+  const actor = import_xstate_development_cjs.createActor(fetchMachine, { input: { routes, services } });
   actor.start();
   const deadline = deps.now() + deps.urlTimeoutMs;
   const cut = new AbortController;
@@ -5504,13 +6692,23 @@ async function runRoutes(deps, url, routes, wait = null) {
     const route = snap.context.current;
     if (route === null)
       throw new Error(`runRoutes: machine in state ${String(snap.value)} without a route`);
+    if (deadline - deps.now() <= 0) {
+      cut.abort();
+      actor.send({ type: "EXPIRED" });
+      continue;
+    }
     const answer = await beforeDeadline(safeRunRoute(routeDeps, route, url, wait), deadline - deps.now());
     if (answer === "deadline") {
       cut.abort();
       actor.send({ type: "DEADLINE" });
       continue;
     }
-    const j = judgeRoute(answer, route, url);
+    if (answer.kind === "error" && answer.waitMs !== undefined) {
+      const ms = Math.min(answer.waitMs, Math.max(0, deadline - deps.now()));
+      if (ms > 0)
+        await (deps.sleep ? deps.sleep(ms) : new Promise((res) => setTimeout(res, ms)));
+    }
+    const j = judgeRoute(answer, route, url, entryOf(deps, baseOf(route))?.type);
     if (j.outcome === "ok" && answer.kind === "page")
       page = { text: answer.text, title: answer.title };
     actor.send({ type: "OUTCOME", outcome: j.outcome, detail: j.detail, timedOut: j.timedOut });
@@ -5523,12 +6721,12 @@ async function runRoutes(deps, url, routes, wait = null) {
 function cacheDir(env) {
   if (env.WEB_CACHE_DIR)
     return env.WEB_CACHE_DIR;
-  if (env.TMPDIR)
-    return join(env.TMPDIR, "web-cache");
-  return "/tmp/web-cache";
+  const base = tempBase(env);
+  return base === null ? null : join5(base, "web-cache");
 }
 function cachePath(env, url) {
-  return join(cacheDir(env), `${createHash("sha1").update(url).digest("hex")}.md`);
+  const dir = cacheDir(env);
+  return dir === null ? null : join5(dir, `${createHash3("sha1").update(url).digest("hex")}.md`);
 }
 var CACHE_TTL_MS = 60 * 60 * 1000;
 function parseCacheHeader(line) {
@@ -5550,10 +6748,10 @@ function parseCacheFile(raw) {
 function readCache(deps, file) {
   let raw;
   try {
-    const st = statSync(file);
+    const st = statSync2(file);
     if (deps.now() - st.mtimeMs >= CACHE_TTL_MS)
       return null;
-    raw = readFileSync(file, "utf8");
+    raw = readFileSync3(file, "utf8");
   } catch {
     return null;
   }
@@ -5564,13 +6762,13 @@ function readCache(deps, file) {
 }
 function readPage(file) {
   try {
-    return parseCacheFile(readFileSync(file, "utf8"))?.text ?? null;
+    return parseCacheFile(readFileSync3(file, "utf8"))?.text ?? null;
   } catch {
     return null;
   }
 }
 function firstLine(file) {
-  const fd = openSync(file, "r");
+  const fd = openSync2(file, "r");
   try {
     const buf = Buffer.alloc(8192);
     const n = readSync(fd, buf, 0, buf.length, 0);
@@ -5579,7 +6777,7 @@ function firstLine(file) {
 `);
     return nl === -1 ? s : s.slice(0, nl);
   } finally {
-    closeSync(fd);
+    closeSync2(fd);
   }
 }
 function makeSavedCopy(env) {
@@ -5589,18 +6787,19 @@ function makeSavedCopy(env) {
     if (index === null) {
       index = new Map;
       let names = [];
+      const dir = cacheDir(env);
       try {
-        names = readdirSync(cacheDir(env)).filter((n) => n.endsWith(".md"));
+        names = dir === null ? [] : readdirSync2(dir).filter((n) => n.endsWith(".md"));
       } catch {
         names = [];
       }
       for (const n of names) {
-        const file = join(cacheDir(env), n);
+        const file = join5(dir, n);
         try {
           const h = parseCacheHeader(firstLine(file));
           if (h === null)
             continue;
-          const mtime = statSync(file).mtimeMs;
+          const mtime = statSync2(file).mtimeMs;
           const k = noFrag(h.url);
           const had = index.get(k);
           if (!had || had.mtime < mtime)
@@ -5612,7 +6811,8 @@ function makeSavedCopy(env) {
   };
   return (url) => {
     for (const u of [url, noFrag(url)]) {
-      const t = readPage(cachePath(env, u));
+      const p = cachePath(env, u);
+      const t = p === null ? null : readPage(p);
       if (t !== null)
         return t;
     }
@@ -5717,15 +6917,18 @@ function grepPage(text, g) {
 ` + plain.out, matches: plain.matches };
 }
 function writeCache(deps, file, content) {
+  const dir = cacheDir(deps.env);
+  if (file === null || dir === null)
+    return false;
   const tmp = `${file}.${deps.pid}.${Math.floor(deps.random() * 1e9)}.tmp`;
   try {
-    mkdirSync(cacheDir(deps.env), { recursive: true });
+    mkdirSync2(dir, { recursive: true });
     writeFileSync(tmp, content);
     renameSync(tmp, file);
     return true;
   } catch {
     try {
-      unlinkSync(tmp);
+      unlinkSync2(tmp);
     } catch {}
     return false;
   }
@@ -5742,39 +6945,44 @@ function shape(url, status, via, wait, tried, page, file, o) {
   const text = cut ? page.text.slice(0, o.maxChars) : page.text;
   return { url, status, via, tried, chars: text.length, total, truncated: cut, title: cleanTitle(page.title), file, wait, matches: null, text, reason: null };
 }
-async function fetchOne(deps, cfg, rawUrl, o) {
+async function fetchOne(deps, rawUrl, o) {
   const url = new URL(rawUrl);
   const file = cachePath(deps.env, rawUrl);
   if (!o.noCache) {
-    const hit = readCache(deps, file);
+    const hit = file === null ? null : readCache(deps, file);
     const fits = hit !== null && (o.wait === null || hit.wait !== null && hit.wait >= o.wait);
     if (hit && fits)
       return shape(rawUrl, "ok", `cache(${hit.via})`, hit.wait, [], { text: hit.text, title: hit.title }, file, o);
   }
-  const routes = planRoutes(url, cfg, o.wait);
+  const plan = planRun(deps, url, o.wait);
+  const routes = plan.routes;
   const run = await runRoutes(deps, rawUrl, routes, o.wait);
   if (run.status !== "ok" || run.page === null || run.via === null) {
-    const reason = routes.length > 0 ? null : o.wait !== null ? "wait-needs-firecrawl-or-browser" : isPdf(url) ? "pdf-needs-firecrawl-or-tinyfish" : null;
-    return { url: rawUrl, status: run.status, via: null, tried: run.tried, chars: 0, total: 0, truncated: false, title: "", file: null, wait: o.wait, matches: null, text: "", reason };
+    const reason = anyRunnable(deps, routes) ? null : o.wait !== null ? "wait-needs-firecrawl-or-browser" : isPdf(url) ? "pdf-needs-firecrawl-or-tinyfish" : null;
+    return { url: rawUrl, status: run.status, via: null, tried: run.tried, skipped: plan.skipped, chars: 0, total: 0, truncated: false, title: "", file: null, wait: o.wait, matches: null, text: "", reason };
   }
   const redact = makeRedactor(deps);
   const page = { text: redact(run.page.text), title: redact(run.page.title) };
   const total = page.text.length;
-  const header = `# web fetch status=ok url=${rawUrl} via=${run.via}${waitField(o.wait)} tried=${triedText(run.tried)} chars=${total}/${total} truncated=no title="${cleanTitle(page.title)}" file=${file}`;
+  const header = redact(`# web fetch status=ok url=${rawUrl} via=${run.via}${waitField(o.wait)} tried=${triedText(run.tried)} chars=${total}/${total} truncated=no title="${cleanTitle(page.title)}" file=${file}`);
   const written = writeCache(deps, file, `${header}
 ${page.text}`);
-  return shape(rawUrl, "ok", run.via, o.wait, run.tried, page, written ? file : null, o);
+  return { ...shape(rawUrl, "ok", run.via, o.wait, run.tried, page, written ? file : null, o), skipped: plan.skipped };
 }
 function waitField(wait) {
   return wait === null ? "" : ` wait=${wait}`;
 }
+function skippedField(r) {
+  const n = r.skipped?.length ?? 0;
+  return n > 0 ? ` skipped=${n}` : "";
+}
 function headerLine(r) {
   if (r.status !== "ok") {
-    return `# web fetch status=${r.status} url=${r.url}${waitField(r.wait)} tried=${triedText(r.tried)}${r.reason ? ` reason=${r.reason}` : ""}`;
+    return `# web fetch status=${r.status} url=${r.url}${waitField(r.wait)} tried=${triedText(r.tried)}${skippedField(r)}${r.reason ? ` reason=${r.reason}` : ""}`;
   }
   const matches = r.matches === null ? "" : ` matches=${r.matches}`;
   const file = r.file === null ? "" : ` file=${r.file}`;
-  return `# web fetch status=ok url=${r.url} via=${r.via}${waitField(r.wait)} tried=${triedText(r.tried)} chars=${r.chars}/${r.total} truncated=${r.truncated ? "yes" : "no"}${matches} title="${r.title}"${file}`;
+  return `# web fetch status=ok url=${r.url} via=${r.via}${waitField(r.wait)} tried=${triedText(r.tried)}${skippedField(r)} chars=${r.chars}/${r.total} truncated=${r.truncated ? "yes" : "no"}${matches} title="${r.title}"${file}`;
 }
 function renderText(r) {
   const lines = [headerLine(r)];
@@ -5792,7 +7000,7 @@ function renderText(r) {
   return lines.join(`
 `);
 }
-async function fetchAll(deps, cfg, urls, o, onResult) {
+async function fetchAll(deps, urls, o, onResult) {
   const results = new Array(urls.length);
   let next = 0;
   let printed = 0;
@@ -5805,7 +7013,7 @@ async function fetchAll(deps, cfg, urls, o, onResult) {
   const worker = async () => {
     while (next < urls.length) {
       const i = next++;
-      results[i] = await fetchOne(deps, cfg, urls[i], o);
+      results[i] = await fetchOne(deps, urls[i], o);
       flush();
     }
   };
@@ -5813,39 +7021,81 @@ async function fetchAll(deps, cfg, urls, o, onResult) {
   return results;
 }
 
-// src/web/types.ts
-var SEARCH_PROVIDERS = ["exa", "tinyfish", "firecrawl"];
-
 // src/web/search.ts
-var NO_PROVIDER_MESSAGE = "web search: no search provider configured. Set EXA_API_KEY, TINYFISH_API_KEY or FIRECRAWL_API_KEY; TinyFish search is free (https://agent.tinyfish.ai/api-keys).";
-function searchOrder(deps) {
-  return SEARCH_PROVIDERS.filter((p) => isConfigured(deps, p));
+var NO_PROVIDER_MESSAGE = "web search: no search provider configured. Set EXA_API_KEY or TINYFISH_API_KEY (TinyFish search is free: https://agent.tinyfish.ai/api-keys), install the monid CLI, or list providers in the settings file (web providers prints its path).";
+function searchPlan(deps, kind = null) {
+  return orderFor(loaded(deps), "search", kind).filter((p) => canDo(deps, p, "search"));
 }
-async function runSearch(deps, q, forced, onWarn) {
-  const order = forced ? [forced] : searchOrder(deps);
+function searchOrder(deps, kind = null) {
+  return searchPlan(deps, kind).filter((p) => missing(deps, p, "search") === null);
+}
+var SITE_FILTERING = ["exa", "tinyfish", "firecrawl", "monid"];
+function datesHonoured(deps, p) {
+  const t = entryOf(deps, p)?.type;
+  return t === "exa" || t === "semanticscholar" || t === "openalex";
+}
+async function runSearch(deps, q, forced, onWarn, kind = null) {
+  const order = forced ? [forced] : searchPlan(deps, kind);
   const tried = [];
+  const skipped = [];
+  const exhausted = new Set;
   const warnings = [];
   const answered = (p, hits) => ({
     provider: p,
     tried,
     results: hits.slice(0, q.n),
     requested: q.n,
-    sinceIgnored: q.since !== null && p !== "exa",
-    untilIgnored: q.until !== null && p !== "exa",
-    warnings
+    sinceIgnored: q.since !== null && !datesHonoured(deps, p),
+    untilIgnored: q.until !== null && !datesHonoured(deps, p),
+    warnings,
+    skipped
   });
   let zeroAt = -1;
   for (let i = 0;i < order.length; i++) {
     const p = order[i];
-    const r = await searchWith(deps, p, q);
+    if (exhausted.has(serviceId(deps, p))) {
+      tried.push({ provider: p, http: "same-service" });
+      continue;
+    }
+    const why = missing(deps, p, "search");
+    if (why !== null) {
+      skipped.push(p);
+      continue;
+    }
+    let r;
+    try {
+      r = await searchWith(deps, p, q);
+    } catch {
+      r = { kind: "skip", http: "provider-exception" };
+    }
+    if (r.kind === "hits" && q.domains.length > 0 && !SITE_FILTERING.includes(entryOf(deps, p)?.type ?? "")) {
+      const hosts = q.domains.map((d) => d.toLowerCase());
+      r = { kind: "hits", hits: r.hits.filter((h) => {
+        try {
+          const host = new URL(h.url).hostname.toLowerCase();
+          return hosts.some((d) => host === d || host.endsWith(`.${d}`));
+        } catch {
+          return false;
+        }
+      }) };
+    }
+    if (r.kind === "skip" && r.waitMs !== undefined) {
+      const ms = r.waitMs;
+      if (ms > 0 && i + 1 < order.length)
+        await (deps.sleep ? deps.sleep(ms) : new Promise((res) => setTimeout(res, ms)));
+    }
     if (r.kind === "hits" && (r.hits.length > 0 || forced !== null))
       return answered(p, r.hits);
     const zero = r.kind === "hits";
-    tried.push({ provider: p, http: zero ? "0" : r.http });
+    const http = r.kind === "skip" ? r.http : "0";
+    tried.push({ provider: p, http });
+    if (/^(401|402|429|timeout)$/.test(http))
+      exhausted.add(serviceId(deps, p));
     if (zero)
       zeroAt = tried.length - 1;
-    if (i + 1 < order.length || !zero) {
-      const line = `WARN provider=${p} ${zero ? "results=0" : `http=${r.http}`} trying=${order[i + 1] ?? "none"}`;
+    const next = order.slice(i + 1).find((x) => missing(deps, x, "search") === null);
+    if (next !== undefined || !zero) {
+      const line = `WARN provider=${p} ${zero ? "results=0" : `http=${http}`} trying=${next ?? "none"}`;
       warnings.push(line);
       onWarn(line);
     }
@@ -5854,7 +7104,7 @@ async function runSearch(deps, q, forced, onWarn) {
     const [z] = tried.splice(zeroAt, 1);
     return answered(z.provider, []);
   }
-  return { provider: null, tried, results: [], requested: q.n, sinceIgnored: false, untilIgnored: false, warnings };
+  return { provider: null, tried, skipped, results: [], requested: q.n, sinceIgnored: false, untilIgnored: false, warnings };
 }
 function oneLine(s, max) {
   const flat = s.replace(/\s+/g, " ").trim();
@@ -5865,7 +7115,7 @@ function shapeHit(h) {
 }
 function lastLine(r) {
   const tried = r.tried.length === 0 ? "-" : r.tried.map((t) => `${t.provider}:${t.http}`).join(",");
-  return `# web search provider=${r.provider ?? "none"} results=${r.results.length}/${r.requested} tried=${tried}${r.sinceIgnored ? " since=ignored" : ""}${r.untilIgnored ? " until=ignored" : ""}`;
+  return `# web search provider=${r.provider ?? "none"} results=${r.results.length}/${r.requested} tried=${tried}${r.skipped.length > 0 ? ` skipped=${r.skipped.length}` : ""}${r.sinceIgnored ? " since=ignored" : ""}${r.untilIgnored ? " until=ignored" : ""}`;
 }
 function renderSearch(r) {
   const blocks = r.results.map((raw, i) => {
@@ -5885,17 +7135,19 @@ var FETCH_PRINT_DEFAULT = 4000;
 class UsageError extends Error {
 }
 var USAGE = `usage:
-  web search "<query>" [-n N] [--domain D]... [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--provider exa|tinyfish|firecrawl] [--json]
-  web fetch <url>... [--max-chars N] [--grep PATTERN] [--full] [--no-cache] [--wait MS] [--json]
-  web providers [--json]
+  web search "<query>" [-n N] [--domain D]... [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--kind papers|x] [--provider NAME] [--profile P] [--json]
+  web fetch <url>... [--max-chars N] [--grep PATTERN] [--full] [--no-cache] [--wait MS] [--profile P] [--json]
+  web retraction <doi>... [--json]
+  web providers [--profile P] [--json]
   web check <report.md>... [--json]`;
 var ACCEPTED = {
-  search: ["-n", "--domain", "--since", "--until", "--provider", "--json"],
-  fetch: ["--max-chars", "--grep", "--full", "--no-cache", "--wait", "--json"],
-  providers: ["--json"],
+  search: ["-n", "--domain", "--since", "--until", "--provider", "--kind", "--profile", "--json"],
+  fetch: ["--max-chars", "--grep", "--full", "--no-cache", "--wait", "--profile", "--json"],
+  retraction: ["--json"],
+  providers: ["--profile", "--json"],
   check: ["--json"]
 };
-var TAKES_VALUE = new Set(["-n", "--domain", "--since", "--until", "--provider", "--max-chars", "--grep", "--wait"]);
+var TAKES_VALUE = new Set(["-n", "--domain", "--since", "--until", "--provider", "--kind", "--profile", "--max-chars", "--grep", "--wait"]);
 function parse(sub, args) {
   const accepted = ACCEPTED[sub];
   const positional = [];
@@ -5954,8 +7206,12 @@ function dateOpt(p, name) {
   }
   return v;
 }
-async function cmdSearch(deps, io, args) {
-  const p = parse("search", args);
+async function cmdSearch(deps, io, p) {
+  const kindRaw = one(p, "search", "--kind");
+  if (kindRaw !== undefined && !KINDS.includes(kindRaw) || kindRaw === "pdf") {
+    throw new UsageError(`web search: --kind must be papers or x, got "${kindRaw}"`);
+  }
+  const kind = kindRaw ?? null;
   if (p.positional.length !== 1 || p.positional[0].trim() === "")
     throw new UsageError("web search: give exactly one query in quotes");
   const nRaw = one(p, "search", "-n");
@@ -5968,8 +7224,9 @@ async function cmdSearch(deps, io, args) {
   const providerRaw = one(p, "search", "--provider");
   let forced = null;
   if (providerRaw !== undefined) {
-    if (!SEARCH_PROVIDERS.includes(providerRaw)) {
-      throw new UsageError(`web search: --provider must be one of ${SEARCH_PROVIDERS.join(", ")}, got "${providerRaw}"`);
+    const names = Object.keys(loaded(deps).settings.providers).filter((n) => canDo(deps, n, "search"));
+    if (!names.includes(providerRaw)) {
+      throw new UsageError(`web search: --provider must be one of ${names.join(", ")}, got "${providerRaw}"`);
     }
     forced = providerRaw;
   }
@@ -5978,35 +7235,35 @@ async function cmdSearch(deps, io, args) {
     if (!/^[a-z0-9.-]+\.[a-z]{2,}$/i.test(d))
       throw new UsageError(`web search: --domain must be a host name, got "${d}"`);
   const json = p.opts.has("--json");
-  if (forced !== null && keysOf(deps, forced).length === 0) {
-    io.err(`web search: --provider ${forced} is not configured (${forced.toUpperCase()}_API_KEY not set)`);
+  if (forced !== null && missing(deps, forced, "search") !== null) {
+    io.err(`web search: --provider ${forced} is not configured (${missingText(deps, forced, "search")})`);
     return 1;
   }
-  if (forced === null && searchOrder(deps).length === 0) {
+  if (forced === null && searchOrder(deps, kind).length === 0) {
     io.err(NO_PROVIDER_MESSAGE);
     return 1;
   }
   const r = await runSearch(deps, { query: p.positional[0], n, domains, since, until }, forced, (w) => {
     if (!json)
       io.out(w);
-  });
+  }, kind);
   if (json) {
-    io.out(JSON.stringify({
+    io.json({
       provider: r.provider,
       tried: r.tried,
+      skipped: r.skipped,
       requested: r.requested,
       since: since === null ? null : r.sinceIgnored ? "ignored" : since,
       until: until === null ? null : r.untilIgnored ? "ignored" : until,
       warnings: r.warnings,
       results: r.results.map(shapeHit)
-    }));
+    });
   } else {
     io.out(renderSearch(r));
   }
   return r.provider === null ? 1 : 0;
 }
-async function cmdFetch(deps, io, args) {
-  const p = parse("fetch", args);
+async function cmdFetch(deps, io, p) {
   if (p.positional.length === 0)
     throw new UsageError("web fetch: give at least one URL");
   for (const u of p.positional) {
@@ -6041,18 +7298,18 @@ async function cmdFetch(deps, io, args) {
     wait: waitRaw === undefined ? null : intIn("fetch", "--wait", waitRaw, 1, 30000)
   };
   const json = p.opts.has("--json");
-  const cfg = detect(deps);
-  const results = await fetchAll(deps, cfg, p.positional, o, (r) => {
+  const results = await fetchAll(deps, p.positional, o, (r) => {
     if (!json)
       io.out(renderText(r));
   });
   if (json) {
-    io.out(JSON.stringify({
+    io.json({
       results: results.map((r) => ({
         url: r.url,
         status: r.status,
         via: r.via,
         tried: r.tried,
+        skipped: r.skipped ?? [],
         chars: r.chars,
         total: r.total,
         truncated: r.truncated,
@@ -6063,44 +7320,108 @@ async function cmdFetch(deps, io, args) {
         text: r.text,
         reason: r.reason
       }))
-    }));
+    });
   }
   return results.every((r) => r.status === "ok") ? 0 : 1;
 }
-function cmdProviders(deps, io, args) {
-  const p = parse("providers", args);
+function missingText(deps, name, job) {
+  const e = entryOf(deps, name);
+  const why = missing(deps, name, job);
+  if (!e || why === null)
+    return "ready";
+  if (why === "off")
+    return "turned off in the settings";
+  if (why === "no-key")
+    return `no key: ${e.keys.length === 0 ? "none listed" : e.keys.map((k) => k.startsWith("$") ? `${k} not set` : "literal key empty").join(", ")}`;
+  if (e.type === "monid" || e.type === "monid-tinyfish")
+    return "monid CLI not on PATH (npm i -g @monid-ai/cli, then add a key with monid keys)";
+  if (e.type === "scrapling")
+    return `${e.fetch?.[0] ?? "scrapling"} not on PATH (pip install "scrapling[fetchers,rag]")`;
+  if (e.type === "browser")
+    return "agent-browser not on PATH";
+  if (e.type === "bird")
+    return "bird not on PATH";
+  if (e.type === "browse-x")
+    return "bun or the browse-x script (BROWSE_X_SCRIPT) not found";
+  if (e.type === "alphaxiv")
+    return "bash or the alphaxiv script (ALPHAXIV_SCRIPT, else skills/research/scripts/alphaxiv.sh) not found";
+  const prog = job === "search" ? e.search?.[0] : job === "fetch" ? e.fetch?.[0] : (e.fetch ?? e.search)?.[0];
+  return `${prog ?? "?"} not on PATH`;
+}
+function keyText(deps, name) {
+  const e = entryOf(deps, name);
+  if (!e || e.keys.length === 0)
+    return "";
+  const n = keysOf(deps, name).length;
+  const literal = e.keys.some((k) => !k.startsWith("$"));
+  return `${n} key${n === 1 ? "" : "s"}${n > 1 ? " (taken in turn)" : ""}${literal ? " (literal key in the file: prefer a $VAR reference)" : ""}`;
+}
+function cmdProviders(deps, io, p) {
   if (p.positional.length > 0)
     throw new UsageError(`web providers: takes no arguments, got "${p.positional[0]}"`);
-  const cfg = detect(deps);
-  const keyLine = (prov) => {
-    const n = keysOf(deps, prov).length;
-    const v = `${prov.toUpperCase()}_API_KEY`;
-    return n > 0 ? { configured: true, why: `${n} key${n === 1 ? "" : "s"} in ${v}` } : { configured: false, why: `${v} not set` };
-  };
-  const rows = [
-    { name: "exa", ...keyLine("exa"), serves: "search, fetch" },
-    { name: "tinyfish", ...keyLine("tinyfish"), serves: "search (free), fetch" },
-    { name: "firecrawl", ...keyLine("firecrawl"), serves: "search, fetch (also stealth proxy after a block)" },
-    { name: "plain", configured: true, why: "always", serves: "fetch" },
-    { name: "browser", configured: cfg.browser, why: cfg.browser ? "agent-browser on PATH" : "agent-browser not on PATH", serves: "fetch" },
-    { name: "bird", configured: cfg.bird, why: cfg.bird ? "bird on PATH" : "bird not on PATH", serves: "fetch of x.com/twitter.com status and profile links (--backend fxtwitter)" }
-  ];
-  const sOrder = searchOrder(deps);
-  const fOrder = ["cache", ...planRoutes(new URL("https://x.com/a/status/1.md"), cfg, null).map((r) => r === "plain" ? "plain(text-like URL)" : r === "bird" ? "bird(X status or profile link)" : r === "firecrawl-stealth" ? "firecrawl-stealth(after a block)" : r)];
+  const l = loaded(deps);
+  const names = Object.keys(l.settings.providers);
+  const rows = names.map((name) => {
+    const e = l.settings.providers[name];
+    const jobList = ["search", "fetch"].filter((j) => canDo(deps, name, j));
+    const ready = jobList.filter((j) => missing(deps, name, j) === null);
+    const firstJob = jobList[0];
+    const why = jobList.length === 0 ? missing(deps, name) : ready.length > 0 ? null : missing(deps, name, firstJob);
+    const partial = ready.length > 0 && ready.length < jobList.length ? ` (${ready.join(", ")} only: ${missingText(deps, name, jobList.find((j) => !ready.includes(j)))})` : "";
+    const jobs = [...jobList, ...e.type === "crossref" ? ["retraction"] : []].join(", ");
+    const keyInfo = keyText(deps, name);
+    const status = why === null ? e.type.startsWith("monid") ? "CLI present; active account not checked (Monid bills the CLI's stored login)" : keyInfo || "ready" : `${missingText(deps, name, firstJob)}${keyInfo ? `; ${keyInfo}` : ""}`;
+    return { name, type: e.type, configured: why === null, ready, missing: why, why: status + partial, serves: jobs };
+  });
+  const searchO = searchPlan(deps);
+  const sample = (u) => planRoutes(deps, new URL(u), null);
+  const kinds = Object.fromEntries(KINDS.map((k) => [k, { search: orderFor(l, "search", k), fetch: orderFor(l, "fetch", k) }]));
+  const fOrder = ["cache", ...sample("https://example.org/page")];
+  const mark = (job) => (n) => n === "cache" || n === "plain" || n === "plain-html" || n.endsWith("-stealth") || missing(deps, n, job) === null ? n : `(${n}: ${missing(deps, n, job)})`;
   if (p.opts.has("--json")) {
-    io.out(JSON.stringify({ providers: rows, searchOrder: sOrder, fetchOrder: fOrder }));
+    io.json({ settings: { path: l.path, found: l.found, profile: l.profile }, providers: rows, searchOrder: searchO, fetchOrder: fOrder, kinds });
     return 0;
   }
-  for (const r of rows) {
-    io.out(`${r.name.padEnd(10)} ${(r.configured ? "configured" : "not configured").padEnd(15)} ${r.why.padEnd(28)} ${r.serves}`);
+  io.out(`settings: ${l.path ?? "no config folder"} (${l.found ? "found" : "not found: defaults apply"}), profile ${l.profile}`);
+  for (const r of rows)
+    io.out(`${r.name.padEnd(16)} ${(r.configured ? "ready" : "not set up").padEnd(11)} ${r.serves.padEnd(15)} ${r.why}`);
+  io.out(`search order: ${searchO.map(mark("search")).join(" > ") || "none"}`);
+  io.out(`fetch order: ${fOrder.map(mark("fetch")).join(" > ")}`);
+  for (const k of KINDS) {
+    const o = kinds[k];
+    io.out(`kind ${k}: ${k === "pdf" ? "" : `search ${o.search.map(mark("search")).join(" > ")}; `}fetch ${o.fetch.map(mark("fetch")).join(" > ")}`);
   }
-  io.out(`search order: ${sOrder.length > 0 ? sOrder.join(" > ") : "none (no search key set)"}`);
-  io.out(`fetch order: ${fOrder.join(" > ")}`);
+  const missingNames = rows.filter((r) => !r.configured).map((r) => r.name);
+  io.out(`missing: ${missingNames.length === 0 ? "none" : missingNames.join(", ")}`);
   return 0;
+}
+async function cmdRetraction(deps, io, p) {
+  if (p.positional.length === 0)
+    throw new UsageError("web retraction: give at least one DOI");
+  const why = missing(deps, "crossref");
+  if (why !== null) {
+    io.err(`web retraction: crossref is not set up (${why})`);
+    return 1;
+  }
+  const out = [];
+  for (const [i, doi] of p.positional.entries()) {
+    const r = await checkRetraction(deps, doi);
+    out.push(r);
+    if (r.waitMs && i + 1 < p.positional.length) {
+      const ms = r.waitMs;
+      if (ms > 0)
+        await (deps.sleep ? deps.sleep(ms) : new Promise((res) => setTimeout(res, ms)));
+    }
+    if (!p.opts.has("--json"))
+      io.out(`# web retraction doi=${r.doi} status=${r.status} ${r.detail}`);
+  }
+  if (p.opts.has("--json"))
+    io.json({ results: out });
+  return out.every((r) => r.status !== "error") ? 0 : 1;
 }
 function readText(file) {
   try {
-    return readFileSync2(file, "utf8");
+    return readFileSync4(file, "utf8");
   } catch {
     return null;
   }
@@ -6111,7 +7432,7 @@ function savedPages(env, reportFile) {
   return (src) => {
     if (/^https?:\/\//i.test(src))
       return urls(src);
-    const path = src.startsWith("~/") ? join2(env.HOME ?? "~", src.slice(2)) : resolve(dirname(self2), src);
+    const path = src.startsWith("~/") ? join6(env.HOME ?? "~", src.slice(2)) : resolve(dirname(self2), src);
     if (path === self2)
       return { refused: "a report cannot be its own source" };
     const t = readText(path);
@@ -6124,8 +7445,7 @@ function savedPages(env, reportFile) {
     }
   };
 }
-function cmdCheck(deps, io, args) {
-  const p = parse("check", args);
+function cmdCheck(deps, io, p) {
   if (p.positional.length === 0)
     throw new UsageError("web check: give at least one report file");
   const json = p.opts.has("--json");
@@ -6133,7 +7453,7 @@ function cmdCheck(deps, io, args) {
   for (const file of p.positional) {
     let text;
     try {
-      text = readFileSync2(file, "utf8");
+      text = readFileSync4(file, "utf8");
     } catch (e) {
       const reason = e instanceof Error ? e.message : String(e);
       reports.push({ file, open: 0, brief: null, rows: 0, quotes: { found: 0, total: 0 }, items: [], error: reason });
@@ -6148,29 +7468,86 @@ function cmdCheck(deps, io, args) {
   }
   const message = closingText(reports.flatMap((r) => r.items));
   if (json)
-    io.out(JSON.stringify({ reports, message }));
+    io.json({ reports, message });
   else if (message !== null)
     io.out(message);
   return reports.every((r) => r.error === null && r.open === 0) ? 0 : 1;
 }
-async function main(deps, argv, rawIo) {
-  const redact = makeRedactor(deps);
-  const io = { out: (s) => rawIo.out(redact(s)), err: (s) => rawIo.err(redact(s)) };
+var SUBCOMMANDS = ["search", "fetch", "retraction", "providers", "check"];
+function redactDeep(v, redact) {
+  if (typeof v === "string")
+    return redact(v);
+  if (Array.isArray(v))
+    return v.map((x) => redactDeep(x, redact));
+  if (v !== null && typeof v === "object")
+    return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, redactDeep(x, redact)]));
+  return v;
+}
+async function main(deps0, argv, rawIo) {
   const [sub, ...rest] = argv;
+  const early = makeEnvRedactor(deps0.env);
+  if (!SUBCOMMANDS.includes(sub ?? "")) {
+    rawIo.err(early(sub === undefined ? "web: give a subcommand. Accepted: search fetch retraction providers check" : `web: unknown subcommand "${sub}". Accepted: search fetch retraction providers check`));
+    rawIo.err(USAGE);
+    return 2;
+  }
+  let p;
+  try {
+    p = parse(sub, rest);
+  } catch (e) {
+    if (!(e instanceof UsageError))
+      throw e;
+    rawIo.err(early(e.message));
+    rawIo.err(USAGE);
+    return 2;
+  }
+  const flags = p.opts.get("--profile");
+  if (flags && flags.length > 1) {
+    rawIo.err(`web ${sub}: option --profile given more than once`);
+    return 2;
+  }
+  let deps = deps0;
+  if (!deps.settings || flags) {
+    try {
+      deps = { ...deps, settings: loadSettings(deps.env, flags?.[0] ?? null) };
+    } catch (e) {
+      if (!(e instanceof SettingsError))
+        throw e;
+      if (sub !== "check") {
+        rawIo.err(early(e.message));
+        return 2;
+      }
+      rawIo.err(early(`web check: ${e.message}; settings ignored for this check`));
+      deps = { ...deps, settings: { settings: defaultSettings(), path: null, found: false, profile: "research" } };
+    }
+  }
+  const redact = makeRedactor(deps);
+  const secrets = secretVars(deps);
+  const exec0 = deps.exec;
+  deps = { ...deps, exec: (program, args, timeoutMs, signal) => exec0(program, args, timeoutMs, signal, secrets) };
+  const io = {
+    out: (s) => rawIo.out(redact(s)),
+    err: (s) => rawIo.err(redact(s)),
+    json: (v) => rawIo.out(JSON.stringify(redactDeep(v, redact)))
+  };
   try {
     switch (sub) {
       case "search":
-        return await cmdSearch(deps, io, rest);
+        return await cmdSearch(deps, io, p);
       case "fetch":
-        return await cmdFetch(deps, io, rest);
+        return await cmdFetch(deps, io, p);
       case "providers":
-        return cmdProviders(deps, io, rest);
-      case "check":
-        return cmdCheck(deps, io, rest);
+        return cmdProviders(deps, io, p);
+      case "retraction":
+        return await cmdRetraction(deps, io, p);
       default:
-        throw new UsageError(sub === undefined ? "web: give a subcommand. Accepted: search fetch providers check" : `web: unknown subcommand "${sub}". Accepted: search fetch providers check`);
+        return cmdCheck(deps, io, p);
     }
   } catch (e) {
+    if (e instanceof SettingsError) {
+      io.err(e.message);
+      return 2;
+    }
     if (e instanceof UsageError) {
       io.err(e.message);
       io.err(USAGE);
@@ -6183,28 +7560,22 @@ async function main(deps, argv, rawIo) {
 }
 
 // src/web/main.ts
+var PLATFORM = process.platform;
 function which(program) {
-  for (const dir of (process.env.PATH ?? "").split(delimiter)) {
-    if (!dir)
-      continue;
-    try {
-      accessSync(join3(dir, program), constants.X_OK);
-      return true;
-    } catch {}
-  }
-  return false;
+  return resolveProgram(program, process.env, PLATFORM, fileExists(PLATFORM)) !== null;
 }
-var KEY_VARS2 = ["EXA_API_KEY", "TINYFISH_API_KEY", "FIRECRAWL_API_KEY"];
-function childEnv(env) {
-  return Object.fromEntries(Object.entries(env).filter(([k]) => !KEY_VARS2.includes(k)));
-}
-function exec(program, args, timeoutMs, signal) {
+function exec(program, args, timeoutMs, signal, secrets = BUILTIN_KEY_VARS) {
   return new Promise((resolve) => {
     if (signal?.aborted) {
       resolve({ code: null, stdout: "", stderr: "", timedOut: true });
       return;
     }
-    const child = spawn(program, args, { stdio: ["ignore", "pipe", "pipe"], env: childEnv(process.env) });
+    const plan = spawnPlan(program, args, process.env, PLATFORM, fileExists(PLATFORM));
+    if ("refuse" in plan) {
+      resolve({ code: null, stdout: "", stderr: plan.refuse, timedOut: false });
+      return;
+    }
+    const child = spawn(plan.file, plan.args, { stdio: ["ignore", "pipe", "pipe"], env: childEnv(process.env, [...BUILTIN_KEY_VARS, ...secrets], PLATFORM), shell: false, windowsHide: true });
     const onAbort = () => {
       timedOut = true;
       child.kill("SIGKILL");
@@ -6232,6 +7603,7 @@ function exec(program, args, timeoutMs, signal) {
   });
 }
 var deps = {
+  alphaxivDefault: join7(dirname2(fileURLToPath(import.meta.url)), "..", "..", "research", "scripts", "alphaxiv.sh"),
   http: fetch,
   env: process.env,
   which,
@@ -6250,6 +7622,3 @@ var code = await main(deps, process.argv.slice(2), {
 `)
 });
 process.exitCode = code;
-export {
-  childEnv
-};

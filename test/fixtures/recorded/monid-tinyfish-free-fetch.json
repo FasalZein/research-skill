@@ -1,0 +1,14 @@
+{
+ "recorded": "2026-12-18T19:19:24Z",
+ "argv": [
+  "monid",
+  "run",
+  "-p",
+  "tinyfish",
+  "-e",
+  "/free/fetch"
+ ],
+ "code": 0,
+ "stdout": "{\n \"status\": \"COMPLETED\",\n \"providerResponse\": {\n  \"httpStatus\": 200\n },\n \"output\": {\n  \"results\": [\n   {\n    \"url\": \"https://example.com/\",\n    \"title\": \"Example Domain\",\n    \"description\": null,\n    \"language\": \"en\",\n    \"text\": \"This domain is for use in documentation examples without needing permission. This is not a service; avoid relying on it for testing and monitoring purposes.\",\n    \"published_date\": null,\n    \"format\": \"markdown\"\n   }\n  ],\n  \"errors\": []\n }\n}",
+ "stderr": ""
+}

@@ -1,0 +1,8 @@
+{
+ "recorded": "2026-12-18T19:19:10Z",
+ "url": "https://api.openalex.org/works?search=language+agents+reasoning+acting&per-page=3",
+ "status": 200,
+ "contentType": "application/json",
+ "retryAfter": null,
+ "body": "{\"meta\": {\"count\": 232808}, \"results\": [{\"id\": \"https://openalex.org/W4389422760\", \"doi\": \"https://doi.org/10.48550/arxiv.2310.04406\", \"title\": \"Language Agent Tree Search Unifies Reasoning Acting and Planning in Language Models\", \"display_name\": \"Language Agent Tree Search Unifies Reasoning Acting and Planning in Language Models\", \"publication_date\": \"2024-07-08\", \"cited_by_count\": 891, \"is_retracted\": false, \"primary_location\": {\"source\": {\"display_name\": \"International Conference on Machine Learning\"}}}, {\"id\": \"https://openalex.org/W4403570376\", \"doi\": \"https://doi.org/10.48550/arxiv.2410.10020\", \"title\": \"Adaptive Reasoning and Acting in Medical Language Agents\", \"display_name\": \"Adaptive Reasoning and Acting in Medical Language Agents\", \"publication_date\": \"2024-10-13\", \"cited_by_count\": 18, \"is_retracted\": false, \"primary_location\": {\"source\": {\"display_name\": \"arXiv\"}}}, {\"id\": \"https://openalex.org/W4402426876\", \"doi\": \"https://doi.org/10.48550/arxiv.2408.06458\", \"title\": \"Towards Autonomous Agents: Adaptive-planning, Reasoning, and Acting in Language Models\", \"display_name\": \"Towards Autonomous Agents: Adaptive-planning, Reasoning, and Acting in Language Models\", \"publication_date\": \"2024-08-12\", \"cited_by_count\": 3, \"is_retracted\": false, \"primary_location\": {\"source\": {\"display_name\": \"arXiv\"}}}]}"
+}

@@ -1,7 +1,11 @@
 // web search through main() with recorded provider answers.
 import { describe, expect, test } from "bun:test";
 import { main } from "../src/web/cli.ts";
-import { fakeDeps, fixture, host, io, KEYS } from "./helpers.ts";
+import { fakeDeps as fakeDepsDefault, fixture, host, io, KEYS, searchOrderSettings } from "./helpers.ts";
+
+// These tests are about fallback across three search providers, Firecrawl included, which the default order
+// leaves out (owner decision): they run with Firecrawl search turned on, the default order otherwise.
+const fakeDeps = (o: Parameters<typeof fakeDepsDefault>[0] = {}) => fakeDepsDefault({ settings: searchOrderSettings(["exa", "tinyfish", "firecrawl"]), ...o });
 
 async function run(f: ReturnType<typeof fakeDeps>, args: string[]) {
   const o = io();
@@ -30,14 +34,14 @@ describe("search", () => {
     expect(r.out[0]).toBe("WARN provider=exa http=429 trying=tinyfish");
     expect(r.out[1]).toBe("WARN provider=tinyfish http=timeout trying=firecrawl");
     expect(lines(r).at(-1)).toBe("# web search provider=firecrawl results=3/5 tried=exa:429,tinyfish:timeout");
-    const t = fakeDeps({ env: { TINYFISH_API_KEY: "t" }, on: () => fixture("tinyfish-search") });
+    const t = fakeDeps({ env: { TINYFISH_API_KEY: "t-test-key" }, on: () => fixture("tinyfish-search") });
     const tr = await run(t, ["xstate setup", "-n", "2"]);
     expect(lines(tr)[0]).toBe("1. Setup");
-    expect(lines(tr).at(-1)).toBe("# web search provider=tinyfish results=2/2 tried=-");
+    expect(lines(tr).at(-1)).toBe("# web search provider=tinyfish results=2/2 tried=- skipped=1");
   });
   test("402, 401 after the second key and 5xx are skipped too", async () => {
     let exaCalls = 0;
-    const f = fakeDeps({ env: { EXA_API_KEY: "a,b", TINYFISH_API_KEY: "t", FIRECRAWL_API_KEY: "f" }, on: (c) => {
+    const f = fakeDeps({ env: { EXA_API_KEY: "a-test-key,b-test-key", TINYFISH_API_KEY: "t-test-key", FIRECRAWL_API_KEY: "f-test-key" }, on: (c) => {
       if (host(c.url) === "api.exa.ai") { exaCalls++; return new Response("", { status: 401 }); }
       if (host(c.url) === "api.search.tinyfish.ai") return new Response("", { status: 502 });
       return new Response("", { status: 402 });
@@ -101,30 +105,30 @@ describe("search", () => {
     const r = await run(fakeDeps(), ["q"]);
     expect(r.code).toBe(1);
     expect(r.err.length).toBe(1);
-    for (const v of ["EXA_API_KEY", "TINYFISH_API_KEY", "FIRECRAWL_API_KEY", "TinyFish search is free"]) expect(r.err[0]).toContain(v);
+    for (const v of ["EXA_API_KEY", "TINYFISH_API_KEY", "TinyFish search is free", "settings file"]) expect(r.err[0]).toContain(v);
   });
   test("zero results is exit 0 with results=0/5", async () => {
-    const f = fakeDeps({ env: { EXA_API_KEY: "e" }, on: () => new Response(JSON.stringify({ results: [] }), { status: 200 }) });
+    const f = fakeDeps({ env: { EXA_API_KEY: "e-test-key" }, on: () => new Response(JSON.stringify({ results: [] }), { status: 200 }) });
     const r = await run(f, ["q"]);
     expect(r.code).toBe(0);
-    expect(r.out).toEqual(["# web search provider=exa results=0/5 tried=-"]);
+    expect(r.out).toEqual(["# web search provider=exa results=0/5 tried=- skipped=2"]);
   });
   test("--since goes to exa as startPublishedDate; other providers say since=ignored", async () => {
     const f = fakeDeps({ env: KEYS, on: (c) => (host(c.url) === "api.exa.ai" ? fixture("exa-search") : fixture("tinyfish-search")) });
     await run(f, ["q", "--since", "2026-01-01", "--domain", "stately.ai"]);
     expect(f.calls[0]!.body).toMatchObject({ startPublishedDate: "2026-01-01T00:00:00.000Z", includeDomains: ["stately.ai"] });
-    const t = fakeDeps({ env: { TINYFISH_API_KEY: "t" }, on: () => fixture("tinyfish-search") });
+    const t = fakeDeps({ env: { TINYFISH_API_KEY: "t-test-key" }, on: () => fixture("tinyfish-search") });
     const r = await run(t, ["q", "--since", "2026-01-01"]);
     expect(lines(r).at(-1)).toMatch(/ since=ignored$/);
   });
   test("bad usage exits 2 with the accepted list, never a default", async () => {
-    for (const args of [["q", "-n", "21"], ["q", "-n", "x"], ["q", "--provider", "monid"], ["q", "--since", "2026/01/01"], ["q", "--bogus"], []]) {
+    for (const args of [["q", "-n", "21"], ["q", "-n", "x"], ["q", "--provider", "bogus"], ["q", "--since", "2026/01/01"], ["q", "--bogus"], []]) {
       const r = await run(fakeDeps({ env: KEYS }), args);
       expect(r.code).toBe(2);
     }
     const o = io();
     expect(await main(fakeDeps().deps, ["crawl"], o.io)).toBe(2);
-    expect(o.err[0]).toContain("Accepted: search fetch providers");
+    expect(o.err[0]).toContain("Accepted: search fetch retraction providers check");
   });
   test("--json is one document with provider, tried and results", async () => {
     const f = fakeDeps({ env: KEYS, on: (c) => (host(c.url) === "api.exa.ai" ? new Response("", { status: 429 }) : fixture("tinyfish-search")) });

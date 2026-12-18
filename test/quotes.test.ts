@@ -105,10 +105,10 @@ describe("CLI: saved copies from the cache and from files", () => {
     const f = fakeDeps();
     mkdirSync(f.cache, { recursive: true });
     // Fetched without a fragment, cited with one.
-    writeFileSync(cachePath(f.deps.env, U424), "# web fetch status=ok url=" + U424 + " via=plain chars=1/1 truncated=no title=\"x\"\n" + PAGE);
+    writeFileSync(cachePath(f.deps.env, U424)!, "# web fetch status=ok url=" + U424 + " via=plain chars=1/1 truncated=no title=\"x\"\n" + PAGE);
     // Fetched with a fragment, cited without: found through the header of the cache file.
     const UF = "https://example.org/doc";
-    writeFileSync(cachePath(f.deps.env, UF + "#part-2"), "# web fetch status=ok url=" + UF + "#part-2 via=plain chars=1/1 truncated=no title=\"x\"\nThe part two text.\n");
+    writeFileSync(cachePath(f.deps.env, UF + "#part-2")!, "# web fetch status=ok url=" + UF + "#part-2 via=plain chars=1/1 truncated=no title=\"x\"\nThe part two text.\n");
     const dir = scratch("web-check-q-");
     writeFileSync(join(dir, "export.csv"), CSV);
     const report = join(dir, "r.md");
@@ -186,11 +186,11 @@ describe("review repairs through the CLI", () => {
     mkdirSync(f.cache, { recursive: true });
     const U = "https://example.org/page";
     const hdr = (u: string) => "# web fetch status=ok url=" + u + " via=plain chars=1/1 truncated=no title=\"x\"\n";
-    writeFileSync(cachePath(f.deps.env, U + "#a"), hdr(U + "#a") + "old words of the page\n");
-    const newer = cachePath(f.deps.env, U + "#c");
+    writeFileSync(cachePath(f.deps.env, U + "#a")!, hdr(U + "#a") + "old words of the page\n");
+    const newer = cachePath(f.deps.env, U + "#c")!;
     writeFileSync(newer, hdr(U + "#c") + "new words of the page\n");
     const { utimesSync } = await import("node:fs");
-    utimesSync(cachePath(f.deps.env, U + "#a"), new Date(1e12), new Date(1e12));
+    utimesSync(cachePath(f.deps.env, U + "#a")!, new Date(1e12), new Date(1e12));
     const dir = scratch("web-check-frag-");
     const report = join(dir, "r.md");
     writeFileSync(report, BRIEF + "## Key Findings\n- a [s](" + U + '#b) quote: "new words of the page"\n' + FILL);

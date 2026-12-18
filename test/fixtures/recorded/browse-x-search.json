@@ -1,0 +1,14 @@
+{
+ "recorded": "2026-12-18T19:19:27Z",
+ "argv": [
+  "bun",
+  "~/.pi/agent/skills/browse-x/scripts/browse-x.ts",
+  "search",
+  "agents",
+  "--json",
+  "--limit"
+ ],
+ "code": 1,
+ "stdout": "",
+ "stderr": "browse-x: HTTP 503 from https://mdfromx.com/search\nretry-after: 30\nx-api-key-status: anonymous\n{\n  \"type\": \"https://mdfromx.com/docs/reliability#search-unavailable\",\n  \"title\": \"Search temporarily unavailable\",\n  \"status\": 503,\n  \"detail\": \"X search is temporarily unavailable upstream. Retry shortly.\",\n  \"instance\": \"https://mdfromx.com/api/browse?q=agents&format=json&limit=3&resource=search&via=route\",\n  \"code\": \"search_unavailable\",\n  \"resolution\": \"Wait the number of seconds in `Retry-After`, then retry. Photos, Videos, and Users need configured sessions.\",\n  \"documentation_url\": \"https://mdfromx.com/docs/reliability#errors\",\n  \"error\": \"X search is temporarily unavailable upstream. Retry shortly.\",\n  \"retry_after\": 30\n}\n\n"
+}

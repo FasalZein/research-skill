@@ -1,37 +1,32 @@
 // Entry point of the bundled web command (Node 22+ or Bun).
 import { spawn } from "node:child_process";
-import { accessSync, constants } from "node:fs";
-import { delimiter, join } from "node:path";
+import { dirname, join } from "node:path";
+import { childEnv, fileExists, resolveProgram, spawnPlan } from "./spawn.ts";
+import { fileURLToPath } from "node:url";
 import { main } from "./cli.ts";
+import { BUILTIN_KEY_VARS } from "./providers.ts";
 import type { Deps, ExecResult } from "./types.ts";
 
+const PLATFORM = process.platform;
+
 function which(program: string): boolean {
-  for (const dir of (process.env.PATH ?? "").split(delimiter)) {
-    if (!dir) continue;
-    try {
-      accessSync(join(dir, program), constants.X_OK);
-      return true;
-    } catch {
-      // not in this directory
-    }
-  }
-  return false;
+  return resolveProgram(program, process.env, PLATFORM, fileExists(PLATFORM)) !== null;
 }
 
-const KEY_VARS = ["EXA_API_KEY", "TINYFISH_API_KEY", "FIRECRAWL_API_KEY"];
 
-/** The environment for bird and agent-browser: everything but the provider keys. */
-export function childEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  return Object.fromEntries(Object.entries(env).filter(([k]) => !KEY_VARS.includes(k)));
-}
-
-function exec(program: string, args: string[], timeoutMs: number, signal?: AbortSignal): Promise<ExecResult> {
+/** secrets: the variables to leave out of the child's environment; the CLI passes those of its one settings snapshot. */
+function exec(program: string, args: string[], timeoutMs: number, signal?: AbortSignal, secrets: string[] = BUILTIN_KEY_VARS): Promise<ExecResult> {
   return new Promise((resolve) => {
     if (signal?.aborted) {
       resolve({ code: null, stdout: "", stderr: "", timedOut: true });
       return;
     }
-    const child = spawn(program, args, { stdio: ["ignore", "pipe", "pipe"], env: childEnv(process.env) });
+    const plan = spawnPlan(program, args, process.env, PLATFORM, fileExists(PLATFORM));
+    if ("refuse" in plan) {
+      resolve({ code: null, stdout: "", stderr: plan.refuse, timedOut: false });
+      return;
+    }
+    const child = spawn(plan.file, plan.args, { stdio: ["ignore", "pipe", "pipe"], env: childEnv(process.env, [...BUILTIN_KEY_VARS, ...secrets], PLATFORM), shell: false, windowsHide: true });
     const onAbort = () => {
       timedOut = true;
       child.kill("SIGKILL");
@@ -60,6 +55,7 @@ function exec(program: string, args: string[], timeoutMs: number, signal?: Abort
 }
 
 const deps: Deps = {
+  alphaxivDefault: join(dirname(fileURLToPath(import.meta.url)), "..", "..", "research", "scripts", "alphaxiv.sh"),
   http: fetch,
   env: process.env,
   which,

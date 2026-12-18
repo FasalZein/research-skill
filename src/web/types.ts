@@ -1,18 +1,10 @@
 // Shared types for the web command.
 
-export type SearchProvider = "exa" | "tinyfish" | "firecrawl";
-export const SEARCH_PROVIDERS: readonly SearchProvider[] = ["exa", "tinyfish", "firecrawl"];
+/** A provider name from the settings (built-in names: exa, tinyfish, firecrawl, monid, ...). */
+export type SearchProvider = string;
 
-/** One step of the fetch route order (spec "Route order for one URL", steps 2-9). */
-export type RouteName =
-  | "bird"
-  | "plain" // step 3: text-like URL, Accept: text/markdown
-  | "tinyfish"
-  | "exa"
-  | "firecrawl"
-  | "firecrawl-stealth"
-  | "browser"
-  | "plain-html"; // step 9: HTML reduced to text
+/** One step of the fetch route order: plain, plain-html, <provider>-stealth, or any fetch provider name from the settings (scrapling, monid, a command provider). */
+export type RouteName = string;
 
 export type Outcome = "ok" | "blocked" | "missing" | "failed";
 export type FinalStatus = Outcome;
@@ -21,7 +13,7 @@ export type FinalStatus = Outcome;
 export type RouteAnswer =
   | { kind: "page"; status: number; text: string; title: string; contentType?: string }
   | { kind: "timeout" }
-  | { kind: "error"; detail: string };
+  | { kind: "error"; detail: string; waitMs?: number };
 
 export interface Judged {
   outcome: Outcome;
@@ -51,7 +43,16 @@ export interface Deps {
   /** True when the program is on PATH. No network. */
   which(program: string): boolean;
   /** Runs a program without the provider key variables in its environment; signal kills it. */
-  exec(program: string, args: string[], timeoutMs: number, signal?: AbortSignal): Promise<ExecResult>;
+  /** secrets: variable names to leave out of the program's environment (the CLI passes its snapshot's key variables). */
+  exec(program: string, args: string[], timeoutMs: number, signal?: AbortSignal, secrets?: string[]): Promise<ExecResult>;
+  /** Settings loaded by the CLI (file, profile); absent: the file or defaults for env. */
+  settings?: import("./settings.ts").Loaded;
+  /** Next key turn of a provider (tests); absent: the shared turn file. */
+  turn?(provider: string): number | null;
+  /** The alphaxiv script next to this bundle (skills/research/scripts/alphaxiv.sh), set by main.ts. */
+  alphaxivDefault?: string;
+  /** Waits ms (the 429 wait); absent: a real timer. */
+  sleep?(ms: number): Promise<void>;
   random(): number;
   now(): number;
   pid: number;

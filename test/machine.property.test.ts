@@ -118,7 +118,11 @@ test("fetch machine: ends, no repeats, stops at ok/missing, stealth only after b
     if (scenario === "allMissing" && runnable.length === 0 && (out.status !== "failed" || names.length !== 0)) fail("a list of stealth alone must end failed with nothing tried");
   }));
 
-import { planRoutes } from "../src/web/fetch.ts";
+import { anyRunnable, planRoutes } from "../src/web/fetch.ts";
+import { depsFor } from "./helpers.ts";
+
+/** The default fetch order (settings DEFAULT_PROFILE) with the built-in steps. */
+const LEGACY_PLAN: RouteName[] = ["plain", "bird", "browse-x", "tinyfish", "scrapling", "firecrawl", "firecrawl-stealth", "exa", "monid", "browser", "plain-html"];
 
 test("planRoutes lists each configured route at most once, in route order", () =>
   hegel.test((tc) => {
@@ -126,11 +130,14 @@ test("planRoutes lists each configured route at most once, in route order", () =
     const path = tc.draw(gs.sampledFrom(["/a", "/a.md", "/a.pdf", "/u/status/1", "/x.json"]));
     const hostName = tc.draw(gs.sampledFrom(["example.com", "x.com", "twitter.com", "t.co", "raw.githubusercontent.com"]));
     const wait = tc.draw(gs.optional(gs.integers({ minValue: 1, maxValue: 30000 })), "wait");
-    const r = planRoutes(new URL(`https://${hostName}${path}`), cfg, wait ?? null);
+    const deps = depsFor(cfg);
+    const all = planRoutes(deps, new URL(`https://${hostName}${path}`), wait ?? null);
+    const r = all.filter((x) => anyRunnable(deps, [x]));
     // With --wait only routes that can wait may answer, for any provider set.
     if (wait != null && r.some((x) => !["firecrawl", "firecrawl-stealth", "browser"].includes(x))) fail(`--wait gave route list ${r.join(",")}`);
     if (new Set(r).size !== r.length) fail(`route repeated: ${r.join(",")}`);
-    const idx = r.map((x) => ORDER.indexOf(x));
+    const idx = r.map((x) => LEGACY_PLAN.indexOf(x));
+    if (idx.includes(-1)) fail(`unknown route in ${r.join(",")}`);
     if (!path.endsWith(".pdf") && idx.some((v, i) => i > 0 && v < idx[i - 1]!)) fail(`order broken: ${r.join(",")}`);
     if (hostName === "t.co" && r.includes("bird")) fail("t.co went to bird");
   }));

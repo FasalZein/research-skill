@@ -5,10 +5,11 @@ import { type CheckResult, checkReport, closingText, type OpenItem, renderCheck 
 import type { Lookup } from "./quotes.ts";
 import { makeSavedCopy } from "./fetch.ts";
 import { fetchAll, type FetchOptions, renderText } from "./fetch.ts";
-import { detect, keysOf, makeRedactor } from "./providers.ts";
-import { lastLine, NO_PROVIDER_MESSAGE, renderSearch, runSearch, searchOrder, shapeHit } from "./search.ts";
-import { type Deps, SEARCH_PROVIDERS, type SearchProvider } from "./types.ts";
+import { canDo, checkRetraction, entryOf, keysOf, loaded, makeEnvRedactor, makeRedactor, missing, secretVars } from "./providers.ts";
+import { lastLine, NO_PROVIDER_MESSAGE, renderSearch, runSearch, searchOrder, searchPlan, shapeHit } from "./search.ts";
+import type { Deps, SearchProvider } from "./types.ts";
 import { planRoutes } from "./fetch.ts";
+import { defaultSettings, KINDS, type Kind, loadSettings, orderFor, SettingsError } from "./settings.ts";
 
 /**
  * Characters fetch prints when --max-chars is not given. Measured on the 24 runs of the 2026-12-18 benchmark:
@@ -20,23 +21,27 @@ export const FETCH_PRINT_DEFAULT = 4000;
 export interface Io {
   out(s: string): void;
   err(s: string): void;
+  /** One JSON document; key values are masked inside its strings before serialisation. */
+  json?(v: unknown): void;
 }
 
 class UsageError extends Error {}
 
 const USAGE = `usage:
-  web search "<query>" [-n N] [--domain D]... [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--provider exa|tinyfish|firecrawl] [--json]
-  web fetch <url>... [--max-chars N] [--grep PATTERN] [--full] [--no-cache] [--wait MS] [--json]
-  web providers [--json]
+  web search "<query>" [-n N] [--domain D]... [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--kind papers|x] [--provider NAME] [--profile P] [--json]
+  web fetch <url>... [--max-chars N] [--grep PATTERN] [--full] [--no-cache] [--wait MS] [--profile P] [--json]
+  web retraction <doi>... [--json]
+  web providers [--profile P] [--json]
   web check <report.md>... [--json]`;
 
 const ACCEPTED: Record<string, string[]> = {
-  search: ["-n", "--domain", "--since", "--until", "--provider", "--json"],
-  fetch: ["--max-chars", "--grep", "--full", "--no-cache", "--wait", "--json"],
-  providers: ["--json"],
+  search: ["-n", "--domain", "--since", "--until", "--provider", "--kind", "--profile", "--json"],
+  fetch: ["--max-chars", "--grep", "--full", "--no-cache", "--wait", "--profile", "--json"],
+  retraction: ["--json"],
+  providers: ["--profile", "--json"],
   check: ["--json"],
 };
-const TAKES_VALUE = new Set(["-n", "--domain", "--since", "--until", "--provider", "--max-chars", "--grep", "--wait"]);
+const TAKES_VALUE = new Set(["-n", "--domain", "--since", "--until", "--provider", "--kind", "--profile", "--max-chars", "--grep", "--wait"]);
 
 interface Parsed {
   positional: string[];
@@ -100,8 +105,12 @@ function dateOpt(p: Parsed, name: "--since" | "--until"): string | null {
   return v;
 }
 
-async function cmdSearch(deps: Deps, io: Io, args: string[]): Promise<number> {
-  const p = parse("search", args);
+async function cmdSearch(deps: Deps, io: Io, p: Parsed): Promise<number> {
+  const kindRaw = one(p, "search", "--kind");
+  if (kindRaw !== undefined && !(KINDS as readonly string[]).includes(kindRaw) || kindRaw === "pdf") {
+    throw new UsageError(`web search: --kind must be papers or x, got "${kindRaw}"`);
+  }
+  const kind = (kindRaw ?? null) as Kind | null;
   if (p.positional.length !== 1 || p.positional[0]!.trim() === "") throw new UsageError("web search: give exactly one query in quotes");
   const nRaw = one(p, "search", "-n");
   const n = nRaw === undefined ? 5 : intIn("search", "-n", nRaw, 1, 20);
@@ -113,8 +122,9 @@ async function cmdSearch(deps: Deps, io: Io, args: string[]): Promise<number> {
   const providerRaw = one(p, "search", "--provider");
   let forced: SearchProvider | null = null;
   if (providerRaw !== undefined) {
-    if (!(SEARCH_PROVIDERS as readonly string[]).includes(providerRaw)) {
-      throw new UsageError(`web search: --provider must be one of ${SEARCH_PROVIDERS.join(", ")}, got "${providerRaw}"`);
+    const names = Object.keys(loaded(deps).settings.providers).filter((n) => canDo(deps, n, "search"));
+    if (!names.includes(providerRaw)) {
+      throw new UsageError(`web search: --provider must be one of ${names.join(", ")}, got "${providerRaw}"`);
     }
     forced = providerRaw as SearchProvider;
   }
@@ -122,21 +132,22 @@ async function cmdSearch(deps: Deps, io: Io, args: string[]): Promise<number> {
   for (const d of domains) if (!/^[a-z0-9.-]+\.[a-z]{2,}$/i.test(d)) throw new UsageError(`web search: --domain must be a host name, got "${d}"`);
   const json = p.opts.has("--json");
 
-  if (forced !== null && keysOf(deps, forced).length === 0) {
-    io.err(`web search: --provider ${forced} is not configured (${forced.toUpperCase()}_API_KEY not set)`);
+  if (forced !== null && missing(deps, forced, "search") !== null) {
+    io.err(`web search: --provider ${forced} is not configured (${missingText(deps, forced, "search")})`);
     return 1;
   }
-  if (forced === null && searchOrder(deps).length === 0) {
+  if (forced === null && searchOrder(deps, kind).length === 0) {
     io.err(NO_PROVIDER_MESSAGE);
     return 1;
   }
   const r = await runSearch(deps, { query: p.positional[0]!, n, domains, since, until }, forced, (w) => {
     if (!json) io.out(w);
-  });
+  }, kind);
   if (json) {
-    io.out(JSON.stringify({
+    io.json!(({
       provider: r.provider,
       tried: r.tried,
+      skipped: r.skipped,
       requested: r.requested,
       since: since === null ? null : r.sinceIgnored ? "ignored" : since,
       until: until === null ? null : r.untilIgnored ? "ignored" : until,
@@ -149,8 +160,7 @@ async function cmdSearch(deps: Deps, io: Io, args: string[]): Promise<number> {
   return r.provider === null ? 1 : 0;
 }
 
-async function cmdFetch(deps: Deps, io: Io, args: string[]): Promise<number> {
-  const p = parse("fetch", args);
+async function cmdFetch(deps: Deps, io: Io, p: Parsed): Promise<number> {
   if (p.positional.length === 0) throw new UsageError("web fetch: give at least one URL");
   for (const u of p.positional) {
     let ok = false;
@@ -183,14 +193,13 @@ async function cmdFetch(deps: Deps, io: Io, args: string[]): Promise<number> {
     wait: waitRaw === undefined ? null : intIn("fetch", "--wait", waitRaw, 1, 30_000),
   };
   const json = p.opts.has("--json");
-  const cfg = detect(deps);
-  const results = await fetchAll(deps, cfg, p.positional, o, (r) => {
+  const results = await fetchAll(deps, p.positional, o, (r) => {
     if (!json) io.out(renderText(r));
   });
   if (json) {
-    io.out(JSON.stringify({
+    io.json!(({
       results: results.map((r) => ({
-        url: r.url, status: r.status, via: r.via, tried: r.tried, chars: r.chars, total: r.total,
+        url: r.url, status: r.status, via: r.via, tried: r.tried, skipped: r.skipped ?? [], chars: r.chars, total: r.total,
         truncated: r.truncated, title: r.title, file: r.file, wait: r.wait, matches: r.matches, text: r.text, reason: r.reason,
       })),
     }));
@@ -198,36 +207,92 @@ async function cmdFetch(deps: Deps, io: Io, args: string[]): Promise<number> {
   return results.every((r) => r.status === "ok") ? 0 : 1;
 }
 
-function cmdProviders(deps: Deps, io: Io, args: string[]): number {
-  const p = parse("providers", args);
+/** Why a provider is not set up, in words. */
+function missingText(deps: Deps, name: string, job?: "search" | "fetch"): string {
+  const e = entryOf(deps, name);
+  const why = missing(deps, name, job);
+  if (!e || why === null) return "ready";
+  if (why === "off") return "turned off in the settings";
+  if (why === "no-key") return `no key: ${e.keys.length === 0 ? "none listed" : e.keys.map((k) => (k.startsWith("$") ? `${k} not set` : "literal key empty")).join(", ")}`;
+  if (e.type === "monid" || e.type === "monid-tinyfish") return "monid CLI not on PATH (npm i -g @monid-ai/cli, then add a key with monid keys)";
+  if (e.type === "scrapling") return `${e.fetch?.[0] ?? "scrapling"} not on PATH (pip install "scrapling[fetchers,rag]")`;
+  if (e.type === "browser") return "agent-browser not on PATH";
+  if (e.type === "bird") return "bird not on PATH";
+  if (e.type === "browse-x") return "bun or the browse-x script (BROWSE_X_SCRIPT) not found";
+  if (e.type === "alphaxiv") return "bash or the alphaxiv script (ALPHAXIV_SCRIPT, else skills/research/scripts/alphaxiv.sh) not found";
+  const prog = job === "search" ? e.search?.[0] : job === "fetch" ? e.fetch?.[0] : (e.fetch ?? e.search)?.[0];
+  return `${prog ?? "?"} not on PATH`;
+}
+
+function keyText(deps: Deps, name: string): string {
+  const e = entryOf(deps, name);
+  if (!e || e.keys.length === 0) return "";
+  const n = keysOf(deps, name).length;
+  const literal = e.keys.some((k) => !k.startsWith("$"));
+  return `${n} key${n === 1 ? "" : "s"}${n > 1 ? " (taken in turn)" : ""}${literal ? " (literal key in the file: prefer a $VAR reference)" : ""}`;
+}
+
+function cmdProviders(deps: Deps, io: Io, p: Parsed): number {
   if (p.positional.length > 0) throw new UsageError(`web providers: takes no arguments, got "${p.positional[0]}"`);
-  const cfg = detect(deps);
-  const keyLine = (prov: SearchProvider) => {
-    const n = keysOf(deps, prov).length;
-    const v = `${prov.toUpperCase()}_API_KEY`;
-    return n > 0 ? { configured: true, why: `${n} key${n === 1 ? "" : "s"} in ${v}` } : { configured: false, why: `${v} not set` };
-  };
-  const rows = [
-    { name: "exa", ...keyLine("exa"), serves: "search, fetch" },
-    { name: "tinyfish", ...keyLine("tinyfish"), serves: "search (free), fetch" },
-    { name: "firecrawl", ...keyLine("firecrawl"), serves: "search, fetch (also stealth proxy after a block)" },
-    { name: "plain", configured: true, why: "always", serves: "fetch" },
-    { name: "browser", configured: cfg.browser, why: cfg.browser ? "agent-browser on PATH" : "agent-browser not on PATH", serves: "fetch" },
-    { name: "bird", configured: cfg.bird, why: cfg.bird ? "bird on PATH" : "bird not on PATH", serves: "fetch of x.com/twitter.com status and profile links (--backend fxtwitter)" },
-  ];
-  const sOrder = searchOrder(deps);
-  const fOrder = ["cache", ...planRoutes(new URL("https://x.com/a/status/1.md"), cfg, null).map((r) =>
-    r === "plain" ? "plain(text-like URL)" : r === "bird" ? "bird(X status or profile link)" : r === "firecrawl-stealth" ? "firecrawl-stealth(after a block)" : r)];
+  const l = loaded(deps);
+  const names = Object.keys(l.settings.providers);
+  const rows = names.map((name) => {
+    const e = l.settings.providers[name]!;
+    // Readiness per job, by the same check the search loop and the route planner use.
+    const jobList = (["search", "fetch"] as const).filter((j) => canDo(deps, name, j));
+    const ready = jobList.filter((j) => missing(deps, name, j) === null);
+    const firstJob = jobList[0];
+    const why = jobList.length === 0 ? missing(deps, name) : ready.length > 0 ? null : missing(deps, name, firstJob);
+    const partial = ready.length > 0 && ready.length < jobList.length ? ` (${ready.join(", ")} only: ${missingText(deps, name, jobList.find((j) => !ready.includes(j)))})` : "";
+    const jobs = [...jobList, ...(e.type === "crossref" ? ["retraction"] : [])].join(", ");
+    const keyInfo = keyText(deps, name);
+    const status = why === null ? (e.type.startsWith("monid") ? "CLI present; active account not checked (Monid bills the CLI's stored login)" : keyInfo || "ready") : `${missingText(deps, name, firstJob)}${keyInfo ? `; ${keyInfo}` : ""}`;
+    return { name, type: e.type, configured: why === null, ready, missing: why, why: status + partial, serves: jobs };
+  });
+  const searchO = searchPlan(deps);
+  const sample = (u: string) => planRoutes(deps, new URL(u), null);
+  const kinds = Object.fromEntries(KINDS.map((k) => [k, { search: orderFor(l, "search", k), fetch: orderFor(l, "fetch", k) }]));
+  const fOrder = ["cache", ...sample("https://example.org/page")];
+  const mark = (job: "search" | "fetch") => (n: string) => (n === "cache" || n === "plain" || n === "plain-html" || n.endsWith("-stealth") || missing(deps, n, job) === null ? n : `(${n}: ${missing(deps, n, job)})`);
   if (p.opts.has("--json")) {
-    io.out(JSON.stringify({ providers: rows, searchOrder: sOrder, fetchOrder: fOrder }));
+    io.json!(({ settings: { path: l.path, found: l.found, profile: l.profile }, providers: rows, searchOrder: searchO, fetchOrder: fOrder, kinds }));
     return 0;
   }
-  for (const r of rows) {
-    io.out(`${r.name.padEnd(10)} ${(r.configured ? "configured" : "not configured").padEnd(15)} ${r.why.padEnd(28)} ${r.serves}`);
+  io.out(`settings: ${l.path ?? "no config folder"} (${l.found ? "found" : "not found: defaults apply"}), profile ${l.profile}`);
+  for (const r of rows) io.out(`${r.name.padEnd(16)} ${(r.configured ? "ready" : "not set up").padEnd(11)} ${r.serves.padEnd(15)} ${r.why}`);
+  io.out(`search order: ${searchO.map(mark("search")).join(" > ") || "none"}`);
+  io.out(`fetch order: ${fOrder.map(mark("fetch")).join(" > ")}`);
+  for (const k of KINDS) {
+    const o = kinds[k]!;
+    io.out(`kind ${k}: ${k === "pdf" ? "" : `search ${o.search.map(mark("search")).join(" > ")}; `}fetch ${o.fetch.map(mark("fetch")).join(" > ")}`);
   }
-  io.out(`search order: ${sOrder.length > 0 ? sOrder.join(" > ") : "none (no search key set)"}`);
-  io.out(`fetch order: ${fOrder.join(" > ")}`);
+  const missingNames = rows.filter((r) => !r.configured).map((r) => r.name);
+  io.out(`missing: ${missingNames.length === 0 ? "none" : missingNames.join(", ")}`);
   return 0;
+}
+
+/** web retraction: Crossref notices (retraction, withdrawal, correction) for each DOI. */
+async function cmdRetraction(deps: Deps, io: Io, p: Parsed): Promise<number> {
+  if (p.positional.length === 0) throw new UsageError("web retraction: give at least one DOI");
+  // The check runs only when the crossref provider is set up and on (no I/O otherwise).
+  const why = missing(deps, "crossref");
+  if (why !== null) {
+    io.err(`web retraction: crossref is not set up (${why})`);
+    return 1;
+  }
+  const out = [];
+  for (const [i, doi] of p.positional.entries()) {
+    const r = await checkRetraction(deps, doi);
+    out.push(r);
+    // A 429: wait what the call machine decided (Crossref's Retry-After) before the next DOI.
+    if (r.waitMs && i + 1 < p.positional.length) {
+      const ms = r.waitMs;
+      if (ms > 0) await (deps.sleep ? deps.sleep(ms) : new Promise((res) => setTimeout(res, ms)));
+    }
+    if (!p.opts.has("--json")) io.out(`# web retraction doi=${r.doi} status=${r.status} ${r.detail}`);
+  }
+  if (p.opts.has("--json")) io.json!(({ results: out }));
+  return out.every((r) => r.status !== "error") ? 0 : 1;
 }
 
 function readText(file: string): string | null {
@@ -269,8 +334,7 @@ interface CheckReport extends Omit<CheckResult, "open"> {
 }
 
 /** Reads each report and the saved pages its quotes name (the only I/O) and lists its open items; an unreadable report is a failed input (exit 1), like a failed URL. */
-function cmdCheck(deps: Deps, io: Io, args: string[]): number {
-  const p = parse("check", args);
+function cmdCheck(deps: Deps, io: Io, p: Parsed): number {
   if (p.positional.length === 0) throw new UsageError("web check: give at least one report file");
   const json = p.opts.has("--json");
   const reports: CheckReport[] = [];
@@ -289,25 +353,84 @@ function cmdCheck(deps: Deps, io: Io, args: string[]): number {
     if (!json) io.out(renderCheck(file, r));
   }
   const message = closingText(reports.flatMap((r) => r.items));
-  if (json) io.out(JSON.stringify({ reports, message }));
+  if (json) io.json!(({ reports, message }));
   else if (message !== null) io.out(message);
   return reports.every((r) => r.error === null && r.open === 0) ? 0 : 1;
 }
 
-export async function main(deps: Deps, argv: string[], rawIo: Io): Promise<number> {
-  const redact = makeRedactor(deps);
-  const io: Io = { out: (s) => rawIo.out(redact(s)), err: (s) => rawIo.err(redact(s)) };
+const SUBCOMMANDS = ["search", "fetch", "retraction", "providers", "check"] as const;
+
+/** Key values in a structured value, replaced at the string level before serialisation (field names and JSON syntax stay intact). */
+function redactDeep(v: unknown, redact: (s: string) => string): unknown {
+  if (typeof v === "string") return redact(v);
+  if (Array.isArray(v)) return v.map((x) => redactDeep(x, redact));
+  if (v !== null && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, redactDeep(x, redact)]));
+  return v;
+}
+
+export async function main(deps0: Deps, argv: string[], rawIo: Io): Promise<number> {
   const [sub, ...rest] = argv;
+  // Before any settings are read, output can only be masked with the built-in key variables.
+  const early = makeEnvRedactor(deps0.env);
+  if (!(SUBCOMMANDS as readonly string[]).includes(sub ?? "")) {
+    rawIo.err(early(sub === undefined ? "web: give a subcommand. Accepted: search fetch retraction providers check" : `web: unknown subcommand "${sub}". Accepted: search fetch retraction providers check`));
+    rawIo.err(USAGE);
+    return 2;
+  }
+  // One parse of the options per command: the --profile it finds is the only profile flag (an option's value is never read as one).
+  let p: Parsed;
+  try {
+    p = parse(sub!, rest);
+  } catch (e) {
+    if (!(e instanceof UsageError)) throw e;
+    rawIo.err(early(e.message));
+    rawIo.err(USAGE);
+    return 2;
+  }
+  const flags = p.opts.get("--profile");
+  if (flags && flags.length > 1) {
+    rawIo.err(`web ${sub}: option --profile given more than once`);
+    return 2;
+  }
+  // One settings snapshot per command, read once: it drives the plans, the output masking and the child environment.
+  let deps = deps0;
+  if (!deps.settings || flags) {
+    try {
+      deps = { ...deps, settings: loadSettings(deps.env, flags?.[0] ?? null) };
+    } catch (e) {
+      if (!(e instanceof SettingsError)) throw e;
+      if (sub !== "check") {
+        rawIo.err(early(e.message));
+        return 2;
+      }
+      // web check reads no provider: it warns and runs with the built-in defaults (keys from the variables).
+      rawIo.err(early(`web check: ${e.message}; settings ignored for this check`));
+      deps = { ...deps, settings: { settings: defaultSettings(), path: null, found: false, profile: "research" } };
+    }
+  }
+  const redact = makeRedactor(deps);
+  // Programs get the environment without every variable this snapshot names as a key (and the built-in five).
+  const secrets = secretVars(deps);
+  const exec0 = deps.exec;
+  deps = { ...deps, exec: (program, args, timeoutMs, signal) => exec0(program, args, timeoutMs, signal, secrets) };
+  const io: Io = {
+    out: (s) => rawIo.out(redact(s)),
+    err: (s) => rawIo.err(redact(s)),
+    json: (v) => rawIo.out(JSON.stringify(redactDeep(v, redact))),
+  };
   try {
     switch (sub) {
-      case "search": return await cmdSearch(deps, io, rest);
-      case "fetch": return await cmdFetch(deps, io, rest);
-      case "providers": return cmdProviders(deps, io, rest);
-      case "check": return cmdCheck(deps, io, rest);
-      default:
-        throw new UsageError(sub === undefined ? "web: give a subcommand. Accepted: search fetch providers check" : `web: unknown subcommand "${sub}". Accepted: search fetch providers check`);
+      case "search": return await cmdSearch(deps, io, p);
+      case "fetch": return await cmdFetch(deps, io, p);
+      case "providers": return cmdProviders(deps, io, p);
+      case "retraction": return await cmdRetraction(deps, io, p);
+      default: return cmdCheck(deps, io, p);
     }
   } catch (e) {
+    if (e instanceof SettingsError) {
+      io.err(e.message);
+      return 2;
+    }
     if (e instanceof UsageError) {
       io.err(e.message);
       io.err(USAGE);

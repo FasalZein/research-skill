@@ -1,0 +1,14 @@
+{
+ "recorded": "2026-12-18T19:19:18Z",
+ "argv": [
+  "monid",
+  "run",
+  "-p",
+  "context.dev",
+  "-e",
+  "/web/search"
+ ],
+ "code": 0,
+ "stdout": "{\n \"status\": \"COMPLETED\",\n \"providerResponse\": {\n  \"httpStatus\": 200\n },\n \"output\": {\n  \"results\": [\n   {\n    \"url\": \"https://stately.ai/docs/xstate/v5/setup.mdx\",\n    \"title\": \"stately.ai\",\n    \"description\": \"# Setup (/docs/xstate/v5/setup) In XState version 5, you can now use the `setup({ ... })` function to setup types and sources for your machines. This has many benefits: -...\",\n    \"relevance\": \"high\",\n    \"markdown\": {\n     \"markdown\": null,\n     \"code\": \"NOT_REQUESTED\"\n    },\n    \"highlights\": {\n     \"highlights\": null,\n     \"code\": \"NOT_REQUESTED\"\n    }\n   },\n   {\n    \"url\": \"https://stately.ai/docs/xstate/v5/setup\",\n    \"title\": \"Setup - Stately\",\n    \"description\": \"Design, simulate, and build application logic with Stately, XState, state machines, statecharts, and actors.\",\n    \"relevance\": \"high\",\n    \"markdown\": {\n     \"markdown\": null,\n     \"code\": \"NOT_REQUESTED\"\n    },\n    \"highlights\": {\n     \"highlights\": null,\n     \"code\": \"NOT_REQUESTED\"\n    }\n   },\n   {\n    \"url\": \"https://www.youtube.com/playlist?list=PLvWgkXBB3dd6a3Iau-azlLDlGRY63_5it\",\n    \"title\": \"XState V5 - YouTube\",\n    \"description\": \"Get started with XState, starting with the latest version, XState 5!Get started with XState, starting with the latest version, XState 5!\",\n    \"relevance\": \"high\",\n    \"markdown\": {\n     \"markdown\": null,\n     \"code\": \"NOT_REQUESTED\"\n    },\n    \"highlights\": {\n     \"highlights\": null,\n     \"code\": \"NOT_REQUESTED\"\n    }\n   }\n  ],\n  \"query\": \"xstate v5 setup\",\n  \"cache_metadata\": {\n   \"status\": \"miss\",\n   \"age_ms\": 0\n  }\n }\n}",
+ "stderr": ""
+}

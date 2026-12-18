@@ -1,0 +1,8 @@
+{
+ "recorded": "2026-12-18T19:19:14Z",
+ "url": "https://api.crossref.org/v1/works/10.1038%2Fnature12373",
+ "status": 200,
+ "contentType": "application/json",
+ "retryAfter": null,
+ "body": "{\"status\": \"ok\", \"message\": {\"DOI\": \"10.1038/nature12373\", \"type\": \"journal-article\"}}"
+}

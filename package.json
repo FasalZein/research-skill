@@ -5,7 +5,8 @@
   "scripts": {
     "build": "bun build src/web/main.ts --target=node --format=esm --outfile skills/web/scripts/web.mjs",
     "typecheck": "tsc --noEmit -p .",
-    "test": "bun test test/"
+    "test": "bun test test/",
+    "schema": "bun src/web/settings-schema.ts"
   },
   "dependencies": {
     "xstate": "5.33.4"

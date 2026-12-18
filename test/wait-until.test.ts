@@ -4,7 +4,9 @@ import { readFileSync } from "node:fs";
 import { main } from "../src/web/cli.ts";
 import { planRoutes } from "../src/web/fetch.ts";
 import type { RouteName } from "../src/web/types.ts";
-import { fakeDeps, fixture, host, io, KEYS, LONG_HTML, text } from "./helpers.ts";
+import { anyRunnable } from "../src/web/fetch.ts";
+import { searchOrderSettings } from "./helpers.ts";
+import { depsFor, fakeDeps, fixture, host, io, KEYS, LONG_HTML, text } from "./helpers.ts";
 
 const PAGE = "https://register.example.org/firm?id=1";
 async function run(f: ReturnType<typeof fakeDeps>, args: string[], sub = "fetch") {
@@ -23,7 +25,7 @@ describe("--wait range", () => {
       expect(r.err[0]).toContain("--wait must be a whole number from 1 to 30000");
     }
     for (const good of ["1", "30000"]) {
-      const f = fakeDeps({ env: { FIRECRAWL_API_KEY: "f" }, on: firecrawlPage });
+      const f = fakeDeps({ env: { FIRECRAWL_API_KEY: "f-test-key" }, on: firecrawlPage });
       expect((await run(f, [PAGE, "--wait", good])).code).toBe(0);
     }
   });
@@ -35,21 +37,22 @@ describe("route list with --wait", () => {
       const cfg = { exa: !!(m & 1), tinyfish: !!(m & 2), firecrawl: !!(m & 4), browser: !!(m & 8), bird: !!(m & 16) };
       const expected: RouteName[] = [...(cfg.firecrawl ? (["firecrawl", "firecrawl-stealth"] as const) : []), ...(cfg.browser ? (["browser"] as const) : [])];
       for (const u of [PAGE, "https://x.com/a/status/1", "https://example.com/a.md", "https://example.com/a.pdf"]) {
-        expect(planRoutes(new URL(u), cfg, 5000)).toEqual(expected);
+        const d = depsFor(cfg);
+        expect(planRoutes(d, new URL(u), 5000).filter((x) => anyRunnable(d, [x]))).toEqual(expected);
       }
     }
   });
   test("neither firecrawl nor browser: failed with reason=wait-needs-firecrawl-or-browser, no route tried", async () => {
-    const f = fakeDeps({ env: { EXA_API_KEY: "e", TINYFISH_API_KEY: "t" }, programs: ["bird"], on: () => text(LONG_HTML) });
+    const f = fakeDeps({ env: { EXA_API_KEY: "e-test-key", TINYFISH_API_KEY: "t-test-key" }, programs: ["bird"], on: () => text(LONG_HTML) });
     const r = await run(f, [PAGE, "--wait", "3000"]);
     expect(r.code).toBe(1);
-    expect(r.header).toBe(`# web fetch status=failed url=${PAGE} wait=3000 tried=- reason=wait-needs-firecrawl-or-browser`);
+    expect(r.header).toBe(`# web fetch status=failed url=${PAGE} wait=3000 tried=- skipped=2 reason=wait-needs-firecrawl-or-browser`);
     expect(f.calls.length).toBe(0);
     expect(f.execs.length).toBe(0);
   });
   test("firecrawl scrape sends waitFor: MS, also with the stealth proxy", async () => {
     const bodies: Array<Record<string, unknown>> = [];
-    const f = fakeDeps({ env: { FIRECRAWL_API_KEY: "f" }, on: (c) => {
+    const f = fakeDeps({ env: { FIRECRAWL_API_KEY: "f-test-key" }, on: (c) => {
       bodies.push(c.body as Record<string, unknown>);
       return bodies.length === 1 ? new Response(JSON.stringify({ success: true, data: { markdown: "Just a moment...", metadata: { statusCode: 200 } } }), { status: 200 }) : fixture("firecrawl-scrape");
     } });
@@ -59,7 +62,7 @@ describe("route list with --wait", () => {
     expect(r.header).toContain("via=firecrawl-stealth wait=6000 tried=firecrawl:challenge");
   });
   test("without --wait the firecrawl request has no waitFor", async () => {
-    const f = fakeDeps({ env: { FIRECRAWL_API_KEY: "f" }, on: firecrawlPage });
+    const f = fakeDeps({ env: { FIRECRAWL_API_KEY: "f-test-key" }, on: firecrawlPage });
     await run(f, [PAGE]);
     expect(f.calls[0]!.body).not.toHaveProperty("waitFor");
   });
@@ -91,7 +94,7 @@ describe("route list with --wait", () => {
 
 describe("cache with --wait", () => {
   test("a page saved without a wait does not answer a --wait call; the waited read replaces it", async () => {
-    const f = fakeDeps({ env: { FIRECRAWL_API_KEY: "f" }, on: firecrawlPage });
+    const f = fakeDeps({ env: { FIRECRAWL_API_KEY: "f-test-key" }, on: firecrawlPage });
     const a = await run(f, [PAGE]);
     expect(a.header).toContain("via=firecrawl tried=");
     const b = await run(f, [PAGE, "--wait", "2000"]);
@@ -101,7 +104,7 @@ describe("cache with --wait", () => {
     expect(readFileSync(file, "utf8").split("\n")[0]).toContain("via=firecrawl wait=2000 ");
   });
   test("a page saved with a shorter wait does not answer; one saved with a wait at least MS does", async () => {
-    const f = fakeDeps({ env: { FIRECRAWL_API_KEY: "f" }, on: firecrawlPage });
+    const f = fakeDeps({ env: { FIRECRAWL_API_KEY: "f-test-key" }, on: firecrawlPage });
     await run(f, [PAGE, "--wait", "1000"]);
     const longer = await run(f, [PAGE, "--wait", "5000"]);
     expect(longer.header).toContain("via=firecrawl wait=5000");
@@ -113,7 +116,7 @@ describe("cache with --wait", () => {
     expect(f.calls.length).toBe(2);
   });
   test("a page saved with a wait answers a call without --wait", async () => {
-    const f = fakeDeps({ env: { FIRECRAWL_API_KEY: "f" }, on: firecrawlPage });
+    const f = fakeDeps({ env: { FIRECRAWL_API_KEY: "f-test-key" }, on: firecrawlPage });
     await run(f, [PAGE, "--wait", "1000"]);
     const r = await run(f, [PAGE]);
     expect(r.header).toContain("via=cache(firecrawl) wait=1000");
@@ -123,15 +126,15 @@ describe("cache with --wait", () => {
 
 describe("search --until", () => {
   test("exa gets endPublishedDate", async () => {
-    const f = fakeDeps({ env: { EXA_API_KEY: "e" }, on: () => fixture("exa-search") });
+    const f = fakeDeps({ env: { EXA_API_KEY: "e-test-key" }, on: () => fixture("exa-search") });
     const r = await run(f, ["q", "--since", "2026-01-01", "--until", "2026-06-30"], "search");
     expect(r.code).toBe(0);
     expect(f.calls[0]!.body).toMatchObject({ startPublishedDate: "2026-01-01T00:00:00.000Z", endPublishedDate: "2026-06-30T23:59:59.999Z" });
     expect(r.out.join("\n")).not.toContain("until=ignored");
   });
   test("tinyfish and firecrawl ignore it and the last line says until=ignored", async () => {
-    for (const env of [{ TINYFISH_API_KEY: "t" }, { FIRECRAWL_API_KEY: "f" }] as Array<Record<string, string>>) {
-      const f = fakeDeps({ env, on: (c) => (host(c.url) === "api.search.tinyfish.ai" ? fixture("tinyfish-search") : fixture("firecrawl-search")) });
+    for (const env of [{ TINYFISH_API_KEY: "t-test-key" }, { FIRECRAWL_API_KEY: "f-test-key" }] as Array<Record<string, string>>) {
+      const f = fakeDeps({ env, settings: searchOrderSettings(["exa", "tinyfish", "firecrawl"]), on: (c) => (host(c.url) === "api.search.tinyfish.ai" ? fixture("tinyfish-search") : fixture("firecrawl-search")) });
       const r = await run(f, ["q", "--until", "2026-06-30"], "search");
       expect(r.out.join("\n").split("\n").at(-1)).toMatch(/ until=ignored$/);
       expect(JSON.stringify(f.calls[0]!.body ?? "")).not.toContain("2026-06-30");
@@ -142,7 +145,7 @@ describe("search --until", () => {
     expect(r.code).toBe(2);
     expect(r.err[0]).toContain("--until 2026-05-31 is earlier than --since 2026-06-01");
     expect((await run(fakeDeps({ env: KEYS }), ["q", "--until", "2026/05/31"], "search")).code).toBe(2);
-    const same = fakeDeps({ env: { EXA_API_KEY: "e" }, on: () => fixture("exa-search") });
+    const same = fakeDeps({ env: { EXA_API_KEY: "e-test-key" }, on: () => fixture("exa-search") });
     expect((await run(same, ["q", "--since", "2026-06-01", "--until", "2026-06-01"], "search")).code).toBe(0);
   });
 });

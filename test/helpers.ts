@@ -3,6 +3,8 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Deps, ExecResult } from "../src/web/types.ts";
+import { defaultSettings, type Loaded } from "../src/web/settings.ts";
+
 
 export interface Call {
   url: string;
@@ -47,6 +49,9 @@ export interface FakeOpts {
   programs?: string[];
   exec?: (program: string, args: string[]) => ExecResult | "timeout";
   urlTimeoutMs?: number;
+  /** Settings to use; default (or "file"): the settings file named by env, else the built-in defaults. */
+  settings?: Loaded | "file";
+  sleep?: (ms: number) => Promise<void>;
 }
 
 export function fakeDeps(o: FakeOpts = {}) {
@@ -78,9 +83,15 @@ export function fakeDeps(o: FakeOpts = {}) {
     searchTimeoutMs: 1000,
     fetchTimeoutMs: 1000,
     urlTimeoutMs: o.urlTimeoutMs ?? 5000,
+    // Default: the built-in defaults (no settings file in env). A test that needs the legacy order names it.
+    settings: o.settings === "file" || o.settings === undefined ? undefined : o.settings,
+    // Key turns in tests: always the first key (as random() = 0 did); the shared turn file has tests of its own.
+    turn: () => 0,
+    sleep: o.sleep ?? (async () => {}),
   };
   return { deps, calls, execs, cache };
 }
+
 
 export function io() {
   const out: string[] = [];
@@ -92,4 +103,21 @@ export const KEYS = { EXA_API_KEY: "exa-secret-1", TINYFISH_API_KEY: "tf-secret-
 
 export function host(url: string): string {
   return new URL(url).host;
+}
+
+/** Fake deps with the given providers set up (keys for exa, tinyfish, firecrawl; programs for browser and bird). */
+export function depsFor(cfg: { exa: boolean; tinyfish: boolean; firecrawl: boolean; browser: boolean; bird: boolean }): Deps {
+  const env: Record<string, string> = {};
+  if (cfg.exa) env.EXA_API_KEY = "e-test-key";
+  if (cfg.tinyfish) env.TINYFISH_API_KEY = "t-test-key";
+  if (cfg.firecrawl) env.FIRECRAWL_API_KEY = "f-test-key";
+  const programs = [...(cfg.browser ? ["agent-browser"] : []), ...(cfg.bird ? ["bird"] : [])];
+  return fakeDeps({ env, programs }).deps;
+}
+
+/** The default settings with another research search order (tests of a fallback across providers the default leaves out, such as Firecrawl search). */
+export function searchOrderSettings(search: string[]): Loaded {
+  const s = defaultSettings();
+  s.profiles.research = { ...s.profiles.research!, search };
+  return { settings: s, path: null, found: false, profile: "research" };
 }

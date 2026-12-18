@@ -1,0 +1,13 @@
+{
+ "recorded": "2026-12-18T19:19:25Z",
+ "argv": [
+  "scrapling",
+  "extract",
+  "get",
+  "https://example.com/",
+  "{out}"
+ ],
+ "code": 0,
+ "out": "Example Domain\n\nThis domain is for use in documentation examples without needing permission. This is not a service; avoid relying on it for testing and monitoring purposes.",
+ "stderr": ""
+}

@@ -1,0 +1,13 @@
+{
+ "recorded": "2026-12-18T19:19:26Z",
+ "argv": [
+  "bun",
+  "~/.pi/agent/skills/browse-x/scripts/browse-x.ts",
+  "https://x.com/example_user/status/1",
+  "--format",
+  "markdown"
+ ],
+ "code": 0,
+ "stdout": "## Post \u00b7 1/1 \u2014 Example User (@example_user)\n\nan example post text\n\nSource: https://x.com/example_user/status/1\n",
+ "stderr": ""
+}
