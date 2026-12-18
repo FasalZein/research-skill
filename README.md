@@ -1,39 +1,68 @@
 # research-skill
 
-Web research for any agent harness: a reader per independent angle returns a report in which every finding carries a quote from a page it saved, and `web check` confirms each quote is on that page. One command, `web`, searches and reads through the providers you set up ([Exa](https://exa.ai), [TinyFish](https://tinyfish.ai), [Firecrawl](https://firecrawl.dev), Monid, Scrapling, a browser, and keyless OpenAlex, arXiv and Crossref for papers), in an order a settings file can change; [AlphaXiv](https://alphaxiv.org) adds paper overviews.
+research-skill is an agent skill for web research: you give your coding agent a topic, and it splits the topic into independent angles and sends one reader per angle. Each reader searches, saves every page it reads, and writes a report in which every finding carries a quote from a saved page. A bundled command, `web`, does the searching and reading through whichever providers you set up, and `web check` confirms each quote is on its page before a report counts as done.
 
 Successor of deep-research-skill (frozen). What changed in v1: one shared reader file (`skills/research/reader.md`) for every harness, one reader per independent angle, one new folder per run, a scope pass before the check, a synthesis that keeps the quotes so it can be checked too, and a shorter default page print (4,000 characters; the whole page is saved and read with `--grep`).
+
+## Tested on
+
+Run only in [pi](https://github.com/earendil-works/pi) on macOS. Claude Code, Codex, Linux and Windows are unverified: the install steps below follow each tool's documentation, and the automated tests (`bun test`) run on macOS only so far.
 
 ## Layout
 
 - `skills/research/SKILL.md`: what the calling agent does (run folder, briefs, launch, accept, synthesis).
-- `skills/research/reader.md`: what the reader does (steps and report layout). Read by the pi `researcher` agent, by another harness's subagent, or inline by the caller.
+- `skills/research/reader.md`: what a reader does (steps and report layout). Read by a subagent, or inline by the caller when the harness has no subagent tool.
 - `skills/research/kinds/`: one page per kind of question; `skills/research/scripts/alphaxiv.sh`.
 - `skills/web/`: the `web` command (`scripts/web`, built from `src/web/`); spec in `docs/web-command.md`.
 
 ## Install
 
-Both folders must sit side by side, because the research skill finds `web` at `../web/scripts/web` from its own folder. `web` needs Node 22 or later, or Bun.
+The repository holds two skill folders, `skills/research` and `skills/web`. Put both in the same skills directory, side by side: the research skill finds `web` at `../web/scripts/web` from its own folder. `web` needs Node 22 or later, or Bun.
 
 ```bash
-git clone <this repo> ~/src/research-skill   # local only for now: no public remote yet
-R=~/src/research-skill/skills
+git clone <repo-url> research-skill
+R="$PWD/research-skill/skills"
 ```
 
-Per harness: link both folders into a skills directory the harness reads. Directories were checked on 2026-12-18 against each harness's docs (source per row); whether each harness has a subagent tool that SKILL.md's second launch branch can use was not checked: where it has none, the caller follows reader.md itself.
+Then copy (`cp -R`) or link (`ln -s`) both folders into your tool's skills directory. All three tools document that a skill folder may be a symlink, so a link keeps the install current with `git pull`.
 
-| Harness | User-level install | Directory source |
-|---|---|---|
-| Claude Code | `ln -s $R/research $R/web ~/.claude/skills/` (project: `.claude/skills/`) | code.claude.com/docs/en/skills (search snippet of the official page; page not opened) |
-| Codex | `ln -s $R/research $R/web ~/.agents/skills/` (project: `.agents/skills/`) | learn.chatgpt.com/docs/build-skills, "Where Codex loads local skills" (page read) |
-| Cursor | `ln -s $R/research $R/web ~/.cursor/skills/` or `~/.agents/skills/` | cursor.com/cn/docs/context/skills (search snippet of the official page; page not opened) |
-| OpenCode | `ln -s $R/research $R/web ~/.config/opencode/skills/` (also reads `~/.claude/skills`, `~/.agents/skills`) | opencode.ai/docs/skills (page read) |
-| Gemini CLI | `ln -s $R/research $R/web ~/.gemini/skills/` or `~/.agents/skills/` | geminicli.com/docs/cli/using-agent-skills (search snippet of the official page; page not opened) |
-| pi | `ln -s $R/research $R/web ~/.pi/agent/skills/`, plus an agent file named `researcher` whose body tells it to read reader.md (pattern: `~/.pi/agent/agents/researcher-v1.md` on the author's machine) | the author's machine, where `~/.pi/agent/skills/web` is such a link (not from pi docs) |
+| Tool | User-level (all projects) | Project-level | Source |
+|---|---|---|---|
+| pi | `ln -s "$R/research" "$R/web" ~/.pi/agent/skills/` | `.pi/skills/` | pi docs: [configuration.md](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/configuration.md) (`<agent-dir>/skills/`, agent dir `~/.pi/agent`) and [skills.md](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/skills.md) (also reads `~/.agents/skills/`) |
+| Claude Code | `ln -s "$R/research" "$R/web" ~/.claude/skills/` | `.claude/skills/` | [code.claude.com/docs/en/skills](https://code.claude.com/docs/en/skills) |
+| Codex | `ln -s "$R/research" "$R/web" ~/.agents/skills/` | `.agents/skills/` | [developers.openai.com/codex/skills](https://developers.openai.com/codex/skills), "Where Codex loads local skills" |
 
-One link in `~/.agents/skills/` serves Codex, Cursor, OpenCode and Gemini CLI by those docs.
+Create the skills directory first if it does not exist (`mkdir -p ~/.claude/skills`). Start a new session, then run `/research <topic>` (Codex: `$research` or the `/skills` picker).
 
-`npx skills add` may also work once the repo is public; not tested.
+Subagents: the research skill launches one fresh-context agent per angle when the tool has a subagent tool, and otherwise follows `reader.md` itself in the same session (same report, same checks). pi has no built-in subagent tool; with a subagent extension, give it an agent whose instructions say to read `<skills dir>/research/reader.md` and to use `<skills dir>/web/scripts/web`.
+
+## Keys
+
+Every key is optional. With none, `web fetch` reads pages over plain HTTP, and paper search works (OpenAlex, arXiv, Semantic Scholar). General web search needs at least one search provider: TinyFish (free), Exa, or Monid.
+
+| Service | What it adds | How to set it | Required |
+|---|---|---|---|
+| [Exa](https://exa.ai) | first search provider by default; page and PDF reads | `EXA_API_KEY` (https://dashboard.exa.ai/api-keys) | optional |
+| [TinyFish](https://tinyfish.ai) | free search and page reads; first page reader by default | `TINYFISH_API_KEY` (https://agent.tinyfish.ai/api-keys) | optional (the free way to get web search) |
+| [Firecrawl](https://firecrawl.dev) | reads pages that block other routes; search only when your settings list it | `FIRECRAWL_API_KEY` | optional |
+| Monid | context.dev search and page reads, billed to your Monid balance | no key: install the CLI (`npm i -g @monid-ai/cli`) and log in with `monid keys`; `web` uses the CLI's stored login | optional |
+| [Semantic Scholar](https://www.semanticscholar.org/product/api) | paper search works without a key; a key raises the rate limit (keyless calls often get 429) | `SEMANTIC_SCHOLAR_API_KEY` | optional |
+
+Set keys in the settings file as references to environment variables, so the file itself holds no secret. `keys` is accepted for `exa`, `tinyfish`, `firecrawl` and `semanticscholar`; several keys for one provider take turns per call:
+
+```json
+{
+  "$schema": "./settings.schema.json",
+  "providers": {
+    "exa": { "keys": ["$EXA_API_KEY"] },
+    "tinyfish": { "keys": ["$TINYFISH_API_KEY", "$TINYFISH_API_KEY_2"] },
+    "firecrawl": { "keys": ["$FIRECRAWL_API_KEY"] },
+    "semanticscholar": { "keys": ["$SEMANTIC_SCHOLAR_API_KEY"] }
+  }
+}
+```
+
+and export the variables in your shell profile (`export EXA_API_KEY="your-key"`). Without a settings file, `web` reads the same variable names directly. A literal key in the file also works, but then the file holds a secret and `web providers` warns about it. Check the result with `skills/web/scripts/web providers` (Windows: `skills\web\scripts\web.cmd providers`): it prints the settings path, what is set up, what is missing and the order that results.
 
 ## Providers and settings
 
@@ -64,21 +93,6 @@ Optional. Without it the defaults apply. Location:
 | any | `RESEARCH_SKILL_SETTINGS=/path/to/settings.json` overrides |
 
 Start from `schema/settings.example.json` (schema: `schema/settings.schema.json`). It holds job profiles (pick one with `--profile` or `RESEARCH_SKILL_PROFILE`), the search and fetch order per profile, per-kind orders (`papers`, `x`, `pdf`), and providers with their keys as `"$ENV_VAR"` references. A literal key in the file works but is discouraged: the file then holds a secret. Several keys for one provider take turns per call across runs; 401 and 402 move to the next key; a 429 waits what the service asks (at most 30 s) and goes to the next service. A command provider runs any scraper you have: `{"type": "command", "fetch": ["my-scraper", "{url}", "{out}"]}` (`{query}` and `{n}` for search, which prints JSON hits). Full contract: docs/web-command.md, "Settings file" and "Keys".
-
-### Environment Variables
-
-```bash
-export TINYFISH_API_KEY="your-key"         # https://agent.tinyfish.ai/api-keys  (search and fetch are free)
-export EXA_API_KEY="your-key"              # https://dashboard.exa.ai/api-keys   (tried first for search when set)
-export FIRECRAWL_API_KEY="fc-your-key"     # https://firecrawl.dev               (also reads pages that block other routes)
-
-# Each accepts several keys separated by commas; they take turns per call:
-export EXA_API_KEY="key1,key2,key3"
-```
-
-Run `skills/web/scripts/web providers` to see what is configured and the order that results. With no key at all, page fetch still works through plain HTTP and, when installed, Scrapling and [agent-browser](https://github.com/vercel-labs/agent-browser); papers search works without a key; general search needs one search provider (a key, or the Monid CLI). AlphaXiv's paper overview needs no key.
-
-Optional: [bird](https://github.com/edxeth/bird) on PATH lets `web fetch` read public X posts and a profile's recent posts without a login.
 
 ### Where reports go
 
@@ -137,11 +151,11 @@ Build and test: `bun install && bun run build && bun test test/`.
 
 ## Release scope
 
-v1: the research skill, `reader.md`, and the `web` command with the settings file, the providers above and the default order measured by the provider replay of 2026-12-18 (the owner's provider round).
+v1: the research skill, `reader.md`, and the `web` command with the settings file, the providers above and the default order measured by the provider replay of 2026-12-18.
 
-## OS Compatibility
+## OS compatibility
 
-The research skill finds its files from its own folder, so any install location works as long as `research/` and `web/` are siblings. macOS and Linux. Windows: `skills\web\scripts\web.cmd` runs `web.mjs` with bun or node 22+, and settings, cache and key-turn files use `%APPDATA%` and the OS temp folder; not tested on a Windows machine yet. WSL works like Linux.
+The research skill finds its files from its own folder, so any install location works as long as `research/` and `web/` are siblings. Run so far on macOS only. Linux and WSL are expected to behave like macOS (POSIX paths, the same launcher) but are unverified. Windows: `skills\web\scripts\web.cmd` runs `web.mjs` with bun or node 22+, and settings, cache and key-turn files use `%APPDATA%` and the OS temp folder; unverified, never run on a Windows machine.
 
 ## Optional Skills
 
