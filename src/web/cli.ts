@@ -1,9 +1,9 @@
 // Argument parsing and the four subcommands.
-import { readFileSync, statSync } from "node:fs";
+import { closeSync, fstatSync, openSync, readFileSync, statSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { type CheckResult, checkReport, closingText, type OpenItem, renderCheck } from "./check.ts";
 import type { Lookup } from "./quotes.ts";
-import { fetchAll, type FetchOptions, makePinnedCopy, makeSavedCopy, planRoutes, renderText } from "./fetch.ts";
+import { fetchAll, type FetchOptions, makePinnedLookup, makeSavedCopy, type OpenedCopy, planRoutes, renderText } from "./fetch.ts";
 import { canDo, checkRetraction, entryOf, holdsKey, isIsoDay, keysOf, loaded, makeEnvRedactor, makeRedactor, missing, secretVars } from "./providers.ts";
 import { NO_PROVIDER_MESSAGE, renderSearch, runSearch, searchOrder, searchPlan, shapeHit } from "./search.ts";
 import type { Deps, SearchProvider } from "./types.ts";
@@ -171,7 +171,7 @@ async function cmdFetch(deps: Deps, io: Io, p: Parsed): Promise<number> {
     } catch {
       x = null;
     }
-    if (x === null || (x.protocol !== "http:" && x.protocol !== "https:")) throw new UsageError(`web fetch: not an http(s) URL: "${u}"`);
+    if (x === null || (x.protocol !== "http:" && x.protocol !== "https:")) throw new UsageError(`web fetch: URL ${i + 1} is not an http(s) URL`);
     if (x.username !== "" || x.password !== "" || /^[a-z][a-z0-9+.-]*:\/*[^/?#]*@/i.test(u.trim())) {
       throw new UsageError(`web fetch: URL ${i + 1} holds a user name or password (user:pass@host); remove it: URLs go to remote readers as written`);
     }
@@ -304,9 +304,16 @@ async function cmdRetraction(deps: Deps, io: Io, p: Parsed): Promise<number> {
   return out.every((r) => r.status !== "error") ? 0 : 1;
 }
 
-function readText(file: string): string | null {
+/** A local file as opened: its text and the opened descriptor's device and inode. */
+function readOpened(file: string): OpenedCopy | null {
   try {
-    return readFileSync(file, "utf8");
+    const fd = openSync(file, "r");
+    try {
+      const st = fstatSync(fd);
+      return { text: readFileSync(fd, "utf8"), dev: st.dev, ino: st.ino };
+    } finally {
+      closeSync(fd);
+    }
   } catch {
     return null;
   }
@@ -320,47 +327,52 @@ function readText(file: string): string | null {
  * paths from the report's folder, percent-escapes decoded when the literal path is not there. The report
  * itself is refused: a report cannot be its own source.
  */
-function sameFile(a: string, b: string): boolean {
-  try {
-    const x = statSync(a);
-    const y = statSync(b);
-    return x.dev === y.dev && x.ino === y.ino;
-  } catch {
-    return false;
-  }
-}
-
-function savedPages(env: Record<string, string | undefined>, reportFile: string, redact: (s: string) => string): Lookup {
-  const urls = makeSavedCopy(env);
+/**
+ * Pages are compared as saved, unmasked: masking is for output only (a mask would make two different values
+ * equal). Every source, URL copy or local file, is compared with the report by the opened file's device and
+ * inode, so no spelling, symlink or hard link of the report (in the evidence folder or the cache) is its source.
+ */
+function savedPages(env: Record<string, string | undefined>, reportFile: string, reportId: { dev: number; ino: number } | null): Lookup {
   const self = resolve(reportFile);
-  // A source is the report itself when it opens the same file: any spelling, symlink or hard link (device and inode).
-  const own = (path: string) => path === self || sameFile(path, self);
-  // Every page is masked before the check cuts quotes from it, so a cut never leaves part of a key.
-  const masked = (t: string | null) => (t === null ? null : redact(t));
+  const isSelf = (c: OpenedCopy) => reportId !== null && c.dev === reportId.dev && c.ino === reportId.ino;
+  let sawSelf = false;
+  const skip = (c: OpenedCopy) => {
+    if (!isSelf(c)) return false;
+    sawSelf = true;
+    return true;
+  };
+  const urls = makeSavedCopy(env, skip);
   const refused = { refused: "a report cannot be its own source" };
   // <report name>.evidence/ (report.md -> report.evidence/, report.evidence.md -> report.evidence/), and
   // report.md.evidence/, the name some readers gave the folder in the 2026-12-19 benchmark.
   const stem = basename(self).replace(/\.md$/i, "").replace(/(?:\.evidence)?$/, ".evidence");
-  const pinned = [...new Set([stem, basename(self) + ".evidence"])].map((d) => makePinnedCopy(join(dirname(self), d)));
+  const pinned = [...new Set([stem, basename(self) + ".evidence"])].map((d) => makePinnedLookup(join(dirname(self), d), skip));
+  const local = (path: string) => {
+    if (path === self) return refused;
+    const c = readOpened(path);
+    return c === null ? null : isSelf(c) ? refused : c.text;
+  };
   return (src) => {
     if (/^https?:\/\//i.test(src)) {
+      sawSelf = false;
       for (const p of pinned) {
-        const t = p(src);
-        if (t !== null) return masked(t);
+        const c = p(src);
+        if (c !== null) return c.text;
       }
-      return masked(urls(src));
+      const c = urls(src);
+      // Only the report answered for this URL: say so, as for a local path.
+      return c !== null ? c.text : sawSelf ? refused : null;
     }
     const path = src.startsWith("~/") ? join(env.HOME ?? "~", src.slice(2)) : resolve(dirname(self), src);
-    if (own(path)) return refused;
-    const t = readText(path);
-    if (t !== null || !/%[0-9a-f]{2}/i.test(path)) return masked(t);
+    const t = local(path);
+    if (t !== null || !/%[0-9a-f]{2}/i.test(path)) return t;
     let decoded: string;
     try {
       decoded = decodeURIComponent(path);
     } catch {
       return null;
     }
-    return own(decoded) ? refused : masked(readText(decoded));
+    return local(decoded);
   };
 }
 
@@ -378,8 +390,16 @@ function cmdCheck(deps: Deps, io: Io, p: Parsed): number {
   const reports: CheckReport[] = [];
   for (const file of p.positional) {
     let text: string;
+    let reportId: { dev: number; ino: number } | null = null;
     try {
-      text = readFileSync(file, "utf8");
+      const fd = openSync(file, "r");
+      try {
+        const st = fstatSync(fd);
+        reportId = { dev: st.dev, ino: st.ino };
+        text = readFileSync(fd, "utf8");
+      } finally {
+        closeSync(fd);
+      }
     } catch (e) {
       const reason = e instanceof Error ? e.message : String(e);
       reports.push({ file, open: 0, brief: null, rows: 0, quotes: { found: 0, total: 0 }, items: [], error: reason });
@@ -395,9 +415,9 @@ function cmdCheck(deps: Deps, io: Io, p: Parsed): number {
     }
     const d = new Date(written);
     const today = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-    // Report and pages masked alike before any quote is cut or compared (a key cut short would escape the mask).
-    const redact = makeRedactor(deps);
-    const r = checkReport(redact(text), savedPages(deps.env, file, redact), { today });
+    // Report and pages are compared as written; each diagnostic is masked before it is cut (a key cut short
+    // would escape the output mask), and the whole output is masked again on the way out.
+    const r = checkReport(text, savedPages(deps.env, file, reportId), { today, mask: makeRedactor(deps) });
     reports.push({ file, open: r.open.length, brief: r.brief, rows: r.rows, quotes: r.quotes, items: r.open, error: null });
     if (!json) io.out(renderCheck(file, r));
   }

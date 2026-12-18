@@ -1,6 +1,7 @@
 // Release review 2026-12-18, findings 2-9 and 21-24 (src/web): one regression per reproduced case.
 import { describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, linkSync, readdirSync, readFileSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { hostname } from "node:os";
 import { join } from "node:path";
 import { main } from "../src/web/cli.ts";
 import { cachePath, isLocalUrl, pinPage } from "../src/web/fetch.ts";
@@ -106,7 +107,8 @@ describe("finding 4: a pin never destroys another file", () => {
   });
   test("a stale pin lock left by a crashed writer is broken; a failed pin leaves no staging file", () => {
     const dir = scratch("pin-lock-");
-    writeFileSync(join(dir, ".web-pin.lock"), "");
+    // The lock line of a writer process of this host that has ended (closing review #4: never broken on age alone).
+    writeFileSync(join(dir, ".web-pin.lock"), `web-pin ${hostname()} ${Bun.spawnSync(["true"]).pid} crashedtoken\n`);
     const old = new Date(Date.now() - 60_000);
     utimesSync(join(dir, ".web-pin.lock"), old, old);
     const h = (u: string) => `# web fetch status=ok url=${u} via=plain-html tried=- chars=1/1 truncated=no title=""\nX`;
