@@ -9,7 +9,7 @@ export const PROVIDER_TYPES = [
   "semanticscholar", "openalex", "arxiv", "alphaxiv", "crossref", "command",
 ] as const;
 
-/** Types that take API keys from the settings. Monid uses its CLI's stored login only (CLI 0.1.7 reads no key variable). */
+/** Types that take API keys from the settings. Monid uses the key stored in its CLI only (CLI 0.1.7 reads no key variable). */
 export const KEYED_TYPES: readonly ProviderType[] = ["exa", "tinyfish", "firecrawl", "semanticscholar"];
 
 /** Shortest key accepted: every key in use is then long enough to be redacted from output safely. */
@@ -67,7 +67,7 @@ export const SINGLE_TYPES: readonly ProviderType[] = ["crossref"];
 /** Types whose answers can say 429 (so a retryAfterDefault can apply). */
 export const RATE_TYPES: readonly ProviderType[] = ["exa", "tinyfish", "firecrawl", "monid", "monid-tinyfish", "bird", "browse-x", "semanticscholar", "openalex", "arxiv", "crossref"];
 
-/** A literal key or a $VAR reference, as the schema states it (the parser also checks well-formed UTF-16). */
+/** A literal key or a $VAR reference, as the schema states it (the parser also checks well-formed UTF-16). Lengths count code points, as JSON Schema does. */
 export const KEY_PATTERN = "^(\\$[A-Za-z_][A-Za-z0-9_]*|[^$\\u0000-\\u001f\\u007f][^\\u0000-\\u001f\\u007f]{7,})$";
 
 export interface Profile {
@@ -182,11 +182,11 @@ export function parseSettings(raw: unknown): Settings {
       if (!base && SINGLE_TYPES.includes(type)) throw new SettingsError(`settings: ${f}.type: ${type} is built in once (use the name "${type}")`);
       const e: ProviderEntry = base && base.type === type ? { ...base } : entry(type);
       if (v.keys !== undefined) {
-        if (!KEYED_TYPES.includes(type)) throw new SettingsError(`settings: ${f}.keys: type ${type} takes no keys${type.startsWith("monid") ? " (Monid uses the monid CLI's stored login)" : ""}`);
+        if (!KEYED_TYPES.includes(type)) throw new SettingsError(`settings: ${f}.keys: type ${type} takes no keys${type.startsWith("monid") ? " (Monid uses the key stored in the monid CLI)" : ""}`);
         e.keys = typeof v.keys === "string" ? [v.keys] : strList(v.keys, `${f}.keys`);
         e.keys.forEach((k, i) => {
           if (k.startsWith("$") && !/^\$[A-Za-z_][A-Za-z0-9_]*$/.test(k)) throw new SettingsError(`settings: ${f}.keys[${i}]: a reference is $ and a variable name`);
-          if (!k.startsWith("$") && k.length < MIN_KEY_CHARS) throw new SettingsError(`settings: ${f}.keys[${i}]: a literal key is at least ${MIN_KEY_CHARS} characters`);
+          if (!k.startsWith("$") && codePoints(k) < MIN_KEY_CHARS) throw new SettingsError(`settings: ${f}.keys[${i}]: a literal key is at least ${MIN_KEY_CHARS} characters`);
           if (!k.startsWith("$") && !usableKey(k)) throw new SettingsError(`settings: ${f}.keys[${i}]: a literal key may hold no control character or unpaired surrogate`);
         });
       }
@@ -328,11 +328,16 @@ export function resolveKeys(keys: string[], env: Env): string[] {
 }
 
 /**
- * A key the command can use: at least MIN_KEY_CHARS characters, no control character, well-formed UTF-16.
+ * A key the command can use: at least MIN_KEY_CHARS code points, no control character, well-formed UTF-16.
  * A shorter value would be masked badly (or not at all) in output, so it is not used.
  */
 export function usableKey(k: string): boolean {
-  return k.length >= MIN_KEY_CHARS && !/[\u0000-\u001f\u007f]/.test(k) && wellFormed(k);
+  return codePoints(k) >= MIN_KEY_CHARS && !/[\u0000-\u001f\u007f]/.test(k) && wellFormed(k);
+}
+
+/** Length in code points (a pair of surrogates is one), the unit JSON Schema's minLength and patterns count. */
+export function codePoints(s: string): number {
+  return [...s].length;
 }
 
 const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;

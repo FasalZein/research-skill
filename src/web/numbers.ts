@@ -24,21 +24,98 @@ const DOTTED = /(?<![\p{L}\p{N}.])(\d{1,2})\.(\d{1,2})\.(\d{4})(?![\p{N}]|\.\d)/
 const SLASHED = /(?<![\p{L}\p{N}/.])(\d{1,2})\/(\d{1,2})\/(\d{4})(?![\p{N}/]|\.\d)/gu;
 const MULT_WORDS = "[Tt]housand|[Mm]illion|[Bb]illion|[Tt]rillion|bn|mn|BN|MN";
 // A number: an optional unary minus (one not after a letter or digit, so 70-78 is a range), an optional
-// currency sign, grouped (1,234) or plain digits, an optional decimal part, an optional multiplier or
+// currency sign, grouped (1,234) or plain digits or none before a decimal part ($.5 is 0.5), an optional decimal part, an optional multiplier or
 // percent (any case), an optional unit written onto it (2GB). Not part of an identifier: no letter or
 // letter-hyphen before the digits (S-1, GPT-4, Q3, v5), no letter after them other than a multiplier or
 // unit (424B4), no digit-hyphen-capital (8-K).
 const NUM = new RegExp(
-  String.raw`(?:(?<![\p{L}\p{N}])([-−]))?[$€£]?(?<![\p{L}\p{N}_]|\p{L}-|\d[.,])(\d{1,3}(?:,\d{3})+|\d+)(\.\d+)?(?:\s?(%|[Pp]ercent\b|[Pp]er cent\b|(?:${MULT_WORDS})\b|[kKmMbBtT](?![\p{L}\p{N}])))?(?:(?:[KMGTP]i?B|kb|[kKMG]Hz|ms|vCPU|CPU|CU|px|kg|mg|ml|km|cm|mm|h|s|x)(?![\p{L}\p{N}]))?(?![\p{L}\p{N}]|[.,]\d|-\p{Lu})`,
+  String.raw`(?:(?<![\p{L}\p{N}])([-−]))?[$€£]?(?<![\p{L}\p{N}_]|\p{L}-|\d[.,])(\d{1,3}(?:,\d{3})+|\d+|(?=\.\d))(\.\d+)?(?:\s?(%|[Pp]ercent\b|[Pp]er cent\b|(?:${MULT_WORDS})\b|[kKmMbBtT](?![\p{L}\p{N}])))?(?:(?:[KMGTP]i?B|kb|[kKMG]Hz|ms|vCPU|CPU|CU|px|kg|mg|ml|km|cm|mm|h|s|x)(?![\p{L}\p{N}]))?(?![\p{L}\p{N}]|[.,]\d|-\p{Lu})`,
   "gu",
 );
 const MULT = new Map<string, number>([["k", 3], ["thousand", 3], ["m", 6], ["mn", 6], ["million", 6], ["b", 9], ["bn", 9], ["billion", 9], ["t", 12], ["trillion", 12]]);
 const UNITS = new Map<string, number>(Object.entries({ zero: 0, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, thirteen: 13, fourteen: 14, fifteen: 15, sixteen: 16, seventeen: 17, eighteen: 18, nineteen: 19 }));
 const TENS = new Map<string, number>(Object.entries({ twenty: 20, thirty: 30, forty: 40, fifty: 50, sixty: 60, seventy: 70, eighty: 80, ninety: 90 }));
-const WORD_NAMES = [...UNITS.keys(), ...TENS.keys(), "hundred"].join("|");
-// One quantity in words: "six", "twenty-nine", "one million", "two hundred"; consumed whole, so
-// "twenty-nine" gives 29 only.
-const WORD_NUM = new RegExp(String.raw`(?<![\p{L}\p{N}-])(${WORD_NAMES})(?:-(${WORD_NAMES}))?(?:\s+(hundred|${MULT_WORDS}))?(?![\p{L}\p{N}]|-\p{L})`, "giu");
+const SCALES = new Map<string, number>([["thousand", 3], ["million", 6], ["mn", 6], ["billion", 9], ["bn", 9], ["trillion", 12]]);
+const WORD_NAMES = [...UNITS.keys(), ...TENS.keys(), "hundred", ...SCALES.keys()].join("|");
+// A run of number words joined by spaces, hyphens or "and" ("one hundred and five", "twenty-nine", "two
+// thousand three hundred"), then an optional percent ("twenty-five percent"). The run is read into whole
+// quantities by wordQuantities, so "one hundred and five" gives 105 only, not 100 and 5.
+const WORD_RUN = new RegExp(
+  String.raw`(?<![\p{L}\p{N}-])(?:${WORD_NAMES})(?:(?:-|\s+|\s+and\s+)(?:${WORD_NAMES}))*(?![\p{L}\p{N}]|-\p{L})(\s*%|\s+per\s?cent(?![\p{L}]))?`,
+  "giu",
+);
+
+interface WordQuantity {
+  /** Offsets of the quantity's first and last word in the run. */
+  start: number;
+  end: number;
+  value: number;
+  words: number;
+}
+
+/** The whole quantities of a run of number words, in order; words that start no quantity are skipped. */
+function wordQuantities(run: string): WordQuantity[] {
+  const toks = [...run.matchAll(/\p{L}+/gu)].map((m) => ({ w: m[0].toLowerCase(), at: m.index!, end: m.index! + m[0].length }));
+  const unit = (i: number, max: number) => {
+    const v = toks[i] === undefined ? undefined : UNITS.get(toks[i]!.w);
+    return v !== undefined && v <= max ? v : undefined;
+  };
+  // Below 100: a unit or teen (1-19), or a tens word with an optional unit after it.
+  const sub100 = (i: number): { v: number; next: number } | null => {
+    const u = unit(i, 19);
+    if (u !== undefined && u > 0) return { v: u, next: i + 1 };
+    const t = toks[i] === undefined ? undefined : TENS.get(toks[i]!.w);
+    if (t === undefined) return null;
+    const after = unit(i + 1, 9);
+    return after !== undefined && after > 0 ? { v: t + after, next: i + 2 } : { v: t, next: i + 1 };
+  };
+  // "and" may join only where a quantity goes on: after "hundred" or a scale word.
+  const andThen = <T,>(i: number, f: (j: number) => T | null): T | null => f(i) ?? (toks[i]?.w === "and" ? f(i + 1) : null);
+  // Below 1000: [unit] hundred [and] [below 100], or below 100 (zero included).
+  const group = (i: number): { v: number; next: number } | null => {
+    if (toks[i]?.w === "zero") return { v: 0, next: i + 1 };
+    if (toks[i]?.w === "hundred") {
+      const rest = andThen(i + 1, sub100);
+      return rest ? { v: 100 + rest.v, next: rest.next } : { v: 100, next: i + 1 };
+    }
+    const u = unit(i, 9);
+    if (u !== undefined && toks[i + 1]?.w === "hundred") {
+      const rest = andThen(i + 2, sub100);
+      return rest ? { v: u * 100 + rest.v, next: rest.next } : { v: u * 100, next: i + 2 };
+    }
+    return sub100(i);
+  };
+  const out: WordQuantity[] = [];
+  let i = 0;
+  while (i < toks.length) {
+    let total = 0;
+    let last = Infinity;
+    let j = i;
+    let end = -1;
+    for (;;) {
+      const g = j === i ? group(j) : andThen(j, group);
+      if (g === null) break;
+      const scale = SCALES.get(toks[g.next]?.w ?? "");
+      if (scale !== undefined && scale < last) {
+        total += g.v * 10 ** scale;
+        last = scale;
+        j = g.next + 1;
+        end = j - 1;
+        continue;
+      }
+      total += g.v;
+      end = g.next - 1;
+      break;
+    }
+    if (end === -1) {
+      i++;
+      continue;
+    }
+    out.push({ start: toks[i]!.at, end: toks[end]!.end, value: total, words: end - i + 1 });
+    i = end + 1;
+  }
+  return out;
+}
 
 function pad(n: number): string {
   return String(n).padStart(2, "0");
@@ -62,18 +139,6 @@ function exactKey(negative: boolean, digits: string, exp: number, unit: string):
 
 function intKey(n: number): string {
   return exactKey(false, String(n), 0, "");
-}
-
-function wordValue(a: string, b: string | undefined, mult: string | undefined): { value: number; exp: number } | null {
-  const lo = (s: string) => s.toLowerCase();
-  let v: number;
-  if (b === undefined) v = UNITS.get(lo(a)) ?? TENS.get(lo(a)) ?? (lo(a) === "hundred" ? 100 : NaN);
-  else if (TENS.has(lo(a)) && UNITS.has(lo(b)) && UNITS.get(lo(b))! < 10 && UNITS.get(lo(b))! > 0) v = TENS.get(lo(a))! + UNITS.get(lo(b))!;
-  else return null;
-  if (Number.isNaN(v)) return null;
-  const m = mult === undefined ? undefined : lo(mult);
-  if (m === "hundred") return { value: v * 100, exp: 0 };
-  return { value: v, exp: m === undefined ? 0 : MULT.get(m)! };
 }
 
 /**
@@ -108,12 +173,17 @@ export function extractNumbers(text: string, words: "all" | "counts" | "none" = 
     out.push({ raw: m[0], kind: "number", key: exactKey(m[1] !== undefined, int + frac, exp, percent ? "%" : "") });
   }
   if (words !== "none") {
-    WORD_NUM.lastIndex = 0;
-    for (const m of text.matchAll(WORD_NUM)) {
-      const w = wordValue(m[1]!, m[2], m[3]);
-      if (w === null) continue;
-      if (words === "counts" && w.value === 1 && m[3] === undefined) continue;
-      out.push({ raw: m[0], kind: "number", key: exactKey(false, String(w.value), w.exp, "") });
+    WORD_RUN.lastIndex = 0;
+    for (const m of text.matchAll(WORD_RUN)) {
+      const percent = m[1] !== undefined;
+      const run = percent ? m[0].slice(0, m[0].length - m[1]!.length) : m[0];
+      const qs = wordQuantities(run);
+      qs.forEach((q, k) => {
+        // The percent belongs to the last quantity of the run only.
+        const pct = percent && k === qs.length - 1;
+        if (words === "counts" && q.value === 1 && q.words === 1 && !pct) return;
+        out.push({ raw: pct ? run.slice(q.start) + m[1] : run.slice(q.start, q.end), kind: "number", key: exactKey(false, String(q.value), 0, pct ? "%" : "") });
+      });
     }
   }
   return out;
@@ -182,10 +252,13 @@ export function numbersNotInQuotes(finding: string, quotes: string[], own = ""):
   const derived = new Set([...ownCounts(own)].map(intKey));
   for (const q of quotes) for (const k of quoteKeys(q)) have.add(k);
   // A plain count (no unit, no decimal) a quote shows by listing that many items.
-  for (const q of quotes) for (const n of listCounts(q)) have.add(intKey(n));
+  const listed = new Set<string>();
+  for (const q of quotes) for (const n of listCounts(q)) listed.add(intKey(n));
   const missing: string[] = [];
   for (const t of extractNumbers(finding, "counts")) {
     if (have.has(t.key) || missing.includes(t.raw.trim())) continue;
+    // A list length is a count only: a plain number or count word, not a price, a decimal or a percentage.
+    if (listed.has(t.key) && /^(?:\d{1,9}|\p{L}[\p{L}\s-]*)$/u.test(t.raw.trim())) continue;
     // A count in words (two, three) the finding's own list or finding references show.
     if (/^\p{L}/u.test(t.raw) && derived.has(t.key)) continue;
     missing.push(t.raw.trim());
