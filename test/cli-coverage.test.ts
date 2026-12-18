@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { main } from "../src/web/cli.ts";
 import { cacheDir, grepWrapped } from "../src/web/fetch.ts";
 import { htmlToText } from "../src/web/html.ts";
+import { userTag } from "../src/web/keys.ts";
 import { judge } from "../src/web/judge.ts";
 import { fetchBird, fetchTinyfish } from "../src/web/providers.ts";
 import { fakeDeps, io, KEYS, LONG_HTML, text, scratch } from "./helpers.ts";
@@ -100,13 +101,14 @@ test("check reads a percent-escaped local source by its decoded path, and an unr
   expect(r.code).toBe(1);
 });
 
-test("cache folder: WEB_CACHE_DIR, else TMPDIR (TEMP, TMP)/web-cache, else the OS temp folder", () => {
+test("cache folder: WEB_CACHE_DIR, else TMPDIR (TEMP, TMP)/web-cache-<user>, else the OS temp folder", () => {
+  const name = `web-cache-${userTag()}`;
   expect(cacheDir({ WEB_CACHE_DIR: "/x" })).toBe("/x");
-  expect(cacheDir({ TMPDIR: "/t" })).toBe("/t/web-cache");
-  expect(cacheDir({ TEMP: "/abs/temp" })).toBe(join("/abs/temp", "web-cache"));
+  expect(cacheDir({ TMPDIR: "/t" })).toBe(`/t/${name}`);
+  expect(cacheDir({ TEMP: "/abs/temp" })).toBe(join("/abs/temp", name));
   // A relative variable is no temp folder: the next one (or the OS folder) is used, never the working directory.
-  expect(cacheDir({ TMPDIR: "relative", TEMP: "/abs/temp" })).toBe(join("/abs/temp", "web-cache"));
-  expect(cacheDir({})).toBe(join(tmpdir(), "web-cache"));
+  expect(cacheDir({ TMPDIR: "relative", TEMP: "/abs/temp" })).toBe(join("/abs/temp", name));
+  expect(cacheDir({})).toBe(join(tmpdir(), name));
 });
 
 test("entities: numeric ones become characters, unknown named ones stay as written", () => {

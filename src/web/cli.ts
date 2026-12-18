@@ -3,12 +3,10 @@ import { readFileSync, statSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { type CheckResult, checkReport, closingText, type OpenItem, renderCheck } from "./check.ts";
 import type { Lookup } from "./quotes.ts";
-import { makePinnedCopy, makeSavedCopy } from "./fetch.ts";
-import { fetchAll, type FetchOptions, renderText } from "./fetch.ts";
-import { canDo, checkRetraction, entryOf, keysOf, loaded, makeEnvRedactor, makeRedactor, missing, secretVars } from "./providers.ts";
-import { lastLine, NO_PROVIDER_MESSAGE, renderSearch, runSearch, searchOrder, searchPlan, shapeHit } from "./search.ts";
+import { fetchAll, type FetchOptions, makePinnedCopy, makeSavedCopy, planRoutes, renderText } from "./fetch.ts";
+import { canDo, checkRetraction, entryOf, holdsKey, isIsoDay, keysOf, loaded, makeEnvRedactor, makeRedactor, missing, secretVars } from "./providers.ts";
+import { NO_PROVIDER_MESSAGE, renderSearch, runSearch, searchOrder, searchPlan, shapeHit } from "./search.ts";
 import type { Deps, SearchProvider } from "./types.ts";
-import { planRoutes } from "./fetch.ts";
 import { defaultSettings, KINDS, type Kind, loadSettings, orderFor, SettingsError } from "./settings.ts";
 
 /**
@@ -99,7 +97,7 @@ function intIn(sub: string, name: string, v: string, min: number, max: number): 
 
 function dateOpt(p: Parsed, name: "--since" | "--until"): string | null {
   const v = one(p, "search", name) ?? null;
-  if (v !== null && (!/^\d{4}-\d{2}-\d{2}$/.test(v) || Number.isNaN(Date.parse(v)))) {
+  if (v !== null && !isIsoDay(v)) {
     throw new UsageError(`web search: ${name} must be YYYY-MM-DD, got "${v}"`);
   }
   return v;
@@ -112,6 +110,8 @@ async function cmdSearch(deps: Deps, io: Io, p: Parsed): Promise<number> {
   }
   const kind = (kindRaw ?? null) as Kind | null;
   if (p.positional.length !== 1 || p.positional[0]!.trim() === "") throw new UsageError("web search: give exactly one query in quotes");
+  // The query goes to a third party as written: one that holds a key value is refused before any I/O.
+  if (holdsKey(deps, p.positional[0]!)) throw new UsageError("web search: the query holds a key value; remove it (the query is sent to the search provider)");
   const nRaw = one(p, "search", "-n");
   const n = nRaw === undefined ? 5 : intIn("search", "-n", nRaw, 1, 20);
   const since = dateOpt(p, "--since");
@@ -162,15 +162,20 @@ async function cmdSearch(deps: Deps, io: Io, p: Parsed): Promise<number> {
 
 async function cmdFetch(deps: Deps, io: Io, p: Parsed): Promise<number> {
   if (p.positional.length === 0) throw new UsageError("web fetch: give at least one URL");
-  for (const u of p.positional) {
-    let ok = false;
+  for (const [i, u] of p.positional.entries()) {
+    // Checked before any route, cache or diagnostic: the URL is sent as written to remote readers and tools.
+    // A refused URL is named by its position only, so a secret in it is never echoed.
+    let x: URL | null = null;
     try {
-      const x = new URL(u);
-      ok = x.protocol === "http:" || x.protocol === "https:";
+      x = new URL(u);
     } catch {
-      ok = false;
+      x = null;
     }
-    if (!ok) throw new UsageError(`web fetch: not an http(s) URL: "${u}"`);
+    if (x === null || (x.protocol !== "http:" && x.protocol !== "https:")) throw new UsageError(`web fetch: not an http(s) URL: "${u}"`);
+    if (x.username !== "" || x.password !== "" || /^[a-z][a-z0-9+.-]*:\/*[^/?#]*@/i.test(u.trim())) {
+      throw new UsageError(`web fetch: URL ${i + 1} holds a user name or password (user:pass@host); remove it: URLs go to remote readers as written`);
+    }
+    if (holdsKey(deps, u)) throw new UsageError(`web fetch: URL ${i + 1} holds a key value; remove it: URLs go to remote readers as written`);
   }
   const maxRaw = one(p, "fetch", "--max-chars");
   const grepRaw = one(p, "fetch", "--grep");
@@ -315,9 +320,24 @@ function readText(file: string): string | null {
  * paths from the report's folder, percent-escapes decoded when the literal path is not there. The report
  * itself is refused: a report cannot be its own source.
  */
-function savedPages(env: Record<string, string | undefined>, reportFile: string): Lookup {
+function sameFile(a: string, b: string): boolean {
+  try {
+    const x = statSync(a);
+    const y = statSync(b);
+    return x.dev === y.dev && x.ino === y.ino;
+  } catch {
+    return false;
+  }
+}
+
+function savedPages(env: Record<string, string | undefined>, reportFile: string, redact: (s: string) => string): Lookup {
   const urls = makeSavedCopy(env);
   const self = resolve(reportFile);
+  // A source is the report itself when it opens the same file: any spelling, symlink or hard link (device and inode).
+  const own = (path: string) => path === self || sameFile(path, self);
+  // Every page is masked before the check cuts quotes from it, so a cut never leaves part of a key.
+  const masked = (t: string | null) => (t === null ? null : redact(t));
+  const refused = { refused: "a report cannot be its own source" };
   // <report name>.evidence/ (report.md -> report.evidence/, report.evidence.md -> report.evidence/), and
   // report.md.evidence/, the name some readers gave the folder in the 2026-12-19 benchmark.
   const stem = basename(self).replace(/\.md$/i, "").replace(/(?:\.evidence)?$/, ".evidence");
@@ -326,19 +346,21 @@ function savedPages(env: Record<string, string | undefined>, reportFile: string)
     if (/^https?:\/\//i.test(src)) {
       for (const p of pinned) {
         const t = p(src);
-        if (t !== null) return t;
+        if (t !== null) return masked(t);
       }
-      return urls(src);
+      return masked(urls(src));
     }
     const path = src.startsWith("~/") ? join(env.HOME ?? "~", src.slice(2)) : resolve(dirname(self), src);
-    if (path === self) return { refused: "a report cannot be its own source" };
+    if (own(path)) return refused;
     const t = readText(path);
-    if (t !== null || !/%[0-9a-f]{2}/i.test(path)) return t;
+    if (t !== null || !/%[0-9a-f]{2}/i.test(path)) return masked(t);
+    let decoded: string;
     try {
-      return readText(decodeURIComponent(path));
+      decoded = decodeURIComponent(path);
     } catch {
       return null;
     }
+    return own(decoded) ? refused : masked(readText(decoded));
   };
 }
 
@@ -373,7 +395,9 @@ function cmdCheck(deps: Deps, io: Io, p: Parsed): number {
     }
     const d = new Date(written);
     const today = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-    const r = checkReport(text, savedPages(deps.env, file), { today });
+    // Report and pages masked alike before any quote is cut or compared (a key cut short would escape the mask).
+    const redact = makeRedactor(deps);
+    const r = checkReport(redact(text), savedPages(deps.env, file, redact), { today });
     reports.push({ file, open: r.open.length, brief: r.brief, rows: r.rows, quotes: r.quotes, items: r.open, error: null });
     if (!json) io.out(renderCheck(file, r));
   }

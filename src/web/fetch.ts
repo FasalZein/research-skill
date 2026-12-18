@@ -1,10 +1,10 @@
 // web fetch: route planning, the route runner, cache and output.
-import { createHash } from "node:crypto";
-import { closeSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { createHash, randomBytes } from "node:crypto";
+import { chmodSync, closeSync, fstatSync, linkSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { createActor } from "xstate";
 import { fetchMachine, isStealth } from "./fetch-machine.ts";
-import { tempBase } from "./keys.ts";
+import { tempBase, userTag } from "./keys.ts";
 import { judge, MIN_PAGE_CHARS } from "./judge.ts";
 import {
   entryOf,
@@ -101,11 +101,34 @@ export function planRoutes(deps: Deps, url: URL, wait: number | null): RouteName
   return r;
 }
 
-/** The routes of the plan that can run here, and the names of the providers skipped because they are not set up. */
+/** Provider types that read a URL on a third party's servers: they receive the whole URL. */
+const REMOTE_READERS = new Set(["exa", "tinyfish", "firecrawl", "monid", "monid-tinyfish"]);
+
+/**
+ * A URL only this machine or its network can reach: localhost, a loopback, private, link-local or unique-local
+ * address, a .local or .localhost name. Such a URL is read only by local routes, never sent to a remote reader.
+ */
+export function isLocalUrl(url: URL): boolean {
+  const h = url.hostname.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "");
+  if (h === "localhost" || h.endsWith(".localhost") || h.endsWith(".local") || h === "0.0.0.0" || h === "::" || h === "::1") return true;
+  const v4 = /^(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(h);
+  if (v4) {
+    const [a, b] = [Number(v4[1]), Number(v4[2])];
+    return a === 127 || a === 10 || a === 0 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127);
+  }
+  return /^(fe[89ab][0-9a-f]?:|f[cd][0-9a-f]{0,2}:|::ffff:)/.test(h);
+}
+
+/**
+ * The routes of the plan that can run here, and the names of the providers skipped: not set up here, or a
+ * remote reader for a local URL (isLocalUrl).
+ */
 export function planRun(deps: Deps, url: URL, wait: number | null): { routes: RouteName[]; skipped: string[] } {
   const all = planRoutes(deps, url, wait);
-  const builtin = (r: RouteName) => r === "plain" || r === "plain-html" || isStealth(r);
-  return { routes: all.filter((r) => builtin(r) || missing(deps, r, "fetch") === null), skipped: all.filter((r) => !builtin(r) && missing(deps, r, "fetch") !== null) };
+  const builtin = (r: RouteName) => r === "plain" || r === "plain-html";
+  const local = isLocalUrl(url);
+  const runs = (r: RouteName) => builtin(r) || (missing(deps, baseOf(r), "fetch") === null && !(local && REMOTE_READERS.has(entryOf(deps, baseOf(r))?.type ?? "")));
+  return { routes: all.filter(runs), skipped: all.filter((r) => !runs(r) && !isStealth(r)) };
 }
 
 /** True when some route of the plan can run here. */
@@ -229,7 +252,13 @@ export async function runRoutes(deps: Deps, url: string, routes: RouteName[], wa
       const ms = Math.min(answer.waitMs, Math.max(0, deadline - deps.now()));
       if (ms > 0) await (deps.sleep ? deps.sleep(ms) : new Promise((res) => setTimeout(res, ms)));
     }
-    const j = judgeRoute(answer, route, url, entryOf(deps, baseOf(route))?.type);
+    // Judging a malformed answer is that route's failure too (like safeRunRoute), never the URL's or the batch's.
+    let j: Judged;
+    try {
+      j = judgeRoute(answer, route, url, entryOf(deps, baseOf(route))?.type);
+    } catch {
+      j = { outcome: "failed", detail: "route-exception", timedOut: false };
+    }
     if (j.outcome === "ok" && answer.kind === "page") page = { text: answer.text, title: answer.title };
     actor.send({ type: "OUTCOME", outcome: j.outcome, detail: j.detail, timedOut: j.timedOut });
   }
@@ -243,14 +272,39 @@ export async function runRoutes(deps: Deps, url: string, routes: RouteName[], wa
 // ---------- cache ----------
 
 /**
- * The cache folder: WEB_CACHE_DIR as given, else web-cache in the first non-empty absolute TMPDIR, TEMP or
- * TMP, else in the OS temp folder. Null when no absolute temp folder exists: then nothing is cached (never a
- * folder relative to the working directory).
+ * The cache folder: WEB_CACHE_DIR as given, else web-cache-<user> in the first non-empty absolute TMPDIR, TEMP
+ * or TMP, else in the OS temp folder (one folder per user: a shared temp root never mixes users' pages). Null
+ * when no absolute temp folder exists: then nothing is cached (never a folder relative to the working directory).
  */
 export function cacheDir(env: Record<string, string | undefined>): string | null {
   if (env.WEB_CACHE_DIR) return env.WEB_CACHE_DIR;
   const base = tempBase(env);
-  return base === null ? null : join(base, "web-cache");
+  return base === null ? null : join(base, `web-cache-${userTag()}`);
+}
+
+/**
+ * True when dir is a private folder of this user: created 0700 when absent, a real directory (no symlink)
+ * owned by this user, group and other permissions removed. Pages are neither read from nor written to a
+ * folder another user owns or can write. Platforms without POSIX owners (Windows) skip the owner test.
+ */
+export function privateDir(dir: string): boolean {
+  try {
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const st = lstatSync(dir);
+    if (!st.isDirectory()) return false;
+    const uid = typeof process.getuid === "function" ? process.getuid() : null;
+    if (uid !== null && st.uid !== uid) return false;
+    if (uid !== null && (st.mode & 0o077) !== 0) chmodSync(dir, st.mode & 0o700);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** The cache folder when it is private to this user (privateDir), else null: no cache read or written. */
+export function usableCacheDir(env: Record<string, string | undefined>): string | null {
+  const dir = cacheDir(env);
+  return dir !== null && privateDir(dir) ? dir : null;
 }
 
 export function cachePath(env: Record<string, string | undefined>, url: string): string | null {
@@ -277,14 +331,28 @@ export interface CacheHeader {
   wait: number | null;
 }
 
-/** The one parser of the cache-file header line (fetch's cache and check's saved copies both use it). */
+/**
+ * The one parser of the cache-file header line (fetch's cache and check's saved copies both use it). Fields
+ * are read by position, never searched for in the whole line: url= and via= open the line, wait= can only
+ * follow via= directly, and title= follows truncated=, so a URL holding "wait=6000" or "via=x" sets nothing.
+ */
 export function parseCacheHeader(line: string): CacheHeader | null {
-  if (!line.startsWith("# web fetch ")) return null;
-  const url = /\burl=(\S+)/.exec(line)?.[1];
-  const via = /\bvia=(\S+)/.exec(line)?.[1];
-  if (!url || !via) return null;
-  const w = /\bwait=(\d+)\b/.exec(line)?.[1];
-  return { url, via, title: /\btitle="([^"]*)"/.exec(line)?.[1] ?? "", wait: w === undefined ? null : Number(w) };
+  const m = /^# web fetch (?:status=\S+ )?url=(\S+) via=(\S+)( wait=(\d+))?(?= |$)(.*)$/.exec(line);
+  if (!m) return null;
+  const rest = m[5]!;
+  const title = /^ tried=.*? chars=\d+\/\d+ truncated=(?:yes|no)(?: matches=\d+)? title="([^"]*)"/.exec(rest)?.[1] ?? "";
+  return { url: m[1]!, via: m[2]!, title, wait: m[4] === undefined ? null : Number(m[4]) };
+}
+
+/** A URL in the form saved-copy lookups compare: parsed and printed again, without its #fragment. */
+export function urlKey(u: string): string {
+  try {
+    const x = new URL(u);
+    x.hash = "";
+    return x.href;
+  } catch {
+    return u.replace(/#.*$/, "");
+  }
 }
 
 /** A cache file split into its header and the page text, or null when it is not one. */
@@ -294,23 +362,31 @@ export function parseCacheFile(raw: string): { header: CacheHeader; text: string
   return header === null ? null : { header, text: nl === -1 ? "" : raw.slice(nl + 1) };
 }
 
-function readCache(deps: Deps, file: string): CacheHit | null {
+/** A cache hit, with the one buffer it was parsed from (a pin copies that buffer, never a second read). */
+function readCache(deps: Deps, file: string, url: string): (CacheHit & { raw: string }) | null {
+  if (usableCacheDir(deps.env) === null) return null;
   let raw: string;
   try {
-    const st = statSync(file);
-    if (deps.now() - st.mtimeMs >= CACHE_TTL_MS) return null;
-    raw = readFileSync(file, "utf8");
+    const fd = openSync(file, "r");
+    try {
+      if (deps.now() - fstatSync(fd).mtimeMs >= CACHE_TTL_MS) return null;
+      raw = readFileSync(fd, "utf8");
+    } finally {
+      closeSync(fd);
+    }
   } catch {
     return null;
   }
   const c = parseCacheFile(raw);
-  if (c === null) return null;
-  return { via: c.header.via.replace(/^cache\((.*)\)$/, "$1"), wait: c.header.wait, title: c.header.title, text: c.text };
+  if (c === null || urlKey(c.header.url) !== urlKey(url)) return null;
+  return { via: c.header.via.replace(/^cache\((.*)\)$/, "$1"), wait: c.header.wait, title: c.header.title, text: c.text, raw };
 }
 
-function readPage(file: string): string | null {
+/** The page text of a saved copy, only when its header names the URL wanted (urlKey); null otherwise. */
+function readPage(file: string, url: string): string | null {
   try {
-    return parseCacheFile(readFileSync(file, "utf8"))?.text ?? null;
+    const c = parseCacheFile(readFileSync(file, "utf8"));
+    return c !== null && urlKey(c.header.url) === urlKey(url) ? c.text : null;
   } catch {
     return null;
   }
@@ -330,87 +406,63 @@ function firstLine(file: string): string {
   }
 }
 
+/** The newest file in dir per header URL (urlKey): what saved-copy lookups index. A missing folder holds nothing. */
+function headerIndex(dir: string | null): Map<string, string> {
+  const m = new Map<string, { file: string; mtime: number }>();
+  let names: string[] = [];
+  try {
+    names = dir === null ? [] : readdirSync(dir).filter((n) => n.endsWith(".md"));
+  } catch {
+    names = [];
+  }
+  for (const n of names) {
+    const file = join(dir!, n);
+    try {
+      const h = parseCacheHeader(firstLine(file));
+      if (h === null) continue;
+      const mtime = statSync(file).mtimeMs;
+      const k = urlKey(h.url);
+      const had = m.get(k);
+      if (!had || had.mtime < mtime) m.set(k, { file, mtime });
+    } catch {
+      // a file that went away or cannot be read is no saved copy
+    }
+  }
+  return new Map([...m].map(([k, v]) => [k, v.file]));
+}
+
 /**
  * Saved copies of pages, whatever their age (spec "check", rule g): for a URL, the cache file of the URL
  * as written, else of the URL without its #fragment, else the newest cache file whose header names the
- * URL without fragment. Gives the page text, or null. The header index is read once per lookup function.
+ * URL. Every copy is used only when its own header names the URL (urlKey: fragment dropped). Gives the page
+ * text, or null. The header index is read once per lookup function.
  */
 export function makeSavedCopy(env: Record<string, string | undefined>): (url: string) => string | null {
-  let index: Map<string, { file: string; mtime: number }> | null = null;
-  const noFrag = (u: string) => u.replace(/#.*$/, "");
-  const fromIndex = (u: string): string | null => {
-    if (index === null) {
-      index = new Map();
-      let names: string[] = [];
-      const dir = cacheDir(env);
-      try {
-        names = dir === null ? [] : readdirSync(dir).filter((n) => n.endsWith(".md"));
-      } catch {
-        names = [];
-      }
-      for (const n of names) {
-        const file = join(dir!, n);
-        try {
-          const h = parseCacheHeader(firstLine(file));
-          if (h === null) continue;
-          const mtime = statSync(file).mtimeMs;
-          const k = noFrag(h.url);
-          const had = index.get(k);
-          if (!had || had.mtime < mtime) index.set(k, { file, mtime });
-        } catch {
-          // a file that went away or cannot be read is no saved copy
-        }
-      }
-    }
-    return index.get(u)?.file ?? null;
-  };
+  let index: Map<string, string> | null = null;
   return (url) => {
-    for (const u of [url, noFrag(url)]) {
+    if (usableCacheDir(env) === null) return null;
+    for (const u of [url, url.replace(/#.*$/, "")]) {
       const p = cachePath(env, u);
-      const t = p === null ? null : readPage(p);
+      const t = p === null ? null : readPage(p, url);
       if (t !== null) return t;
     }
-    const file = fromIndex(noFrag(url));
-    return file === null ? null : readPage(file);
+    index ??= headerIndex(cacheDir(env));
+    const file = index.get(urlKey(url));
+    return file === undefined ? null : readPage(file, url);
   };
 }
 
 /**
  * Pinned copies in an evidence folder (final fixes): for a URL, the newest saved copy in dir whose header
- * names the URL (with or without its #fragment), else the copy at pinName(url).md. Gives the page text, or
- * null. The folder is listed once per lookup function; a missing folder holds nothing.
+ * names the URL (urlKey: with or without its #fragment). A file whose header names another URL is never the
+ * URL's copy, whatever its name. Gives the page text, or null. The folder is listed once per lookup function.
  */
 export function makePinnedCopy(dir: string): (url: string) => string | null {
-  let index: Map<string, { file: string; mtime: number }> | null = null;
-  const noFrag = (u: string) => u.replace(/#.*$/, "");
-  const build = () => {
-    const m = new Map<string, { file: string; mtime: number }>();
-    let names: string[] = [];
-    try {
-      names = readdirSync(dir).filter((n) => n.endsWith(".md"));
-    } catch {
-      names = [];
-    }
-    for (const n of names) {
-      const file = join(dir, n);
-      try {
-        const h = parseCacheHeader(firstLine(file));
-        if (h === null) continue;
-        const mtime = statSync(file).mtimeMs;
-        const k = noFrag(h.url);
-        const had = m.get(k);
-        if (!had || had.mtime < mtime) m.set(k, { file, mtime });
-      } catch {
-        // a file that went away or is no saved copy
-      }
-    }
-    return m;
-  };
+  let index: Map<string, string> | null = null;
   return (url) => {
-    index ??= build();
-    const hit = index.get(url) ?? index.get(noFrag(url));
-    if (hit) return readPage(hit.file);
-    return readPage(join(dir, pinName(url) + ".md"));
+    index ??= headerIndex(dir);
+    const file = index.get(urlKey(url));
+    return file === undefined ? null : readPage(file, url);
   };
 }
 
@@ -472,41 +524,122 @@ export function pinName(url: string): string {
   return slug === "" ? "page" : slug;
 }
 
+const PIN_LOCK = ".web-pin.lock";
+const PIN_LOCK_WAIT_MS = 5_000;
+const PIN_LOCK_STALE_MS = 30_000;
+
+function sleepSync(ms: number): void {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+function codeOf(e: unknown): string | undefined {
+  return (e as { code?: string } | null)?.code;
+}
+
+/** Takes the evidence folder's pin lock (exclusive create); a lock older than PIN_LOCK_STALE_MS is a crashed writer's and is broken. */
+function takePinLock(dir: string): string | null {
+  const lock = join(dir, PIN_LOCK);
+  const until = Date.now() + PIN_LOCK_WAIT_MS;
+  for (;;) {
+    try {
+      closeSync(openSync(lock, "wx"));
+      return lock;
+    } catch (e) {
+      if (codeOf(e) !== "EEXIST") throw e;
+    }
+    try {
+      if (Date.now() - statSync(lock).mtimeMs > PIN_LOCK_STALE_MS) unlinkSync(lock);
+    } catch {
+      // the holder just let it go
+    }
+    if (Date.now() > until) return null;
+    sleepSync(20);
+  }
+}
+
 /**
  * Saves a page's copy (its cache-file content: header line and page text) into the evidence folder dir, at
- * <pinName>.md, or <pinName>-2.md, -3.md, ... when that name holds a copy of another URL or a file that is
- * no saved copy: a copy is replaced only by a later read of its own URL, and the reader's own files never.
+ * <pinName>.md, or <pinName>-2.md, -3.md, ... when that name holds a copy of another URL, a file that is
+ * no saved copy or a file that cannot be read: a copy is replaced only by a later read of its own URL, and the
+ * reader's own files never. The copy is staged in a file of its own (exclusive create), a new name is installed
+ * without clobbering (a hard link fails when the name was taken meanwhile), and the folder's pin lock
+ * serialises the owner checks of concurrent writers. The staged file goes in every case.
  * Gives the path as the evidence file beside dir cites it, ./<dir name>/<name>.md, or the reason it failed.
  */
 export function pinPage(dir: string, headerUrl: string, url: string, content: string, pid = process.pid): { pin: string } | { error: string } {
+  let tmp: string | null = null;
+  let lock: string | null = null;
   try {
     mkdirSync(dir, { recursive: true });
+    lock = takePinLock(dir);
+    if (lock === null) return { error: `evidence folder busy (${PIN_LOCK} held)` };
     const base = pinName(url);
+    tmp = join(dir, `.${base}.${pid}.${randomBytes(6).toString("hex")}.tmp`);
+    writeFileSync(tmp, content, { flag: "wx" });
+    const cite = (name: string) => ({ pin: `./${basename(dir)}/${name}.md` });
     for (let n = 1; n <= 1000; n++) {
       const name = n === 1 ? base : `${base}-${n}`;
       const target = join(dir, name + ".md");
       let owner: string | null | undefined; // undefined: no file there
       try {
         owner = parseCacheHeader(firstLine(target))?.url ?? null;
-      } catch {
+      } catch (e) {
+        if (codeOf(e) !== "ENOENT") continue; // there but unreadable: someone's file, never replaced
         owner = undefined;
       }
-      if (owner !== undefined && owner !== headerUrl) continue;
-      const tmp = `${target}.${pid}.tmp`;
-      writeFileSync(tmp, content);
+      if (owner === undefined) {
+        try {
+          linkSync(tmp, target);
+        } catch (e) {
+          if (codeOf(e) === "EEXIST") continue;
+          // A folder without hard links: exclusive create still never replaces a file.
+          try {
+            writeFileSync(target, content, { flag: "wx" });
+          } catch (e2) {
+            if (codeOf(e2) === "EEXIST") continue;
+            throw e2;
+          }
+        }
+        return cite(name);
+      }
+      if (owner === null || urlKey(owner) !== urlKey(headerUrl)) continue;
       renameSync(tmp, target);
-      return { pin: `./${basename(dir)}/${name}.md` };
+      tmp = null;
+      return cite(name);
     }
     return { error: "no free name" };
   } catch (e) {
     return { error: e instanceof Error ? e.message : String(e) };
+  } finally {
+    for (const f of [tmp, lock]) {
+      if (f === null) continue;
+      try {
+        unlinkSync(f);
+      } catch {
+        // already gone
+      }
+    }
   }
 }
 
-/** Adds the --pin copy to an ok result. */
-function withPin(r: FetchResult, o: FetchOptions, headerUrl: string, content: string): FetchResult {
+/**
+ * The content of a pinned copy: masked with the keys of this run (also a cache file written before a key was
+ * configured) and its header without file=, the machine's cache path, so the copy carries no local path.
+ */
+export function pinContent(raw: string, redact: (s: string) => string): string {
+  const nl = raw.indexOf("\n");
+  const head = nl === -1 ? raw : raw.slice(0, nl);
+  const portable = head.replace(/^(.*? title="[^"]*") file=.*$/, "$1").replace(/ file=\S*$/, "");
+  return redact(portable + (nl === -1 ? "" : raw.slice(nl)));
+}
+
+/** Adds the --pin copy to an ok result; the copy's name comes from the masked URL. */
+function withPin(deps: Deps, r: FetchResult, o: FetchOptions, raw: string): FetchResult {
   if (!o.pin) return r;
-  const p = pinPage(o.pin, headerUrl, r.url, content);
+  const redact = makeRedactor(deps);
+  const content = pinContent(raw, redact);
+  const headerUrl = parseCacheFile(content)?.header.url ?? redact(r.url);
+  const p = pinPage(o.pin, headerUrl, redact(r.url), content);
   return "pin" in p ? { ...r, pin: p.pin } : { ...r, pinError: p.error };
 }
 
@@ -628,12 +761,12 @@ export function grepPage(text: string, g: { text: string; re: RegExp | null }): 
 
 /** Writes to a temp file in the cache folder, then renames it over the target. False when the cache cannot be written. */
 function writeCache(deps: Deps, file: string | null, content: string): boolean {
-  const dir = cacheDir(deps.env);
+  const dir = usableCacheDir(deps.env);
   if (file === null || dir === null) return false;
-  const tmp = `${file}.${deps.pid}.${Math.floor(deps.random() * 1e9)}.tmp`;
+  const tmp = `${file}.${deps.pid}.${randomBytes(6).toString("hex")}.tmp`;
   try {
-    mkdirSync(dir, { recursive: true });
-    writeFileSync(tmp, content);
+    // Only this user reads the cache: the file is created 0600 (exclusive), whatever the umask.
+    writeFileSync(tmp, content, { flag: "wx", mode: 0o600 });
     renameSync(tmp, file);
     return true;
   } catch {
@@ -663,19 +796,13 @@ export async function fetchOne(deps: Deps, rawUrl: string, o: FetchOptions): Pro
   const url = new URL(rawUrl);
   const file = cachePath(deps.env, rawUrl);
   if (!o.noCache) {
-    const hit = file === null ? null : readCache(deps, file);
+    const hit = file === null ? null : readCache(deps, file, rawUrl);
     // A saved page answers a --wait call only when it was read with a wait of at least MS.
     const fits = hit !== null && (o.wait === null || (hit.wait !== null && hit.wait >= o.wait));
     if (hit && fits) {
+      // The printed page and the pinned copy are the one buffer read (no second read a writer could replace).
       const r = shape(rawUrl, "ok", `cache(${hit.via})`, hit.wait, [], { text: hit.text, title: hit.title }, file, o);
-      if (!o.pin) return r;
-      let raw: string;
-      try {
-        raw = readFileSync(file!, "utf8");
-      } catch (e) {
-        return { ...r, pinError: e instanceof Error ? e.message : String(e) };
-      }
-      return withPin(r, o, parseCacheFile(raw)?.header.url ?? rawUrl, raw);
+      return withPin(deps, r, o, hit.raw);
     }
   }
   const plan = planRun(deps, url, o.wait);
@@ -691,10 +818,10 @@ export async function fetchOne(deps: Deps, rawUrl: string, o: FetchOptions): Pro
   const page: Page = { text: redact(run.page.text), title: redact(run.page.title) };
   const total = page.text.length;
   // The whole header line is masked (URL, via, tried, title and the file path, which WEB_CACHE_DIR can hold).
-  const header = redact(`# web fetch status=ok url=${rawUrl} via=${run.via}${waitField(o.wait)} tried=${triedText(run.tried)} chars=${total}/${total} truncated=no title="${cleanTitle(page.title)}" file=${file}`);
+  const header = redact(`# web fetch status=ok url=${rawUrl.replace(/\s/g, encodeURIComponent)} via=${run.via}${waitField(o.wait)} tried=${triedText(run.tried)} chars=${total}/${total} truncated=no title="${cleanTitle(page.title)}" file=${file}`);
   const written = writeCache(deps, file, `${header}\n${page.text}`);
   const r: FetchResult = { ...shape(rawUrl, "ok", run.via, o.wait, run.tried, page, written ? file : null, o), skipped: plan.skipped };
-  return withPin(r, o, parseCacheHeader(header)?.url ?? rawUrl, `${header}\n${page.text}`);
+  return withPin(deps, r, o, `${header}\n${page.text}`);
 }
 
 function waitField(wait: number | null): string {
@@ -758,7 +885,12 @@ export async function fetchAll(
   const worker = async () => {
     while (next < urls.length) {
       const i = next++;
-      results[i] = await fetchOne(deps, urls[i]!, o);
+      // One URL's failure never stops another URL's header line (docs "fetch").
+      try {
+        results[i] = await fetchOne(deps, urls[i]!, o);
+      } catch {
+        results[i] = { url: urls[i]!, status: "failed", via: null, tried: [], chars: 0, total: 0, truncated: false, title: "", file: null, wait: o.wait, matches: null, text: "", reason: "internal-error" };
+      }
       flush();
     }
   };
