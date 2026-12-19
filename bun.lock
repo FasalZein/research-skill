@@ -3,7 +3,7 @@
   "configVersion": 1,
   "workspaces": {
     "": {
-      "name": "deep-research-skill-web",
+      "name": "research-skill-web",
       "dependencies": {
         "xstate": "5.33.4",
       },

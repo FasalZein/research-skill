@@ -1,184 +1,134 @@
 # research-skill
 
-research-skill is an agent skill for web research: you give your coding agent a topic, and it splits the topic into independent angles and sends one reader per angle. Each reader searches, reads pages through `web` (which saves each page it reads), and writes a report in which every finding carries a quote from a saved page. A bundled command, `web`, does the searching and reading through whichever providers you set up, and `web check` confirms each quote is on its page before a report counts as done.
+An agent skill for web research. You ask your coding agent a question; a reader searches, reads the pages through the bundled `web` command, and writes a report in which every finding carries a quote from a page it saved. `web check` then confirms each quote is on its saved page before the report counts as done.
 
-Successor of deep-research-skill (frozen). What changed in v1: one shared reader file (`skills/research/reader.md`) for every harness, one reader per independent angle, one new folder per run, a scope pass when the caller accepts a report, a synthesis that keeps the quotes so it can be checked too, and a shorter default page print (4,000 characters; the whole page is saved and read with `--grep`).
+## When to use it
 
-## Tested on
-
-Run only in [pi](https://github.com/earendil-works/pi) on macOS: two blind-judged benchmark rounds (2026-12-18 and 2026-12-19) of six briefs each (papers, a durable-workflow runtime choice, health evidence, product pricing, EU law, an IPO filing), plus the automated tests. Claude Code, Codex, Linux and Windows are unverified: the install steps below follow each tool's documentation, and the automated tests (`bun test`) run on macOS only so far.
-
-## Layout
-
-- `skills/research/SKILL.md`: what the calling agent does (run folder, briefs, launch, accept, synthesis).
-- `skills/research/reader.md`: what a reader does (steps and report layout: `report.md`, with command output saved in `report.evidence/` beside it). Read by a subagent, or inline by the caller when the harness has no subagent tool.
-- `agents/researcher.md`: a pi agent file whose body sends the agent to `reader.md`.
-- `skills/research/kinds/`: one page per kind of question; `skills/research/scripts/alphaxiv.sh`.
-- `skills/web/`: the `web` command (`scripts/web`, built from `src/web/`); spec in `docs/web-command.md`.
+- **A focused question:** one brief and one reader.
+- **A question with independent angles** (each answerable without the others): one reader per angle, then one merged report.
+- **A single fact or one page:** skip the skill and call `web search` or `web fetch` directly.
 
 ## Install
 
-The repository holds two skill folders, `skills/research` and `skills/web`. Put both in the same skills directory, side by side: the research skill finds `web` at `../web/scripts/web` from its own folder. `web` needs Node 22 or later, or Bun.
+Put both skill folders, `skills/research` and `skills/web`, side by side in your tool's skills directory. `web` needs Node 22 or later, or Bun.
 
 ```bash
 git clone https://github.com/FasalZein/research-skill research-skill
 R="$PWD/research-skill/skills"
+ln -s "$R/research" "$R/web" ~/.pi/agent/skills/   # pi
+ln -s "$R/research" "$R/web" ~/.claude/skills/     # Claude Code
+ln -s "$R/research" "$R/web" ~/.agents/skills/     # Codex
 ```
 
-Then copy (`cp -R`) or link (`ln -s`) both folders into your tool's skills directory. All three tools document that a skill folder may be a symlink, so a link keeps the install current with `git pull`.
+Create the skills directory first if it does not exist (`mkdir -p ~/.claude/skills`). Use `cp -R` instead of `ln -s` for a copy that `git pull` does not update. Project-level folders, Windows, the pi subagent file and the sources for each path: [docs/install.md](docs/install.md).
 
-| Tool | User-level (all projects) | Project-level | Source |
-|---|---|---|---|
-| pi | `ln -s "$R/research" "$R/web" ~/.pi/agent/skills/` | `.pi/skills/` | pi docs: [configuration.md](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/configuration.md) (`<agent-dir>/skills/`, agent dir `~/.pi/agent`) and [skills.md](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/skills.md) (also reads `~/.agents/skills/`) |
-| Claude Code | `ln -s "$R/research" "$R/web" ~/.claude/skills/` | `.claude/skills/` | [code.claude.com/docs/en/skills](https://code.claude.com/docs/en/skills) |
-| Codex | `ln -s "$R/research" "$R/web" ~/.agents/skills/` | `.agents/skills/` | [developers.openai.com/codex/skills](https://developers.openai.com/codex/skills), "Where Codex loads local skills" |
+### For agents
 
-Create the skills directory first if it does not exist (`mkdir -p ~/.claude/skills`). Start a new session, then invoke the skill as in [Usage](#usage).
+Run these steps in order. Stop and report when a step does not print what it says.
 
-Subagents: the research skill launches one fresh-context agent per angle when the tool has a subagent tool, and otherwise follows `reader.md` itself in the same session (same report, same checks). pi has no built-in subagent tool; with a subagent extension, copy `agents/researcher.md` into the agents folder that extension reads (see its documentation). The file names only pi's standard tools (read, write, grep, find, ls, bash) and no model or extension, so the agent runs on your default model; add a `model:` line or extensions in your copy if you want them. Its body reads `reader.md` and `web` from the paths in the launch text, else `reader.md` from `~/.pi/agent/skills/research/` and `web` from the launcher `reader.md` names for the shell. Without a subagent extension the skill follows `reader.md` in the session itself.
+1. Pick the skills directory for the tool you run in: pi `~/.pi/agent/skills`, Claude Code `~/.claude/skills`, Codex `~/.agents/skills`.
+
+	```bash
+	SKILLS="$HOME/.claude/skills"
+	```
+
+2. Clone the repository. Success prints `Cloning into '<path>'...` and exits 0.
+
+	```bash
+	git clone https://github.com/FasalZein/research-skill "$HOME/research-skill"
+	```
+
+3. Link both skill folders. Success prints nothing and exits 0. If `ln` prints `File exists`, an install is already there: ask the user before you replace it.
+
+	```bash
+	mkdir -p "$SKILLS"
+	ln -s "$HOME/research-skill/skills/research" "$HOME/research-skill/skills/web" "$SKILLS/"
+	```
+
+4. Verify. Success exits 0. The first line starts with `settings:`, and later lines start with `search order:` and `fetch order:`.
+
+	```bash
+	"$SKILLS/web/scripts/web" providers
+	```
+
+5. Read the `search order:` line. A name outside brackets means web search is ready. If every name is in brackets, such as `(tinyfish: no-key)`, tell the user that web search needs a key (see [Keys](#keys)). Paper search works without a key.
+
+6. Tell the user to start a new session so the tool loads the skill.
 
 ## Keys
 
-Every key is optional. With none, `web fetch` reads pages over plain HTTP, and paper search works (OpenAlex, arXiv, Semantic Scholar). General web search needs at least one search provider: TinyFish (free), Exa, or Monid.
+Every key is optional. With none, `web fetch` reads pages over plain HTTP and paper search works (OpenAlex, arXiv, Semantic Scholar). General web search needs one search provider:
 
-| Service | What it adds | How to set it | Required |
-|---|---|---|---|
-| [Exa](https://exa.ai) | first search provider by default; page and PDF reads | `EXA_API_KEY` (https://dashboard.exa.ai/api-keys) | optional |
-| [TinyFish](https://tinyfish.ai) | free search and page reads; first page reader by default | `TINYFISH_API_KEY` (https://agent.tinyfish.ai/api-keys) | optional (the free way to get web search) |
-| [Firecrawl](https://firecrawl.dev) | reads pages that block other routes; search only when your settings list it | `FIRECRAWL_API_KEY` | optional |
-| Monid | context.dev search and page reads, billed to your Monid balance | no key in the web settings: install the CLI (`npm i -g @monid-ai/cli`) and store a Monid API key in the CLI with `monid keys add --label <label> --key <key>` (see `monid keys --help`; clear the key from your shell history afterwards); `web` runs the CLI, which uses its active key | optional |
-| [Semantic Scholar](https://www.semanticscholar.org/product/api) | paper search works without a key; a key raises the rate limit (keyless calls often get 429) | `SEMANTIC_SCHOLAR_API_KEY` | optional |
-
-Set keys in the settings file as references to environment variables, so the file itself holds no secret. `keys` is accepted for `exa`, `tinyfish`, `firecrawl` and `semanticscholar`; several keys for one provider take turns per call:
-
-```json
-{
-  "$schema": "./settings.schema.json",
-  "providers": {
-    "exa": { "keys": ["$EXA_API_KEY"] },
-    "tinyfish": { "keys": ["$TINYFISH_API_KEY", "$TINYFISH_API_KEY_2"] },
-    "firecrawl": { "keys": ["$FIRECRAWL_API_KEY"] },
-    "semanticscholar": { "keys": ["$SEMANTIC_SCHOLAR_API_KEY"] }
-  }
-}
+```bash
+export TINYFISH_API_KEY="..."   # free search and page reads: https://agent.tinyfish.ai/api-keys
+export EXA_API_KEY="..."        # paid search and page reads: https://dashboard.exa.ai/api-keys
 ```
 
-(the `$schema` line points at `settings.schema.json` beside the settings file: copy `schema/settings.schema.json` there for editor checks, or leave the line out) and export the variables in your shell profile (`export EXA_API_KEY="your-key"`). Without a settings file, `web` reads the same variable names directly. A literal key in the file also works, but then the file holds a secret and `web providers` warns about it. Check the result with `skills/web/scripts/web providers` (Windows: `skills\web\scripts\web.cmd providers`): it prints the settings path, what is set up, what is missing and the order that results.
+Firecrawl, Monid, Semantic Scholar, the settings file, several keys per provider and the provider order: [docs/configuration.md](docs/configuration.md).
 
-## Providers and settings
+## Example
 
-Each provider below adds coverage; `web` uses whichever it finds and falls back across them by itself.
-
-Default order (from the provider replay of 2026-12-18): search Exa, then Monid context.dev, then TinyFish (Firecrawl search only when your settings list it); fetch TinyFish, Scrapling, Firecrawl, Exa, Monid, browser; X posts bird first; papers OpenAlex, arXiv, Semantic Scholar, then Exa only when those found nothing, and AlphaXiv overviews for `alphaxiv.org/overview/<id>` links. A provider that is not set up is skipped: the header says `skipped=N` and `web providers` names them.
-
-| Provider | Setup | Cost |
-|---|---|---|
-| TinyFish | `TINYFISH_API_KEY` (https://agent.tinyfish.ai/api-keys) | search and fetch free |
-| Exa | `EXA_API_KEY` (https://dashboard.exa.ai/api-keys) | about $0.007 a search, $0.001 a page |
-| Firecrawl | `FIRECRAWL_API_KEY` (https://firecrawl.dev) | credits (1 a page, more for PDFs and X posts) |
-| Monid | `npm i -g @monid-ai/cli`, then store a Monid API key in the CLI with `monid keys add --label <label> --key <key>` (the CLI's active key is billed; there is no key in the web settings) | $0.002 a context.dev search or page, from your Monid balance |
-| Scrapling | `pip install "scrapling[fetchers,rag]"` (`[rag]` is needed for markdown output), `scrapling` on PATH | free, local |
-| browser | [agent-browser](https://github.com/vercel-labs/agent-browser) on PATH | free, local |
-| bird | [bird](https://github.com/edxeth/bird) on PATH; X search runs only when `bird check` finds an X login in Safari, Chrome or Firefox (read commands only, one page per search) | free |
-| browse-x | `bun` plus the browse-x script (`BROWSE_X_SCRIPT=/path/to/browse-x.ts`) | free, public X, no login |
-| OpenAlex, arXiv, Semantic Scholar, Crossref, AlphaXiv (bash + the research skill's alphaxiv.sh) | nothing (optional: `SEMANTIC_SCHOLAR_API_KEY`, `RESEARCH_SKILL_MAILTO=you@example.org` for the polite pools) | free |
-
-### Settings file
-
-Optional. Without it the defaults apply. Location:
-
-| OS | Path |
-|---|---|
-| macOS, Linux | `$XDG_CONFIG_HOME/research-skill/settings.json`, else `~/.config/research-skill/settings.json` |
-| Windows | `%APPDATA%\research-skill\settings.json` |
-| any | `RESEARCH_SKILL_SETTINGS=/path/to/settings.json` overrides |
-
-Start from `schema/settings.example.json` (schema: `schema/settings.schema.json`; its relative `$schema` hint needs the schema file copied beside your settings file). The schema checks each field; the `web` command also checks what refers to another part of the file (an order names a defined provider, a command provider has the command line its order needs, `profile` names a defined profile), so run `web providers` after an edit. An optional `"version": 1` names the format; a file without it is read as version 1, and any other version is refused with a message naming the supported one (exit 2), except that `web check` prints that message as a warning and runs with the defaults. It holds job profiles (pick one with `--profile` or `RESEARCH_SKILL_PROFILE`), the search and fetch order per profile, per-kind orders (`papers`, `x`, `pdf`), and providers with their keys as `"$ENV_VAR"` references. A literal key in the file works but is discouraged: the file then holds a secret. Several keys for one provider take turns per call across runs; 401 and 402 move to the next key; a 429 waits what the service asks (at most 30 s) and goes to the next service. A command provider runs any scraper you have: `{"type": "command", "fetch": ["my-scraper", "{url}", "{out}"]}` (`{query}` and `{n}` for search; the search program prints, or writes to `{out}`, a JSON list of hits, or `{"results": [...]}`, each hit `{"title": "...", "url": "...", "date": "YYYY-MM-DD", "snippet": "..."}` with `date` and `snippet` optional; exit 0). Full contract: docs/web-command.md, "Settings file" and "Keys".
-
-### Where reports go
-
-Each run gets a new folder, `research-<date-time>-<topic>`: under the place you name when your machine's or project's instructions allow it (a conflict is reported before anything is written), else where those instructions keep reports, else under the system temp folder. One report per reader, plus `report.md` when several are merged. No folder is reused, so an earlier run's report is never read as evidence.
-
-## Usage
-
-| Tool | Invocation |
-|---|---|
-| pi | `/skill:research <topic>` |
-| Claude Code | `/research <topic>` |
-| Codex | `$research <topic>`, or pick it in `/skills` |
-
-The skill also starts when a request matches its description (a multi-source research question).
-
-## How it works
-
-1. The caller makes the run folder and writes one numbered brief per independent angle (a focused question is one brief).
-2. It launches one reader per brief with the same launch text: the pi agent from `agents/researcher.md`, another harness's subagent given `reader.md`, or, with no subagent tool, itself following `reader.md`. Same report, same checks.
-3. The reader writes a Brief check list before it searches (each deliverable and each bound, such as an as-of date), reads primary sources, writes numbered findings each with a quote from a page it read and each number in its quote, keeps facts later than the as-of date under `After <date>`, and runs `web check` until `open=0`.
-4. The caller runs `web check` and a scope pass (every number, extent word and condition in the answer stands in a quote) on each report and sends open items back once as a follow-up brief; several reports are merged into one file that keeps every finding's quote, renumbers findings and every reference to them (inside `own:` lines too), and that file is checked too.
-
-### Tool Chain
-
-Every search and page read goes through one command, `web`. The orders below are the defaults (measured in the provider replay of 2026-12-18); the settings file changes them per profile and per kind.
-
-| Call | What it does |
-|------|--------------|
-| `web search` | Exa, then Monid context.dev, then TinyFish, each when set up (Firecrawl search only when the settings list it); a provider that fails or finds nothing hands over to the next. `--kind papers`: OpenAlex, arXiv, Semantic Scholar, then Exa only when those found nothing. `--kind x`: bird (when `bird check` finds an X login), then browse-x. Prints title, URL, date and a short snippet for every result. |
-| `web fetch` | Tries routes in order until one returns the page: cache, plain HTTP for text files, then TinyFish, Scrapling, Firecrawl (its stealth proxy after a block), Exa, Monid, a browser, and plain HTTP last. X posts: bird, browse-x first. PDFs: TinyFish, Exa, Firecrawl, Monid. `alphaxiv.org/overview/<id>` links: AlphaXiv's overview. Saves the whole page to a file and prints the first 4,000 characters. |
-| `web retraction` | Crossref notices for each DOI: retracted, a correction or concern, none, or error when the check was incomplete. |
-| `web providers` | Shows the settings file path, what is set up and what is missing, and the order that results. |
-| `web check` | Reads a finished report and lists what it still leaves open: a missing Brief check section, unticked Brief check lines, ticked lines whose answer names no existing numbered finding and no gap, gap ticks with no Gap pass row, gap pass rows with no second route or a route cell that says not run or not tried, Gaps lines that say a page was not read, findings without a quote, quotes that are not in the saved copy of their source, and numbers or dates in a finding that its quote does not hold. No network and no key required; it reads the settings and key variables only to mask key values in its output (a broken settings file is a warning, and the defaults apply), then each report, then each quoted source's saved copy: for a URL, the pinned copy in the report's evidence folder, then the web cache; for a local path, the file. It writes nothing. Exit 0 when it prints open=0. |
-
-Each result starts with a line that names the provider that answered, the routes that failed before it, and `skipped=N` for providers not set up, so a blocked source is reported as blocked and not silently dropped. The contract is in [docs/web-command.md](docs/web-command.md).
-
-Optional extras, used when installed: the Exa skill (similar-page trails, category search) and the Firecrawl skill (site map, batch scrape, structured extract).
-
-## File Structure
+In pi (Claude Code: `/research`; Codex: `$research`):
 
 ```text
-research-skill/
-├── skills/
-│   ├── research/
-│   │   ├── SKILL.md              # What the caller does: run folder, briefs, launch, accept, synthesis
-│   │   ├── reader.md             # What a reader does: steps and report layout
-│   │   ├── kinds/                # One page per kind of research, read on demand
-│   │   └── scripts/alphaxiv.sh   # AlphaXiv paper lookup (no API key needed)
-│   └── web/
-│       ├── SKILL.md              # How to call web and read its header line
-│       └── scripts/
-│           ├── web               # Launcher (Bun, else Node)
-│           └── web.mjs           # The bundled command (bundled dependency notice: skills/web/THIRD-PARTY-NOTICES.md)
-├── agents/researcher.md          # pi agent file: reads reader.md
-├── src/web/                      # TypeScript source of web.mjs
-├── test/                         # bun test test/
-├── docs/web-command.md           # The command's contract
-└── docs/release-proof.md         # How a release's end-to-end proof is run and recorded
+/skill:research What does the EU AI Act require of providers of general-purpose AI models, as of 2026-06-30?
 ```
 
-Build and test: `bun install && bun run build && bun test test/`. The tests also need, beyond the JavaScript dependencies: `python3` with `jsonschema` 4.x (`pip install "jsonschema>=4,<5"`; one test checks the settings schema with Draft 2020-12), `sh`, `bash` and `dirname` (the launcher and AlphaXiv tests run them with stub programs on PATH), symlinks and executable file modes, and a free loopback port (the launcher tests serve pages on 127.0.0.1). Some tests assume POSIX paths, so the suite runs on macOS and Linux, not native Windows.
+The agent answers in the chat and gives you the run folder. A focused question like this one gets one brief:
 
-## Release scope
+```text
+research-20261219-101500-eu-ai-act-gpai/
+└── 01-gpai-obligations/
+    ├── report.md            # TL;DR, the tables the brief asked for, Key Findings, Gap pass, Brief check
+    └── report.evidence/     # a saved copy of every page the report quotes
+```
 
-v1: the research skill, `reader.md`, and the `web` command with the settings file, the providers above and the default order measured by the provider replay of 2026-12-18.
+Each finding in `report.md` names its source and quotes it:
 
-A release is proved by a fresh install of its commit: the commit's full hash (`git rev-parse HEAD` on a clean tree), both skill folders copied from a clone at that hash into a new skills directory, two briefs, a check of each report with an empty cache, a follow-up and a merged report, recorded on one `E2E: commit=<hash> ...` line. Steps and record: [docs/release-proof.md](docs/release-proof.md).
+```text
+1. <finding> [<page title>](<url>) quote: "<the sentence as the page has it>"
+```
 
-## OS compatibility
+The saved pages make the check repeatable later, with no cache: `web check report.md` prints `open=0` when every quote is on its page. Facts later than the as-of date sit under `After 2026-06-30`. What the reader could not find is listed under Gap pass, with the two routes it tried.
 
-The research skill finds its files from its own folder, so any install location works as long as `research/` and `web/` are siblings. Run so far on macOS only. Linux and WSL are expected to behave like macOS (POSIX paths, the same launcher) but are unverified. Windows: `skills\web\scripts\web.cmd` runs `web.mjs` with bun or node 22+, and settings, cache and key-turn files use `%APPDATA%` and the OS temp folder; unverified, never run on a Windows machine.
+How a run works, where folders go and what each `web` call does: [docs/how-it-works.md](docs/how-it-works.md).
 
-## Optional Skills
+## Compared with a coding agent and plain web search
 
-None is required. Each adds calls that `web` leaves out; the research skill uses them when it finds them. All three are by [@edxeth](https://github.com/edxeth).
+Features only. Neither speed nor answer quality has been measured against such an agent.
 
-| Skill | Install | Adds |
-|-------|---------|------|
-| [Exa](https://github.com/edxeth/superlight-exa-skill) | `npx skills add edxeth/superlight-exa-skill` | Similar-page trails, category and date-range search, AI answers |
-| [Firecrawl](https://github.com/edxeth/superlight-firecrawl-skill) | `npx skills add edxeth/superlight-firecrawl-skill` | Site maps, batch scrape, recursive crawl, structured JSON extraction |
-| [TinyFish](https://github.com/edxeth/superlight-tinyfish-skill) | `npx skills add edxeth/superlight-tinyfish-skill` | Direct TinyFish calls |
+| Feature | research-skill | Coding agent with plain web search |
+|---|---|---|
+| Every finding carries a quote from its source | Yes, required by `reader.md` | Depends on the agent and the prompt |
+| Each quote is checked against a saved copy of the page | Yes, `web check` | Depends on the agent |
+| Pages are saved in the report folder, so the check works later with no cache | Yes, `report.evidence/` | Depends on the agent |
+| An as-of date bounds the answer, and later facts stay apart | Yes, under `After <date>` | Depends on the prompt |
+| Gaps are listed with the routes tried | Yes, a Gap pass row with two routes | Depends on the agent |
+| Several search and page-read providers, with a fallback order | Yes, set in the settings file | Depends on the agent's tools |
+| Several keys per provider, taken in turn | Yes, for Exa, TinyFish, Firecrawl and Semantic Scholar | Depends on the search tool |
+| Paper routes: OpenAlex, arXiv, Semantic Scholar, and a Crossref retraction check | Yes, `--kind papers` and `web retraction` | Depends on the agent's tools |
+| Key values hidden in output and saved pages | Yes, `web` masks them | Depends on the tool |
+| Works in pi, Claude Code and Codex | Documented for all three; tested in pi only | Not applicable |
+
+## Tested on
+
+Run only in [pi](https://github.com/earendil-works/pi) on macOS: two blind-judged benchmark rounds (2026-12-18 and 2026-12-19) of six briefs each (papers, a durable-workflow runtime choice, health evidence, product pricing, EU law, an IPO filing), plus the automated tests. Claude Code, Codex, Linux and Windows are unverified: the install steps follow each tool's documentation, and the automated tests (`bun test`) run on macOS only so far.
 
 ## Troubleshooting
 
+- **`web providers` shows every search provider in brackets.** No search provider is set up. Set `TINYFISH_API_KEY` or `EXA_API_KEY` (see [Keys](#keys)), then run `web providers` again.
+- **The skill does not show up.** `research/` and `web/` must sit side by side in the skills directory. Start a new session after you install.
+- **`web` does not start.** Install Node 22 or later, or Bun.
 - **A reader stops before its report is done.** Both benchmark rounds had one run that needed a resume (2026-12-18 run r12; 2026-12-19 run r04). In r12, on a health brief, a model's safety filter refused at the report-writing step with the evidence already saved; the step at which r04 stopped is not recorded. Resume the same run, pointing it at what is already on disk: `continue from the evidence folder <report name>.evidence/ and the partial report <report path>; keep every closed finding and finish the open items`. The reader then keeps what is closed (reader.md step 1).
+
+## More
+
+- [docs/install.md](docs/install.md): paths per tool, subagents, operating systems, optional skills.
+- [docs/configuration.md](docs/configuration.md): keys, providers and costs, the settings file.
+- [docs/how-it-works.md](docs/how-it-works.md): the run, report folders, the `web` calls.
+- [docs/web-command.md](docs/web-command.md): the `web` command's full contract.
+- [docs/development.md](docs/development.md): layout, build and test.
+- [docs/release-proof.md](docs/release-proof.md): how a release's end-to-end proof is run and recorded.
 
 ## License
 
