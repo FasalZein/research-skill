@@ -119,7 +119,7 @@ Run only in [pi](https://github.com/earendil-works/pi) on macOS: two blind-judge
 - **`web providers` shows every search provider in brackets.** No search provider is set up. Set `TINYFISH_API_KEY` or `EXA_API_KEY` (see [Keys](#keys)), then run `web providers` again.
 - **The skill does not show up.** `research/` and `web/` must sit side by side in the skills directory. Start a new session after you install.
 - **`web` does not start.** Install Node 22 or later, or Bun.
-- **A reader stops before its report is done.** Both benchmark rounds had one run that needed a resume (2026-12-18 run r12; 2026-12-19 run r04). In r12, on a health brief, a model's safety filter refused at the report-writing step with the evidence already saved; the step at which r04 stopped is not recorded. Resume the same run, pointing it at what is already on disk: `continue from the evidence folder <report name>.evidence/ and the partial report <report path>; keep every closed finding and finish the open items`. The reader then keeps what is closed (reader.md step 1).
+- **A reader stops before its report is done.** On health questions the model's safety filter sometimes refuses partway (2 of 3 health runs in our benchmarks), with the evidence already saved. Resume the same run and point it at what is on disk: `continue from the evidence folder <report name>.evidence/ and the partial report <report path>; keep every closed finding and finish the open items`. The reader keeps what is closed (reader.md step 1).
 
 ## More
 
