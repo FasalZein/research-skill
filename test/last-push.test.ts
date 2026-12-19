@@ -86,9 +86,11 @@ test("dead code is gone: no isConfigured, detect or SEARCH_PROVIDERS", () => {
   expect(src).not.toMatch(/export function (isConfigured|detect)\b|SEARCH_PROVIDERS/);
 });
 
-test("README Tool Chain names the default orders and commands the code has", () => {
-  const readme = readFileSync(join(import.meta.dir, "..", "README.md"), "utf8");
-  const chain = readme.slice(readme.indexOf("### Tool Chain"), readme.indexOf("## File Structure"));
+test("docs/how-it-works.md Tool chain names the default orders and commands the code has", () => {
+  const doc = readFileSync(join(import.meta.dir, "..", "docs", "how-it-works.md"), "utf8");
+  const start = doc.indexOf("## Tool chain");
+  expect(start).toBeGreaterThan(-1);
+  const chain = doc.slice(start);
   expect(chain).toContain("Exa, then Monid context.dev, then TinyFish");
   expect(chain).toContain("TinyFish, Scrapling, Firecrawl (its stealth proxy after a block), Exa, Monid, a browser");
   expect(chain).toContain("`web retraction`");

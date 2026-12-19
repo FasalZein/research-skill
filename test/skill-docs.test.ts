@@ -115,7 +115,7 @@ describe("12: a blocked fetch claims only the routes it ran", () => {
 
 const schemaFile = join(import.meta.dir, "..", "schema", "settings.schema.json");
 
-/** Python jsonschema's Draft 2020-12 verdict for each document (needs python3 with jsonschema 4.x; see README). */
+/** Python jsonschema's Draft 2020-12 verdict for each document (needs python3 with jsonschema 4.x; see docs/development.md). */
 function pythonVerdicts(docs: unknown[]): boolean[] {
   const py = "import json,sys,jsonschema\ns=json.load(open(sys.argv[1]))\nv=jsonschema.Draft202012Validator(s)\nprint(json.dumps([v.is_valid(d) for d in json.loads(sys.stdin.read())]))";
   const p = Bun.spawnSync(["python3", "-c", py, schemaFile], { stdin: new TextEncoder().encode(JSON.stringify(docs)) });

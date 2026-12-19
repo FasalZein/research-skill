@@ -1,6 +1,6 @@
 # Spec: the `web` command (search and fetch for research agents)
 
-Status: approved by the owner on 2026-12-02. Target repository: `deep-research-skill`. No push, no GitHub issue: both need the owner's word.
+Status: approved by the owner on 2026-12-02; implemented in this repository (`src/web/`, built to `skills/web/scripts/web.mjs`).
 
 Provider round (2026-12-18): the provider parts below follow the owner's provider decisions and the provider replay of that day: one JSON settings file, job profiles, keys taken in turn, Monid built in, Scrapling and command providers, papers and X providers, a Windows launcher, and the default order measured by the replay (search Exa, Monid context.dev, TinyFish; fetch TinyFish, Scrapling, Firecrawl, Exa, Monid, browser; X posts bird first).
 

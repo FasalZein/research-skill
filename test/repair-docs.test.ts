@@ -111,12 +111,12 @@ describe("32: the pi agent takes its launcher default from reader.md", () => {
 });
 
 describe("N3: an unsupported settings version is exit 2 except in web check", () => {
-  test("docs and README state check's exception", () => {
+  test("web-command.md and configuration.md state check's exception", () => {
     const docs = flat(read("docs/web-command.md"));
     const version = docs.slice(docs.indexOf("- **Version.**"), docs.indexOf("- **One snapshot.**"));
     expect(version).toContain("except `web check`");
-    const readme = flat(read("README.md"));
-    expect(readme).toContain("`web check` prints that message as a warning and runs with the defaults");
+    const config = flat(read("docs/configuration.md"));
+    expect(config).toContain("`web check` prints that message as a warning and runs with the defaults");
   });
 
   test("version 2: providers exits 2, check of a closed report warns and exits 0", async () => {
